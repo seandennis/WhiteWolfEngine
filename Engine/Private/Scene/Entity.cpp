@@ -230,6 +230,14 @@ bool WEntity::RemoveComponent(WComponent* Component)
 
 void WEntity::DetachComponent(WComponent& Component)
 {
+	// What the component's EndPlay and OnDetached do can destroy the component itself, a component beside it or this
+	// entity, and each of those detaches components: for one that is leaving already, that is nothing.
+	if (Component.bIsDetaching)
+	{
+		return;
+	}
+	Component.bIsDetaching = true;
+
 	WScene* const OwningScene = Scene;
 	if (OwningScene != nullptr)
 	{

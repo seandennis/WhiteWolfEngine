@@ -102,4 +102,11 @@ private:
 	 * copy of a component has begun play.
 	 */
 	bool bHasBegunPlay = false;
+
+	/**
+	 * True from the moment the component begins to leave its entity, and from then on: it leaves once, whatever its
+	 * EndPlay and OnDetached do, such as destroying itself, a component beside it or the entity. A component never
+	 * joins another entity.
+	 */
+	bool bIsDetaching = false;
 };

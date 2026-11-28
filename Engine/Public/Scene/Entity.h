@@ -139,7 +139,10 @@ private:
 	/** Calls OnAttached on a component of this entity. */
 	void NotifyComponentAttached(WComponent& Component);
 
-	/** Tells a component that it is leaving this entity and forgets its identifier. Does not touch the list. */
+	/**
+	 * Tells a component of this entity that it is leaving it and forgets its identifier, once: a component that has
+	 * begun to leave is left alone. Does not touch the list.
+	 */
 	void DetachComponent(WComponent& Component);
 
 	/** Called by a component that was destroyed on its own. */

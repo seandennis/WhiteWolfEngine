@@ -25,6 +25,10 @@ void WTestComponent::OnDetached()
 	{
 		++Stats.DetachedWithOwnerCount;
 	}
+	if (Stats.OnDetached)
+	{
+		Stats.OnDetached(*this);
+	}
 
 	Super::OnDetached();
 }

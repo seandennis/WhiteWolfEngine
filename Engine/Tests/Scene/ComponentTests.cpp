@@ -3,6 +3,7 @@
 #include "Object/Class.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/TestObjects.h"
+#include "Object/WeakObjectPtr.h"
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
 #include "Scene/TestSceneObjects.h"
@@ -213,6 +214,62 @@ TEST_SUITE("WComponent")
 		CHECK_FALSE(IsValid(Component));
 		CHECK(Scene->FindComponentById(ComponentId) == nullptr);
 		CHECK(FTestComponentStats::Get().DetachedWithOwnerCount == 1);
+	}
+
+	TEST_CASE("A component that destroys itself, its entity or the one beside it as it is detached leaves once")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		WEntity* const Entity = Scene->CreateEntity("Entity");
+		WTestComponent* const Leaving = Entity->AddComponent<WTestComponent>();
+		Leaving->Label = "Leaving";
+		WTestComponent* const Beside = Entity->AddComponent<WTestComponent>();
+		Beside->Label = "Beside";
+		FTestComponentStats& Stats = FTestComponentStats::Get();
+		Stats.Events.clear();
+
+		SUBCASE("Its entity, as it is removed")
+		{
+			Stats.OnDetached = [](WTestComponent& Component)
+			{
+				if (Component.Label == "Leaving")
+				{
+					Component.GetOwner()->Destroy();
+				}
+			};
+			CHECK(Entity->RemoveComponent(Leaving));
+		}
+		SUBCASE("Itself, as its entity is destroyed")
+		{
+			Stats.OnDetached = [](WTestComponent& Component)
+			{
+				if (Component.Label == "Leaving")
+				{
+					Component.Destroy();
+				}
+			};
+			Entity->Destroy();
+		}
+		SUBCASE("The one beside it, as their entity is destroyed")
+		{
+			const TWeakObjectPtr<WTestComponent> Other(Beside);
+			Stats.OnDetached = [Other](WTestComponent& Component)
+			{
+				if (Component.Label == "Leaving")
+				{
+					CHECK(Component.GetOwner()->RemoveComponent(Other.Get()));
+				}
+			};
+			Entity->Destroy();
+		}
+
+		CHECK_FALSE(IsValid(Entity));
+		CHECK_FALSE(IsValid(Leaving));
+		CHECK_FALSE(IsValid(Beside));
+		CHECK(Leaving->GetOwner() == nullptr);
+		CHECK(Beside->GetOwner() == nullptr);
+		CHECK(Stats.Events == std::vector<std::string>{"Detached Leaving", "Detached Beside"});
+		CHECK(Stats.DetachedWithOwnerCount == 2);
 	}
 
 	TEST_CASE("The properties of a component class include those of its base classes")

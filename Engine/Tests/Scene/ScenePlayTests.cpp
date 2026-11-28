@@ -2,6 +2,7 @@
 
 #include "Logging/LogMessage.h"
 #include "Object/ObjectGlobals.h"
+#include "Object/WeakObjectPtr.h"
 #include "Scene/Component.h"
 #include "Scene/EndPlayReason.h"
 #include "Scene/Entity.h"
@@ -296,6 +297,49 @@ TEST_SUITE("WScene play")
 		CHECK(TakeEvents() == FEvents{"EndPlay P Destroyed", "Detached P", "EndPlay C Destroyed", "Detached C"});
 		Scene->EndPlay();
 		CHECK(TakeEvents() == FEvents{"EndPlay O PlayEnded"});
+	}
+
+	TEST_CASE("What a component's EndPlay destroys as the component leaves the game detaches every component once")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		WEntity* const Entity = Scene->CreateEntity("Entity");
+		WTestComponent* const Leaving = AddLabelled<WTestComponent>(*Entity, "Leaving");
+		const TWeakObjectPtr<WTestComponent> Beside(AddLabelled<WTestComponent>(*Entity, "Beside"));
+		FTestComponentStats& Stats = FTestComponentStats::Get();
+		Scene->BeginPlay(QuarterSecond);
+		TakeEvents();
+
+		SUBCASE("The one beside it, as their entity is destroyed")
+		{
+			Stats.OnEndPlay = [Beside](WTestComponent& Component, EEndPlayReason)
+			{
+				if (Component.Label == "Leaving")
+				{
+					CHECK(Component.GetOwner()->RemoveComponent(Beside.Get()));
+				}
+			};
+			Entity->Destroy();
+		}
+		SUBCASE("Its entity, as it is removed")
+		{
+			Stats.OnEndPlay = [](WTestComponent& Component, EEndPlayReason)
+			{
+				if (Component.Label == "Leaving")
+				{
+					Component.GetOwner()->Destroy();
+				}
+			};
+			CHECK(Entity->RemoveComponent(Leaving));
+		}
+
+		// Each ends play once and is detached once, with its entity, the one it took along first.
+		CHECK_FALSE(IsValid(Entity));
+		CHECK(TakeEvents() ==
+			FEvents{"EndPlay Leaving Destroyed", "EndPlay Beside Destroyed", "Detached Beside", "Detached Leaving"});
+		CHECK(Stats.DetachedWithOwnerCount == 2);
+		Scene->EndPlay();
+		CHECK(TakeEvents().empty());
 	}
 
 	TEST_CASE("A component that destroys its own entity in its Tick ends play, and the frame goes on for the others")
