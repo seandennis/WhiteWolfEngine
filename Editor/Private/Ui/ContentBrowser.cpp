@@ -113,6 +113,43 @@ namespace
 		return std::nullopt;
 	}
 
+	/** The kinds that the list of kinds to show offers, in their order. */
+	constexpr EContentKind FilterKinds[] = {EContentKind::Model,
+		EContentKind::Mesh,
+		EContentKind::Picture,
+		EContentKind::Environment,
+		EContentKind::Material,
+		EContentKind::Scene};
+
+	/** Returns the word for the things of a kind, as the list of kinds to show says it. */
+	const char* GetKindsWord(EContentKind Kind)
+	{
+		switch (Kind)
+		{
+			case EContentKind::Model:
+				return "Models";
+			case EContentKind::Mesh:
+				return "Meshes";
+			case EContentKind::Picture:
+				return "Pictures";
+			case EContentKind::Environment:
+				return "Environments";
+			case EContentKind::Material:
+				return "Materials";
+			case EContentKind::Scene:
+				return "Scenes";
+			default:
+				return "Assets";
+		}
+	}
+
+	/** Returns true if a path relative to the content directory is in a folder or below it; every path is below "". */
+	bool IsBelow(std::string_view Path, std::string_view Folder)
+	{
+		return Folder.empty() ||
+			(Path.size() > Folder.size() && Path.starts_with(Folder) && Path[Folder.size()] == '/');
+	}
+
 	/** Returns the word that says what a tile is, which is written where its picture will be. */
 	const char* GetKindWord(const std::optional<EContentKind>& Kind)
 	{
@@ -246,6 +283,44 @@ void FContentBrowser::DrawToolbar(FUiFrame& Frame)
 	}
 	Frame.Items.NameLastItem(ItemPrefix + "/Refresh");
 	ImGui::SetItemTooltip("%s", "Read the content of the project again, for what another program changed");
+
+	// The button is in the accent while some kinds are asked for, as a button that says what is in force is.
+	ImGui::SameLine();
+	const bool bHasKinds = !Filter.Kinds.empty();
+	if (bHasKinds)
+	{
+		FUiTheme::PushChosenButtonColors();
+	}
+	if (ImGui::Button("Filters"))
+	{
+		ImGui::OpenPopup("##Kinds");
+	}
+	if (bHasKinds)
+	{
+		FUiTheme::PopChosenButtonColors();
+	}
+	Frame.Items.NameLastItem(ItemPrefix + "/Filters");
+	ImGui::SetItemTooltip("%s", "Show only assets of some kinds");
+	if (ImGui::BeginPopup("##Kinds"))
+	{
+		// Several kinds can be ticked one after another: the list stays open until the user goes elsewhere.
+		ImGui::PushItemFlag(ImGuiItemFlags_AutoClosePopups, false);
+		for (const EContentKind Kind : FilterKinds)
+		{
+			if (ImGui::MenuItem(GetKindsWord(Kind), nullptr, Filter.HasKind(Kind)))
+			{
+				Filter.ToggleKind(Kind);
+			}
+			Frame.Items.NameLastItem(std::format("{}/Filters/{}", ItemPrefix, GetKindsWord(Kind)));
+		}
+		ImGui::PopItemFlag();
+		ImGui::EndPopup();
+	}
+
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth(-1.0f);
+	ImGui::InputTextWithHint("##Search", "Search", &Filter.SearchText);
+	Frame.Items.NameLastItem(ItemPrefix + "/Search");
 }
 
 void FContentBrowser::DrawTree(FUiFrame& Frame)
@@ -369,22 +444,23 @@ void FContentBrowser::DrawTiles(FUiFrame& Frame)
 		return;
 	}
 
-	std::string Error;
-	const std::vector<FTile> Tiles = GatherTiles(Frame, Error);
-	if (!Error.empty())
+	GatherTiles(Frame);
+	if (!TilesError.empty())
 	{
 		const FColor ErrorColor = FUiTheme::GetErrorColor();
 		ImGui::PushStyleColor(ImGuiCol_Text, ToImColor(ErrorColor));
-		ImGui::TextWrapped("%s", Error.c_str());
+		ImGui::TextWrapped("%s", TilesError.c_str());
 		ImGui::PopStyleColor();
 		Frame.Items.NameLastItem(ItemPrefix + "/Error");
 	}
 	if (Tiles.empty())
 	{
-		if (Error.empty())
+		// Where something could not be read, that is why nothing is shown: it cannot be said to hold nothing.
+		if (TilesError.empty())
 		{
-			ImGui::TextDisabled("%s", "Nothing is here.");
-			Frame.Items.NameLastItem(ItemPrefix + "/Empty");
+			const bool bIsNarrowing = Filter.IsNarrowing();
+			ImGui::TextDisabled("%s", bIsNarrowing ? "Nothing here has that name and kind." : "Nothing is here.");
+			Frame.Items.NameLastItem(ItemPrefix + (bIsNarrowing ? "/NothingFound" : "/Empty"));
 		}
 		return;
 	}
@@ -425,21 +501,29 @@ void FContentBrowser::DrawTiles(FUiFrame& Frame)
 	}
 }
 
-std::vector<FContentBrowser::FTile> FContentBrowser::GatherTiles(FUiFrame& Frame, std::string& OutError)
+void FContentBrowser::GatherTiles(FUiFrame& Frame)
 {
-	std::vector<FTile> Tiles;
-	FUiContent& Content = Frame.Content;
-
-	if (!Place.File.empty())
+	const FUiContent& Content = Frame.Content;
+	const bool bIsGathered = TilesReadCount == Content.GetReadCount() && TilesPlace == Place && TilesFilter == Filter;
+	if (bIsGathered)
 	{
-		const FUiContent::FOpenedFile& Opened = Content.OpenFile(Frame.Editor, Place.File);
-		OutError = Opened.Error;
-		for (const FUiAsset& Asset : Opened.Assets)
-		{
-			Tiles.push_back(
-				{Asset.Path, std::string(GetKey(Asset.Path)), FindKindOfAsset(Asset), ETileOpening::Nothing});
-		}
-		return Tiles;
+		return;
+	}
+	TilesReadCount = Content.GetReadCount();
+	TilesPlace = Place;
+	TilesFilter = Filter;
+	Tiles.clear();
+	TilesError.clear();
+
+	if (Place.Root == ERoot::Content && !Content.GetIndex().GetReadError().empty())
+	{
+		TilesError =
+			std::format("Not all of the content of the project could be read: {}.", Content.GetIndex().GetReadError());
+	}
+	if (!Place.File.empty() || Filter.IsNarrowing())
+	{
+		GatherMatchingTiles(Frame);
+		return;
 	}
 
 	if (Place.Root == ERoot::Engine)
@@ -448,13 +532,7 @@ std::vector<FContentBrowser::FTile> FContentBrowser::GatherTiles(FUiFrame& Frame
 		{
 			Tiles.push_back({File, std::string(GetLastPart(File)), std::nullopt, ETileOpening::File});
 		}
-		return Tiles;
-	}
-
-	if (!Content.GetIndex().GetReadError().empty())
-	{
-		OutError =
-			std::format("Not all of the content of the project could be read: {}.", Content.GetIndex().GetReadError());
+		return;
 	}
 	for (const std::string& Folder : Content.GetChildFolders(Place.Folder))
 	{
@@ -462,18 +540,69 @@ std::vector<FContentBrowser::FTile> FContentBrowser::GatherTiles(FUiFrame& Frame
 	}
 	for (const FContentIndex::FFile* const File : Content.GetFiles(Place.Folder))
 	{
-		ETileOpening Opening = ETileOpening::Nothing;
-		if (File->Kind == EContentKind::Model)
-		{
-			Opening = ETileOpening::File;
-		}
-		else if (File->Kind == EContentKind::Scene)
-		{
-			Opening = ETileOpening::Scene;
-		}
-		Tiles.push_back({File->Path, GetStem(File->Path), File->Kind, Opening});
+		Tiles.push_back(MakeFileTile(*File));
 	}
-	return Tiles;
+}
+
+void FContentBrowser::GatherMatchingTiles(FUiFrame& Frame)
+{
+	// The assets of a file of several that is looked into: the place, or each file that the engine has built in.
+	FUiContent& Content = Frame.Content;
+	const auto AddAssets = [this, &Frame, &Content](const std::string& File)
+	{
+		const FUiContent::FOpenedFile& Opened = Content.OpenFile(Frame.Editor, File);
+		if (!Opened.Error.empty())
+		{
+			TilesError = Opened.Error;
+		}
+		for (const FUiAsset& Asset : Opened.Assets)
+		{
+			const std::optional<EContentKind> Kind = FindKindOfAsset(Asset);
+			std::string Name(GetKey(Asset.Path));
+			const bool bIsShown = Kind.has_value() ? Filter.Matches(Name, *Kind) : !Filter.IsNarrowing();
+			if (bIsShown)
+			{
+				Tiles.push_back({Asset.Path, std::move(Name), Kind, ETileOpening::Nothing});
+			}
+		}
+	};
+	if (!Place.File.empty())
+	{
+		AddAssets(Place.File);
+		return;
+	}
+	if (Place.Root == ERoot::Engine)
+	{
+		for (const std::string& File : FAssetManager::GetBuiltInFiles())
+		{
+			AddAssets(File);
+		}
+		return;
+	}
+
+	// The files of the place and of every folder below it. A model is not looked into for its assets: it may be
+	// large, and is looked into only when it is opened (D-075).
+	for (const FContentIndex::FFile& File : Content.GetIndex().GetFiles())
+	{
+		if (IsBelow(File.Path, Place.Folder) && Filter.Matches(GetStem(File.Path), File.Kind))
+		{
+			Tiles.push_back(MakeFileTile(File));
+		}
+	}
+}
+
+FContentBrowser::FTile FContentBrowser::MakeFileTile(const FContentIndex::FFile& File)
+{
+	ETileOpening Opening = ETileOpening::Nothing;
+	if (File.Kind == EContentKind::Model)
+	{
+		Opening = ETileOpening::File;
+	}
+	else if (File.Kind == EContentKind::Scene)
+	{
+		Opening = ETileOpening::Scene;
+	}
+	return {File.Path, GetStem(File.Path), File.Kind, Opening};
 }
 
 void FContentBrowser::DrawTile(FUiFrame& Frame, const FTile& Tile)
@@ -499,7 +628,12 @@ void FContentBrowser::DrawTile(FUiFrame& Frame, const FTile& Tile)
 					Pending.PlaceToShow = FPlace{ERoot::Content, Tile.Path, std::string()};
 					break;
 				case ETileOpening::File:
-					Pending.PlaceToShow = FPlace{Place.Root, Place.Folder, Tile.Path};
+					// A file that a narrowing found below the place is opened where it is, and shown whole: what was
+					// looked for among files is not what its assets are called.
+					Pending.PlaceToShow = FPlace{Place.Root,
+						Place.Root == ERoot::Content ? GetParentFolder(Tile.Path) : Place.Folder,
+						Tile.Path};
+					Pending.bEndNarrowing = true;
 					break;
 				case ETileOpening::Scene:
 					// The menu bar opens it, unless a game exists then, when the scene being edited waits unchanged
@@ -576,6 +710,10 @@ void FContentBrowser::CarryOut(FUiFrame& Frame)
 		Place = *Pending.PlaceToShow;
 		SelectedPath.clear();
 		bRevealPlace = true;
+	}
+	if (Pending.bEndNarrowing)
+	{
+		Filter = FContentFilter();
 	}
 	if (Pending.SceneToOpen.has_value())
 	{

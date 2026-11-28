@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 
+#include "Assets/ContentFilter.h"
+#include "Assets/ContentIndex.h"
 #include "Assets/ContentKind.h"
 
 #include <filesystem>
@@ -22,6 +24,12 @@ struct FUiFrame;
  * of the next frame (FUiRequests::SceneToOpen). A model is looked into then and only then, never because it is in
  * sight, because a model may be large (D-075).
  *
+ * Above the tiles are a list of the kinds to show and a field to search with (FContentFilter, D-092). While they
+ * narrow what is shown, the tiles are what matches, in the order of their paths and without folders: in a folder, the
+ * files of it and of every folder below it; in a model, or a file that the engine has built in, its assets; and at the
+ * top of Engine, the assets of the files that the engine has built in. A model that is not opened is not looked into.
+ * A file that is opened by a double click is shown whole, also where a narrowing found it: the narrowing ends there.
+ *
  * While the keyboard is in its tree or its tiles, which it is once the user clicks there, Delete, F2 and Ctrl+D are
  * the view's, and do nothing: they would act on what is selected in the scene, which the user does not look at then,
  * and assets cannot be deleted, renamed or copied yet.
@@ -29,7 +37,9 @@ struct FUiFrame;
  * The view keeps its own place, and which of its tiles is selected: neither is part of the scene or of the editor.
  * Its items are named after the prefix it is made with: "<Prefix>/Tree/Content/Models" is the row of the folder
  * Models in the tree, "<Prefix>/Folder/Models" the tile of that folder, "<Prefix>/Tile/Models/Crate.glb" the tile of
- * a file, "<Prefix>/Tile/Engine/Shapes#Cube" the tile of an asset, and "<Prefix>/Tiles" the area of the tiles.
+ * a file, "<Prefix>/Tile/Engine/Shapes#Cube" the tile of an asset, and "<Prefix>/Tiles" the area of the tiles;
+ * "<Prefix>/Search" is the field, "<Prefix>/Filters" the button that opens the list of kinds and
+ * "<Prefix>/Filters/Pictures" a line of it.
  */
 class FContentBrowser
 {
@@ -94,6 +104,9 @@ private:
 		std::optional<FPlace> PlaceToShow;
 		std::optional<std::string> SceneToOpen;
 		bool bRefresh = false;
+
+		/** True if the place to show is to be shown whole, as a file that is opened is. */
+		bool bEndNarrowing = false;
 	};
 
 	/** Puts the view back at the top for another project, and at the nearest place there is for one that is gone. */
@@ -111,8 +124,21 @@ private:
 	/** Lays out the tiles of the place, or the line that says why there are none. */
 	void DrawTiles(FUiFrame& Frame);
 
-	/** Returns the tiles of the place, folders first; files of several assets are looked into here when opened. */
-	std::vector<FTile> GatherTiles(FUiFrame& Frame, std::string& OutError);
+	/**
+	 * Gathers the tiles of the place as the filter has them, and why some may be missing, unless they were gathered
+	 * already for the content as it was read, the place and the filter. A file of several assets that is the place is
+	 * looked into here, and so is each file that the engine has built in while a narrowing looks at the top of Engine.
+	 */
+	void GatherTiles(FUiFrame& Frame);
+
+	/**
+	 * Adds the tiles that the filter shows: of the files in the place and below it, of the assets of the file that is
+	 * the place, or, at the top of Engine, of the assets of the files that the engine has built in.
+	 */
+	void GatherMatchingTiles(FUiFrame& Frame);
+
+	/** Returns the tile of a file of the content. */
+	static FTile MakeFileTile(const FContentIndex::FFile& File);
 
 	/** Lays out one tile at the cursor. */
 	void DrawTile(FUiFrame& Frame, const FTile& Tile);
@@ -133,6 +159,20 @@ private:
 
 	/** The content directory that the place is in: for another one, or none, the view begins again at the top. */
 	std::filesystem::path ShownContentDirectory;
+
+	/** What the user narrows what is shown to. */
+	FContentFilter Filter;
+
+	/**
+	 * The tiles as they were gathered, why some may be missing, and what they were gathered for: the count of times
+	 * that the content had been read, the place and the filter. They are gathered again when one of those changes,
+	 * and not in every frame, because a large folder or a search of a large project has many.
+	 */
+	std::vector<FTile> Tiles;
+	std::string TilesError;
+	int64 TilesReadCount = -1;
+	FPlace TilesPlace;
+	FContentFilter TilesFilter;
 
 	FPending Pending;
 };

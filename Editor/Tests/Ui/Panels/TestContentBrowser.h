@@ -1,0 +1,133 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+#include "Commands/CommandResult.h"
+#include "Core/FileHelper.h"
+#include "Editor.h"
+#include "Json/JsonValue.h"
+#include "Logging/LogMessage.h"
+#include "Math/Color.h"
+#include "Math/LinearColor.h"
+#include "Rendering/HdrImage.h"
+#include "Rendering/Image.h"
+#include "Rendering/ImageFile.h"
+#include "Rendering/TestGltfFiles.h"
+#include "TestEditorObjects.h"
+#include "TestSupport/ScopedLogCapture.h"
+#include "TestSupport/ScopedTempDirectory.h"
+#include "Ui/TestEditorUi.h"
+
+#include <doctest/doctest.h>
+
+#include <filesystem>
+#include <ostream>
+#include <string>
+#include <string_view>
+
+// What the tests of the Content Browser share: a project in a temporary directory, whose files a test writes as
+// another program would, or has the editor write with its commands.
+
+/** How many frames the mouse rests on a tile for its tooltip: half a second, longer than any delay of the library. */
+inline constexpr int32 TileRestingFrameCount = 30;
+
+/** The text of a material file that gives its material nothing of its own. */
+inline constexpr std::string_view EmptyMaterialText =
+	R"({"Format": "WhiteWolfMaterial", "Version": 1, "Properties": {}})";
+
+/** Returns how many messages of a category have been logged that begin with a text. */
+inline int32 CountMessagesBeginningWith(
+	const FScopedLogCapture& Capture, std::string_view Category, std::string_view Beginning)
+{
+	int32 Count = 0;
+	for (const FLogMessage& Message : Capture.GetMessages())
+	{
+		if (Message.Category == Category && Message.Text.starts_with(Beginning))
+		{
+			++Count;
+		}
+	}
+	return Count;
+}
+
+/** Gives the editor a command with arguments written as JSON text, which the test expects to succeed. */
+inline FJsonValue RunCommand(FEditorUiTest& Test, std::string_view Name, std::string_view ArgumentText = "{}")
+{
+	const FCommandResult Result = Test.Editor.ExecuteCommand(Name, ParseTestJson(ArgumentText));
+	INFO("Command ", std::string(Name), ": ", Result.GetError());
+	REQUIRE(Result.HasSucceeded());
+	return Result.GetValue();
+}
+
+/** An editor with its user interface and a project, into whose content the test writes the files it needs. */
+struct FContentBrowserTest : FEditorUiTest
+{
+	static constexpr int32 SurfaceWidth = 1280;
+	static constexpr int32 SurfaceHeight = 1000;
+
+	FContentBrowserTest()
+		: FEditorUiTest(SurfaceWidth, SurfaceHeight)
+	{
+		Content = CreateTestProject(Editor, Directory.GetPath());
+		DrawFrames(3);
+	}
+
+	/** Returns where a file of the project's content is, and makes sure that its folder is there. */
+	std::filesystem::path MakeFilePath(const std::string& File) const
+	{
+		std::filesystem::path Path = Content / FFileHelper::PathFromUtf8(File);
+		std::filesystem::create_directories(Path.parent_path());
+		return Path;
+	}
+
+	void WritePicture(const std::string& File) const
+	{
+		std::string Error;
+		REQUIRE(FImageFile::SavePng(FImage(2, 2, FColor(255, 0, 0, 255)), MakeFilePath(File), Error));
+	}
+
+	void WriteEnvironment(const std::string& File) const
+	{
+		std::string Error;
+		REQUIRE(FImageFile::SaveHdr(FHdrImage(4, 2, FLinearColor(1.0f, 1.0f, 1.0f)), MakeFilePath(File), Error));
+	}
+
+	/** Writes the test square, a model of one mesh with one material. */
+	void WriteSquare(const std::string& File) const
+	{
+		WriteTestGltfFile(MakeFilePath(File), FTestGltf().BuildWithEmbeddedBuffer(MakeTestSquareBuffer()));
+	}
+
+	void WriteText(const std::string& File, std::string_view Text) const
+	{
+		WriteTestGltfFile(MakeFilePath(File), Text);
+	}
+
+	/** Writes a file of every kind, files that are no assets, and folders, one of them with nothing in it. */
+	void WriteOneOfEach() const
+	{
+		WriteSquare("Models/Crate.gltf");
+		WriteText("Models/Square.bin", "Not an asset");
+		std::filesystem::create_directories(Content / "Models" / "Props");
+		WritePicture("Textures/Wood.png");
+		WriteEnvironment("Sky.hdr");
+		WriteText("Brick.wwmaterial", EmptyMaterialText);
+		WriteText("Level.wwscene", "A scene is not read to be shown");
+		WriteText("Notes.txt", "Not an asset");
+	}
+
+	/** Has the browser read the content again, as its button does. */
+	void Refresh()
+	{
+		Click("ContentBrowser/Refresh");
+	}
+
+	/** Moves the mouse onto the viewport, away from the tiles, whose colour it changes where it rests. */
+	void MoveMouseAway()
+	{
+		MoveMouse(RequireItem("Viewport").GetCenter());
+	}
+
+	const FScopedTempDirectory Directory;
+	std::filesystem::path Content;
+};

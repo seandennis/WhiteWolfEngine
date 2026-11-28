@@ -27,6 +27,7 @@ void FUiContent::Refresh(FEditor& Editor, bool bForce)
 	}
 
 	ReadRevision = Editor.GetContentRevision();
+	++ReadCount;
 	const FProject* const Project = Editor.GetProject();
 	ContentDirectory = Project != nullptr ? Project->GetContentDirectory() : std::filesystem::path();
 	Index = Project != nullptr ? FContentIndex::Read(ContentDirectory) : FContentIndex();

@@ -50,6 +50,15 @@ public:
 		return !ContentDirectory.empty();
 	}
 
+	/**
+	 * Returns how many times the content has been read: what a view compares with the count it gathered its tiles at,
+	 * to know that it has to gather them again.
+	 */
+	int64 GetReadCount() const
+	{
+		return ReadCount;
+	}
+
 	/** Returns the content directory that was read last; empty without a project. */
 	const std::filesystem::path& GetContentDirectory() const
 	{
@@ -83,6 +92,9 @@ private:
 	/** The content directory that was read, and the editor's revision of the content then; -1 before the first. */
 	std::filesystem::path ContentDirectory;
 	int64 ReadRevision = -1;
+
+	/** See GetReadCount. */
+	int64 ReadCount = 0;
 
 	/** The paths of the folders in each folder, and the places in Index's files of the files in each folder. */
 	std::map<std::string, std::vector<std::string>, std::less<>> ChildFolders;

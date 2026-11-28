@@ -1,21 +1,14 @@
 #include "Assets/TestAssets.h"
-#include "Commands/CommandResult.h"
 #include "Core/FileHelper.h"
 #include "Editor.h"
 #include "Input/Key.h"
 #include "Json/JsonValue.h"
-#include "Logging/LogMessage.h"
 #include "Math/Color.h"
-#include "Math/LinearColor.h"
-#include "Rendering/HdrImage.h"
-#include "Rendering/Image.h"
-#include "Rendering/ImageFile.h"
-#include "Rendering/TestGltfFiles.h"
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
 #include "TestEditorObjects.h"
-#include "TestSupport/ScopedLogCapture.h"
 #include "TestSupport/ScopedTempDirectory.h"
+#include "Ui/Panels/TestContentBrowser.h"
 #include "Ui/TestEditorUi.h"
 #include "Ui/UiRectangle.h"
 
@@ -27,118 +20,11 @@
 #include <initializer_list>
 #include <ostream>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
 // The Content Browser, used as a person uses it: with a mouse, through FEditorUi, on a project in a temporary
 // directory, whose files a test writes as another program would, or has the editor write with its commands.
-
-namespace
-{
-	constexpr int32 SurfaceWidth = 1280;
-	constexpr int32 SurfaceHeight = 1000;
-
-	/** How many frames the mouse rests on a tile for its tooltip: half a second, longer than any delay of the library.
-	 */
-	constexpr int32 RestingFrameCount = 30;
-
-	/** The text of a material file that gives its material nothing of its own. */
-	constexpr std::string_view MaterialText = R"({"Format": "WhiteWolfMaterial", "Version": 1, "Properties": {}})";
-
-	/** Returns how many messages of a category have been logged that begin with a text. */
-	int32 CountMessages(const FScopedLogCapture& Capture, std::string_view Category, std::string_view Beginning)
-	{
-		int32 Count = 0;
-		for (const FLogMessage& Message : Capture.GetMessages())
-		{
-			if (Message.Category == Category && Message.Text.starts_with(Beginning))
-			{
-				++Count;
-			}
-		}
-		return Count;
-	}
-
-	/** Gives the editor a command with arguments written as JSON text, which the test expects to succeed. */
-	FJsonValue Run(FEditorUiTest& Test, std::string_view Name, std::string_view ArgumentText = "{}")
-	{
-		const FCommandResult Result = Test.Editor.ExecuteCommand(Name, ParseTestJson(ArgumentText));
-		INFO("Command ", std::string(Name), ": ", Result.GetError());
-		REQUIRE(Result.HasSucceeded());
-		return Result.GetValue();
-	}
-
-	/** An editor with its user interface and a project, into whose content the test writes the files it needs. */
-	struct FBrowserTest : FEditorUiTest
-	{
-		FBrowserTest()
-			: FEditorUiTest(SurfaceWidth, SurfaceHeight)
-		{
-			Content = CreateTestProject(Editor, Directory.GetPath());
-			DrawFrames(3);
-		}
-
-		/** Returns where a file of the project's content is, and makes sure that its folder is there. */
-		std::filesystem::path MakeFilePath(const std::string& File) const
-		{
-			std::filesystem::path Path = Content / FFileHelper::PathFromUtf8(File);
-			std::filesystem::create_directories(Path.parent_path());
-			return Path;
-		}
-
-		void WritePicture(const std::string& File) const
-		{
-			std::string Error;
-			REQUIRE(FImageFile::SavePng(FImage(2, 2, FColor(255, 0, 0, 255)), MakeFilePath(File), Error));
-		}
-
-		void WriteEnvironment(const std::string& File) const
-		{
-			std::string Error;
-			REQUIRE(FImageFile::SaveHdr(FHdrImage(4, 2, FLinearColor(1.0f, 1.0f, 1.0f)), MakeFilePath(File), Error));
-		}
-
-		/** Writes the test square, a model of one mesh with one material. */
-		void WriteSquare(const std::string& File) const
-		{
-			WriteTestGltfFile(MakeFilePath(File), FTestGltf().BuildWithEmbeddedBuffer(MakeTestSquareBuffer()));
-		}
-
-		void WriteText(const std::string& File, std::string_view Text) const
-		{
-			WriteTestGltfFile(MakeFilePath(File), Text);
-		}
-
-		/** Writes a file of every kind, files that are no assets, and folders, one of them with nothing in it. */
-		void WriteOneOfEach() const
-		{
-			WriteSquare("Models/Crate.gltf");
-			WriteText("Models/Square.bin", "Not an asset");
-			std::filesystem::create_directories(Content / "Models" / "Props");
-			WritePicture("Textures/Wood.png");
-			WriteEnvironment("Sky.hdr");
-			WriteText("Brick.wwmaterial", MaterialText);
-			WriteText("Level.wwscene", "A scene is not read to be shown");
-			WriteText("Notes.txt", "Not an asset");
-		}
-
-		/** Has the browser read the content again, as its button does. */
-		void Refresh()
-		{
-			Click("ContentBrowser/Refresh");
-		}
-
-		/** Moves the mouse onto the viewport, away from the tiles, whose colour it changes where it rests. */
-		void MoveMouseAway()
-		{
-			MoveMouse(RequireItem("Viewport").GetCenter());
-		}
-
-		const FScopedTempDirectory Directory;
-		std::filesystem::path Content;
-	};
-}
 
 TEST_SUITE("FContentBrowserPanel")
 {
@@ -189,7 +75,7 @@ TEST_SUITE("FContentBrowserPanel")
 
 	TEST_CASE("The tree lists the folders of the content, and a folder's tiles are its folders and then its files")
 	{
-		FBrowserTest Test;
+		FContentBrowserTest Test;
 		Test.WriteOneOfEach();
 		Test.Refresh();
 
@@ -212,7 +98,7 @@ TEST_SUITE("FContentBrowserPanel")
 
 	TEST_CASE("A double click on a folder goes into it, and the tree opens down to it")
 	{
-		FBrowserTest Test;
+		FContentBrowserTest Test;
 		Test.WriteOneOfEach();
 		Test.Refresh();
 
@@ -234,7 +120,7 @@ TEST_SUITE("FContentBrowserPanel")
 
 	TEST_CASE("A double click on a model shows its assets, which is when the model is looked into, and only then")
 	{
-		FBrowserTest Test;
+		FContentBrowserTest Test;
 		Test.WriteOneOfEach();
 		Test.Refresh();
 		Test.DoubleClick("ContentBrowser/Folder/Models");
@@ -242,22 +128,22 @@ TEST_SUITE("FContentBrowserPanel")
 
 		// The mouse resting on the model's tile shows what it is, and looks into nothing.
 		Test.MoveMouse(Test.RequireItem(Model).GetCenter());
-		Test.DrawFrames(RestingFrameCount);
+		Test.DrawFrames(TileRestingFrameCount);
 		CHECK(Test.HasItem(Model + "/Tooltip"));
-		CHECK(CountMessages(Test.Capture, "LogAssets", "Loaded 'Models/") == 0);
+		CHECK(CountMessagesBeginningWith(Test.Capture, "LogAssets", "Loaded 'Models/") == 0);
 
 		Test.DoubleClick(Model);
 
 		CHECK(Test.HasItem(Model + "#Meshes/0/Primitives/0"));
 		CHECK(Test.HasItem(Model + "#Materials/0"));
 		Test.DrawFrames(3);
-		CHECK(CountMessages(Test.Capture, "LogAssets", "Loaded 'Models/Crate.gltf'") == 1);
+		CHECK(CountMessagesBeginningWith(Test.Capture, "LogAssets", "Loaded 'Models/Crate.gltf'") == 1);
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
 	TEST_CASE("A model that cannot be read says why where its assets would be, and is asked once")
 	{
-		FBrowserTest Test;
+		FContentBrowserTest Test;
 		Test.WriteText("Broken.gltf", "This is no glTF");
 		Test.Refresh();
 
@@ -266,16 +152,16 @@ TEST_SUITE("FContentBrowserPanel")
 
 		CHECK(Test.HasItem("ContentBrowser/Error"));
 		CHECK_FALSE(Test.HasItem("ContentBrowser/Empty"));
-		CHECK(CountMessages(Test.Capture, "LogEditor", "Command Asset.Describe failed") == 1);
+		CHECK(CountMessagesBeginningWith(Test.Capture, "LogEditor", "Command Asset.Describe failed") == 1);
 	}
 
 	TEST_CASE("A double click on a scene opens it in the next frame, with a history of its own")
 	{
-		FBrowserTest Test;
-		Run(Test, "Entity.Create", R"({"Name": "Hero"})");
-		Run(Test, "Scene.Save", R"({"Path": "Levels/One.wwscene"})");
-		Run(Test, "Scene.New");
-		Run(Test, "Entity.Create", R"({"Name": "Other"})");
+		FContentBrowserTest Test;
+		RunCommand(Test, "Entity.Create", R"({"Name": "Hero"})");
+		RunCommand(Test, "Scene.Save", R"({"Path": "Levels/One.wwscene"})");
+		RunCommand(Test, "Scene.New");
+		RunCommand(Test, "Entity.Create", R"({"Name": "Other"})");
 		Test.DrawFrames(3);
 
 		Test.DoubleClick("ContentBrowser/Folder/Levels");
@@ -290,7 +176,7 @@ TEST_SUITE("FContentBrowserPanel")
 
 	TEST_CASE("A scene that cannot be opened is asked for in the window for scenes, which says why")
 	{
-		FBrowserTest Test;
+		FContentBrowserTest Test;
 		Test.WriteText("Broken.wwscene", "This is no scene");
 		Test.Refresh();
 
@@ -298,21 +184,21 @@ TEST_SUITE("FContentBrowserPanel")
 
 		CHECK(Test.HasItem("OpenScene/Path"));
 		CHECK(Test.Editor.GetScenePath().empty());
-		CHECK(CountMessages(Test.Capture, "LogEditor", "Command Scene.Open failed") == 1);
+		CHECK(CountMessagesBeginningWith(Test.Capture, "LogEditor", "Command Scene.Open failed") == 1);
 		Test.Click("OpenScene/Cancel");
 	}
 
 	TEST_CASE("During a game a double click on a scene opens nothing, and its tooltip says so")
 	{
-		FBrowserTest Test;
-		Run(Test, "Scene.Save", R"({"Path": "One.wwscene"})");
+		FContentBrowserTest Test;
+		RunCommand(Test, "Scene.Save", R"({"Path": "One.wwscene"})");
 		Test.Editor.StartPlay();
 		Test.DrawFrames(3);
 		const std::string Scene = "ContentBrowser/Tile/One.wwscene";
 
 		Test.DoubleClick(Scene);
 		Test.MoveMouse(Test.RequireItem(Scene).GetCenter());
-		Test.DrawFrames(RestingFrameCount);
+		Test.DrawFrames(TileRestingFrameCount);
 
 		CHECK(Test.HasItem(Scene + "/Tooltip/Playing"));
 		CHECK(Test.Editor.IsPlaying());
@@ -323,7 +209,7 @@ TEST_SUITE("FContentBrowserPanel")
 
 	TEST_CASE("What a command writes shows at once, and what another program writes once the window is back")
 	{
-		FBrowserTest Test;
+		FContentBrowserTest Test;
 
 		// Another program, while the editor has the keyboard: nothing reads the content.
 		Test.WritePicture("Textures/Wood.png");
@@ -339,10 +225,10 @@ TEST_SUITE("FContentBrowserPanel")
 		CHECK(Test.HasItem("ContentBrowser/Tile/Stone.png"));
 
 		// The editor's commands say that they wrote files.
-		Run(Test, "Asset.CreateFolder", R"({"Path": "Made"})");
+		RunCommand(Test, "Asset.CreateFolder", R"({"Path": "Made"})");
 		Test.DrawFrame();
 		CHECK(Test.HasItem("ContentBrowser/Folder/Made"));
-		Run(Test, "Asset.CreateMaterial", R"({"Path": "Red.wwmaterial"})");
+		RunCommand(Test, "Asset.CreateMaterial", R"({"Path": "Red.wwmaterial"})");
 		Test.DrawFrame();
 		CHECK(Test.HasItem("ContentBrowser/Tile/Red.wwmaterial"));
 		Test.PressKey(EKey::S, {EKey::LeftControl});
@@ -354,7 +240,7 @@ TEST_SUITE("FContentBrowserPanel")
 
 	TEST_CASE("A folder that is gone puts the view at the nearest one above it")
 	{
-		FBrowserTest Test;
+		FContentBrowserTest Test;
 		Test.WritePicture("Textures/Grass.png");
 		Test.WritePicture("Textures/Walls/Brick.png");
 		Test.Refresh();
@@ -372,7 +258,7 @@ TEST_SUITE("FContentBrowserPanel")
 
 	TEST_CASE("Another project is shown from its top, also where it has the folder that was shown")
 	{
-		FBrowserTest Test;
+		FContentBrowserTest Test;
 		const std::filesystem::path FirstProject = Test.Content.parent_path();
 		const FScopedTempDirectory Other;
 		const std::filesystem::path OtherContent = CreateTestProject(Test.Editor, Other.GetPath());
@@ -380,7 +266,7 @@ TEST_SUITE("FContentBrowserPanel")
 		Test.WritePicture("Textures/Grass.png");
 		const auto OpenProject = [&Test](const std::filesystem::path& Directory)
 		{
-			Run(Test,
+			RunCommand(Test,
 				"Project.Open",
 				std::format(R"({{"Path": {}}})", WriteTestJson(FJsonValue(FFileHelper::PathToUtf8(Directory)))));
 			Test.DrawFrames(3);
@@ -398,7 +284,7 @@ TEST_SUITE("FContentBrowserPanel")
 
 	TEST_CASE("A click selects a tile, and a click beside the tiles selects none")
 	{
-		FBrowserTest Test;
+		FContentBrowserTest Test;
 		Test.WritePicture("Wood.png");
 		Test.Refresh();
 		const std::string Tile = "ContentBrowser/Tile/Wood.png";
@@ -425,10 +311,11 @@ TEST_SUITE("FContentBrowserPanel")
 
 	TEST_CASE("While the keyboard is in the browser, Delete, F2 and Ctrl+D leave the selected entities alone")
 	{
-		FBrowserTest Test;
+		FContentBrowserTest Test;
 		Test.WritePicture("Wood.png");
 		Test.Refresh();
-		const int64 PlayerId = Run(Test, "Entity.Create", R"({"Name": "Player"})").FindMember("Id")->GetInteger();
+		const int64 PlayerId =
+			RunCommand(Test, "Entity.Create", R"({"Name": "Player"})").FindMember("Id")->GetInteger();
 		Test.Editor.SetSelection({PlayerId});
 		Test.DrawFrames(3);
 		Test.Click("ContentBrowser/Tile/Wood.png");
@@ -450,7 +337,7 @@ TEST_SUITE("FContentBrowserPanel")
 	TEST_CASE(
 		"Names are shown whole and told apart, whatever is in them, and a long one is cut, with its tooltip whole")
 	{
-		FBrowserTest Test;
+		FContentBrowserTest Test;
 		// For Dear ImGui, text after "##" only tells widgets apart, and "###" forgets what came before it.
 		for (const char* const Folder : {"A##B/One", "A##C/Two", "a###b/Three", "c###b/Four"})
 		{
@@ -484,31 +371,32 @@ TEST_SUITE("FContentBrowserPanel")
 
 		const std::string Long = "ContentBrowser/Tile/AVeryLongNameOfAPictureThatGoesOnAndOn.png";
 		Test.MoveMouse(Test.RequireItem(Long).GetCenter());
-		Test.DrawFrames(RestingFrameCount);
+		Test.DrawFrames(TileRestingFrameCount);
 		CHECK(Test.RequireItem(Long + "/Tooltip").GetWidth() > Test.RequireItem(Long).GetWidth() * 2.0f);
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
 	TEST_CASE("A material whose changes are not saved has a mark, which goes once it is saved")
 	{
-		FBrowserTest Test;
-		Run(Test, "Asset.CreateMaterial", R"({"Path": "Brick.wwmaterial"})");
+		FContentBrowserTest Test;
+		RunCommand(Test, "Asset.CreateMaterial", R"({"Path": "Brick.wwmaterial"})");
 		Test.DrawFrames(3);
 		const std::string Mark = "ContentBrowser/Tile/Brick.wwmaterial/Unsaved";
 		CHECK_FALSE(Test.HasItem(Mark));
 
-		Run(Test, "Asset.SetProperty", R"({"Asset": "Brick.wwmaterial", "Property": "Roughness", "Value": 0.25})");
+		RunCommand(
+			Test, "Asset.SetProperty", R"({"Asset": "Brick.wwmaterial", "Property": "Roughness", "Value": 0.25})");
 		Test.DrawFrame();
 		CHECK(Test.HasItem(Mark));
 
-		Run(Test, "Asset.Save", R"({"Asset": "Brick.wwmaterial"})");
+		RunCommand(Test, "Asset.Save", R"({"Asset": "Brick.wwmaterial"})");
 		Test.DrawFrame();
 		CHECK_FALSE(Test.HasItem(Mark));
 	}
 
 	TEST_CASE("Only the rows of tiles that are in sight are laid out, and the wheel reaches the last")
 	{
-		FBrowserTest Test;
+		FContentBrowserTest Test;
 		constexpr int32 FileCount = 300;
 		for (int32 Index = 0; Index < FileCount; ++Index)
 		{
