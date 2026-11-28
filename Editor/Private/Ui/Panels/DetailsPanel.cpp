@@ -149,7 +149,7 @@ void FDetailsPanel::Draw(FUiFrame& Frame)
 {
 	if (Frame.Workspace.bShowDetails)
 	{
-		if (FUiPanel::Begin(Title, Frame.Workspace.bShowDetails))
+		if (FUiPanel::Begin(Frame, Title, Frame.Workspace.bShowDetails))
 		{
 			Pending = FPending();
 			const std::vector<int64> Selection = Frame.Editor.GetSelection();

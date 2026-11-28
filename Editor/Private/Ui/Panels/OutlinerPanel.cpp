@@ -54,7 +54,7 @@ void FOutlinerPanel::Draw(FUiFrame& Frame)
 		return;
 	}
 
-	if (FUiPanel::Begin(Title, Frame.Workspace.bShowOutliner))
+	if (FUiPanel::Begin(Frame, Title, Frame.Workspace.bShowOutliner))
 	{
 		ImGui::SetNextItemWidth(-1.0f);
 		ImGui::InputTextWithHint("##Search", "Search", &SearchText);

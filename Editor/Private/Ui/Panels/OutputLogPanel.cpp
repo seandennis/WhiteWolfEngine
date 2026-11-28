@@ -83,7 +83,7 @@ void FOutputLogPanel::Draw(FUiFrame& Frame)
 		return;
 	}
 
-	if (FUiPanel::Begin(Title, Frame.Workspace.bShowOutputLog))
+	if (FUiPanel::Begin(Frame, Title, Frame.Workspace.bShowOutputLog))
 	{
 		DrawFilter(Frame);
 		Refresh(Frame.Editor);
