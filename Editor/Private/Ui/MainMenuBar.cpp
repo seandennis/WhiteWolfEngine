@@ -206,7 +206,7 @@ namespace
 
 	/**
 	 * Carries out the keys of the game: Alt+P plays it, or lets a paused game go on, and Escape stops it. They are
-	 * taken after the other shortcuts, which see the game as it was when the frame began.
+	 * taken before the other shortcuts, which then see the game as the rest of the frame does.
 	 */
 	void CarryOutPlayShortcuts(FUiFrame& Frame)
 	{
@@ -221,8 +221,8 @@ namespace
 				Editor, Editor.GetPlayState() == EPlayState::Paused ? EUiPlayAction::Resume : EUiPlayAction::Start);
 		}
 
-		// Escape is the one key that is not asked for in every frame, so that it closes, cancels and takes away
-		// whatever it always did, and stops the game only when there is nothing of that to do.
+		// Escape, like Space while the keyboard's mark is shown, is not asked for in every frame, so that it closes,
+		// cancels and takes away whatever it always did, and stops the game only when there is nothing of that to do.
 		if (Editor.IsPlaying() && IsEscapeFree() && IsShortcutPressed(ImGuiKey_Escape))
 		{
 			CarryOutPlayAction(Editor, EUiPlayAction::Stop);
@@ -248,6 +248,15 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 		const bool bIsBlocked = ImGui::GetTopMostPopupModal() != nullptr;
 		if (!bIsBlocked)
 		{
+			// The game begins, pauses or stops first, as its keys and what the toolbar asked in the frame before say,
+			// so that everything after it sees the game as the rest of the frame does: a window that acts on the scene
+			// being edited, its file or the project must not open in the frame in which a game begins.
+			CarryOutPlayShortcuts(Frame);
+			if (Frame.Requests.PlayAction.has_value())
+			{
+				CarryOutPlayAction(Frame.Editor, *Frame.Requests.PlayAction);
+			}
+
 			// While a game plays, the scene being edited, its file and the project wait unchanged: the keys that would
 			// act on them are still asked for, and what they ask is not done.
 			const bool bIsPlaying = Frame.Editor.IsPlaying();
@@ -291,15 +300,11 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 				RenameSelection(Frame);
 			}
 			CarryOutViewportShortcuts(Frame);
-			CarryOutPlayShortcuts(Frame);
-			if (Frame.Requests.PlayAction.has_value())
-			{
-				CarryOutPlayAction(Frame.Editor, *Frame.Requests.PlayAction);
-			}
 
 			// The windows for projects are also asked for from outside the menu bar: the first when the editor
-			// starts, the second by the first, for someone who has no project to open yet.
-			if (Frame.Requests.bOpenProject)
+			// starts, and never while a game exists, during which no project is opened; the second by the first, for
+			// someone who has no project to open yet.
+			if (Frame.Requests.bOpenProject && !bIsPlaying)
 			{
 				OpenProjectDialog.Open(Frame.Editor);
 			}

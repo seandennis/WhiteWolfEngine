@@ -92,7 +92,7 @@ public:
 	 * Has the window open, in the next frame, that asks which project to work on: the one that File > Open
 	 * Project opens, with the projects that were opened last to choose from and a way to make a new one. The
 	 * executable asks for it when it starts, because a game is made in a project. Does nothing while another
-	 * window is open that has to be answered first.
+	 * window is open that has to be answered first, or while a game exists, which no project is opened during.
 	 */
 	EDITOR_API void AskForProject();
 

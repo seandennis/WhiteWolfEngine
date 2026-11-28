@@ -19,6 +19,7 @@
 #include <doctest/doctest.h>
 
 #include <cstdlib>
+#include <filesystem>
 #include <format>
 #include <ostream>
 #include <string>
@@ -173,6 +174,13 @@ TEST_SUITE("FEditorUi play")
 			Test.PressKey(EKey::Escape);
 			CHECK_FALSE(Test.HasItem("Outliner/Menu/Delete"));
 		}
+		SUBCASE("It closes the Edit menu")
+		{
+			Test.Click("Menu/Edit");
+			REQUIRE(Test.HasItem("Menu/Edit/Stop"));
+			Test.PressKey(EKey::Escape);
+			CHECK_FALSE(Test.HasItem("Menu/Edit/Stop"));
+		}
 		SUBCASE("It ends the typing of a new name, and keeps the old one")
 		{
 			Test.PressKey(EKey::F2);
@@ -274,7 +282,7 @@ TEST_SUITE("FEditorUi play")
 	{
 		FEditorUiTest Test;
 		const FScopedTempDirectory Directory;
-		CreateTestProject(Test.Editor, Directory.GetPath());
+		const std::filesystem::path Content = CreateTestProject(Test.Editor, Directory.GetPath());
 		CreateEntity(Test, "Player");
 		const std::vector<std::string> UndoSteps = Test.Editor.GetHistory().GetUndoStepNames();
 		Test.Editor.StartPlay();
@@ -325,8 +333,64 @@ TEST_SUITE("FEditorUi play")
 
 		// A material can be made during a game: it is a file of the project, and nothing that the game has.
 		ChooseMenuEntry(Test, "File", "New Material...");
-		CHECK(Test.HasItem("NewMaterial/Path"));
-		Test.Click("NewMaterial/Cancel");
+		REQUIRE(Test.HasItem("NewMaterial/Path"));
+		Test.Click("NewMaterial/Create");
+		CHECK_FALSE(Test.HasItem("NewMaterial/Path"));
+		CHECK(std::filesystem::is_regular_file(Content / "Materials" / "NewMaterial.wwmaterial"));
+		CHECK(Test.Editor.IsPlaying());
+		CHECK(Test.Editor.GetHistory().GetUndoStepNames() == UndoSteps);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("No window for the scene being edited opens in the frame in which a game begins")
+	{
+		FEditorUiTest Test;
+
+		SUBCASE("Ctrl+Shift+S pressed in the frame after Play was clicked")
+		{
+			// Ctrl and Shift are held during the click, so that S goes down in the very next frame.
+			Test.MoveMouse(Test.RequireItem("Toolbar/Play").GetCenter());
+			Test.Input.HandleKeyEvent(EKey::LeftControl, EInputEvent::Pressed);
+			Test.Input.HandleKeyEvent(EKey::LeftShift, EInputEvent::Pressed);
+			SetButtonDown(Test, EMouseButton::Left, true);
+			SetButtonDown(Test, EMouseButton::Left, false);
+			Test.SetKeyDown(EKey::S, true);
+			Test.SetKeyDown(EKey::S, false);
+			Test.Input.HandleKeyEvent(EKey::LeftShift, EInputEvent::Released);
+			Test.Input.HandleKeyEvent(EKey::LeftControl, EInputEvent::Released);
+		}
+		SUBCASE("Alt+P pressed in the frame after Save was clicked, for a scene that has no file")
+		{
+			Test.MoveMouse(Test.RequireItem("Toolbar/Save").GetCenter());
+			SetButtonDown(Test, EMouseButton::Left, true);
+			Test.Input.HandleKeyEvent(EKey::LeftAlt, EInputEvent::Pressed);
+			SetButtonDown(Test, EMouseButton::Left, false);
+			Test.SetKeyDown(EKey::P, true);
+			Test.SetKeyDown(EKey::P, false);
+			Test.Input.HandleKeyEvent(EKey::LeftAlt, EInputEvent::Released);
+		}
+		Test.DrawFrames(3);
+
+		// The game began, and the window that would have asked where to save the scene being edited did not open.
+		CHECK(Test.Editor.IsPlaying());
+		CHECK_FALSE(Test.HasItem("SaveScene/Path"));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+		Test.Click("Toolbar/Stop");
+		CHECK_FALSE(Test.Editor.IsPlaying());
+	}
+
+	TEST_CASE("Asking for a project while a game exists opens no window")
+	{
+		FEditorUiTest Test;
+		Test.Editor.StartPlay();
+		Test.DrawFrames(3);
+
+		Test.Ui->AskForProject();
+		Test.DrawFrames(3);
+
+		CHECK_FALSE(Test.HasItem("OpenProject/Open"));
+		CHECK(Test.Editor.IsPlaying());
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
 	TEST_CASE("After a game, Ctrl+Z undoes the last step made before it")
