@@ -154,22 +154,29 @@ namespace
 		/** Notes the folders above a file of the content directory that are not there yet. */
 		void NoteFoldersOf(const std::filesystem::path& File)
 		{
+			NoteFolder(File.parent_path());
+		}
+
+		/** Notes a folder of the content directory, and the folders above it, that are not there yet. */
+		void NoteFolder(const std::filesystem::path& Folder)
+		{
 			const std::filesystem::path ContentDirectory = FAssetManager::GetContentDirectory().lexically_normal();
-			for (std::filesystem::path Folder = File.parent_path().lexically_normal();
-				 IsBelow(Folder, ContentDirectory);
-				 Folder = Folder.parent_path())
+			for (std::filesystem::path Current = Folder.lexically_normal(); IsBelow(Current, ContentDirectory);
+				 Current = Current.parent_path())
 			{
 				// A folder that is there, or a link in its place, whatever the link leads to, is not the command's to
-				// remove, and neither is one of which that cannot be told.
+				// remove. Neither is one of which that cannot be told, but the folders above it are looked at all the
+				// same: a name that no file system takes cannot be told about, and the folders above it can be made.
 				std::error_code ErrorCode;
-				const std::filesystem::file_status Status = std::filesystem::symlink_status(Folder, ErrorCode);
-				if (!std::filesystem::status_known(Status) || std::filesystem::exists(Status))
+				const std::filesystem::file_status Status = std::filesystem::symlink_status(Current, ErrorCode);
+				if (std::filesystem::exists(Status))
 				{
 					return;
 				}
-				if (std::ranges::find(Folders, Folder) == Folders.end())
+				const bool bIsMissing = Status.type() == std::filesystem::file_type::not_found;
+				if (bIsMissing && std::ranges::find(Folders, Current) == Folders.end())
 				{
-					Folders.push_back(Folder);
+					Folders.push_back(Current);
 				}
 			}
 		}
@@ -251,6 +258,10 @@ namespace
 		};
 		const std::filesystem::path DestinationPath = FAssetManager::GetPathOfAssetFile(Destination->File);
 		std::vector<FCopy> Copies = {{Source, DestinationPath}};
+		// The files that the import makes, as files of the content directory, the folder of the model in front of each
+		// that the model keeps its data in.
+		std::vector<std::string> DestinationFiles = {Destination->File};
+		const std::string DestinationFolder = Destination->File.substr(0, Destination->File.rfind('/') + 1);
 		for (const std::string& ExternalFile : ExternalFiles)
 		{
 			// Named like an asset file: relative, and not leading out of the directory of the model.
@@ -263,6 +274,7 @@ namespace
 			}
 			const std::filesystem::path RelativePath = FFileHelper::PathFromUtf8(Relative->File);
 			Copies.push_back({Source.parent_path() / RelativePath, DestinationPath.parent_path() / RelativePath});
+			DestinationFiles.push_back(DestinationFolder + Relative->File);
 		}
 
 		for (const FCopy& Copy : Copies)
@@ -280,6 +292,15 @@ namespace
 			if (const std::optional<std::string> InUse = FindMaterialInUseWithoutFile(Destination->File))
 			{
 				return FCommandResult::Failure(std::format("The file was not imported: {}.", *InUse));
+			}
+		}
+		// Each file goes where the project spells its folders, so that the path it is imported under is the one it is
+		// listed and loaded under, where the file system does not tell capitals apart as where it does.
+		for (const std::string& File : DestinationFiles)
+		{
+			if (!FAssetManager::HasFileSystemSpelling(File, Error))
+			{
+				return FCommandResult::Failure(std::format("The file was not imported: {}.", Error));
 			}
 		}
 
@@ -439,6 +460,78 @@ namespace
 			NewFolders.Remove();
 			return Refuse(Error);
 		}
+		return FCommandResult::Success(std::move(Value));
+	}
+
+	FCommandResult CreateFolder(FEditor& Editor, const FCommandArguments& Arguments)
+	{
+		if (Editor.GetProject() == nullptr)
+		{
+			return FCommandResult::Failure(std::string(NoProjectError));
+		}
+
+		// Everything is checked before anything is made, and nothing of the project is replaced.
+		const auto Refuse = [](std::string_view Reason)
+		{
+			return FCommandResult::Failure(std::format("The folder was not made: {}.", Reason));
+		};
+		const std::string& Text = Arguments.GetString("Path");
+		std::string Error;
+		const std::optional<FAssetPath> Path = FAssetPath::Parse(Text, Error);
+		if (!Path.has_value())
+		{
+			return Refuse(Error);
+		}
+		if (!Path->Key.empty())
+		{
+			return Refuse(std::format("\"{}\" has a \"#\", which begins the key of an asset: nothing in such a folder "
+									  "could be named by an asset path",
+				Text));
+		}
+		// A folder that the project spells otherwise is the same folder where capitals are not told apart, and what
+		// is in it would be listed under another name than the one it was put there under.
+		if (!FAssetManager::HasFileSystemSpelling(Path->File, Error))
+		{
+			return Refuse(Error);
+		}
+
+		// What is there of the path, from the top down: a file in the way of a folder, or the folder itself.
+		const std::filesystem::path Folder = FAssetManager::GetPathOfAssetFile(Path->File);
+		std::filesystem::path Part = FAssetManager::GetContentDirectory();
+		std::string PartText;
+		for (const std::filesystem::path& Name : FFileHelper::PathFromUtf8(Path->File))
+		{
+			Part /= Name;
+			PartText += (PartText.empty() ? "" : "/") + FFileHelper::PathToUtf8(Name);
+			std::error_code ErrorCode;
+			if (!std::filesystem::exists(Part, ErrorCode))
+			{
+				break;
+			}
+			if (!std::filesystem::is_directory(Part, ErrorCode))
+			{
+				return Refuse(std::format("the project has a file \"{}\" where a folder would be", PartText));
+			}
+			if (PartText == Path->File)
+			{
+				return Refuse(std::format("the project already has a folder \"{}\"", Path->File));
+			}
+		}
+
+		// What making it makes is taken away again if it fails part of the way.
+		FNewFolders NewFolders;
+		NewFolders.NoteFolder(Folder);
+		std::error_code ErrorCode;
+		std::filesystem::create_directories(Folder, ErrorCode);
+		if (ErrorCode)
+		{
+			NewFolders.Remove();
+			return Refuse(std::format(
+				"the file system could not make \"{}\": {}", Path->File, FFileHelper::DescribeError(ErrorCode)));
+		}
+
+		FJsonValue Value = FJsonValue::MakeObject();
+		Value.SetMember("Folder", Path->File);
 		return FCommandResult::Success(std::move(Value));
 	}
 
@@ -689,6 +782,18 @@ void FAssetCommands::Register(FCommandRegistry& Registry)
 				"for example \"Materials/Brick.wwmaterial\". Folders that are not there are made.")},
 			ECommandEffect::LeavesScene},
 		CreateMaterial);
+
+	Registry.Register(
+		{"Asset.CreateFolder",
+			"Makes a folder in the content directory of the project, and the folders above it that are not there. "
+			"Returns its path, which Asset.Import's Folder and the paths of assets take. Nothing of the project is "
+			"replaced, and Edit.Undo does not take the folder away.",
+			{FCommandParameter::Required("Path",
+				ECommandArgumentType::String,
+				"The folder to make, relative to the content directory with forward slashes, for example "
+				"\"Models/Props\", spelt as the project spells the folders that are there.")},
+			ECommandEffect::LeavesScene},
+		CreateFolder);
 
 	Registry.Register(
 		{"Asset.SetProperty",

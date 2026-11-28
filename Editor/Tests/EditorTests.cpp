@@ -77,6 +77,7 @@ TEST_SUITE("FEditor")
 		}
 
 		const std::vector<std::string> ExpectedNames = {
+			"Asset.CreateFolder",
 			"Asset.CreateMaterial",
 			"Asset.Describe",
 			"Asset.GetProperties",
@@ -144,6 +145,7 @@ TEST_SUITE("FEditor")
 		}
 
 		const std::vector<std::string> ExpectedNames = {
+			"Asset.CreateFolder",
 			"Asset.CreateMaterial",
 			"Asset.Describe",
 			"Asset.GetProperties",
