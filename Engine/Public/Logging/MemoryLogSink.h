@@ -3,9 +3,11 @@
 #include "Core/CoreTypes.h"
 #include "Logging/LogMessage.h"
 #include "Logging/LogSink.h"
+#include "Logging/LogVerbosity.h"
 
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 /**
@@ -47,6 +49,17 @@ public:
 	 * and fetches them again only when the number is no longer that.
 	 */
 	int64 GetRevision() const;
+
+	/**
+	 * Returns the newest stored message that is at least as severe as a verbosity, without copying the others: what a
+	 * bar that says what last went wrong shows.
+	 *
+	 * @param LeastSevere The least severe verbosity that is wanted: Warning wants warnings, errors and fatal errors.
+	 * @param OutNumber Receives the message's number among all that were ever written (see GetMessages). Unchanged if
+	 * there is no such message.
+	 * @return The message, or nothing if no stored message is that severe.
+	 */
+	std::optional<FLogMessage> FindNewest(ELogVerbosity LeastSevere, int64& OutNumber) const;
 
 	/** Discards every stored message. */
 	void Clear();

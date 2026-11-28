@@ -49,4 +49,10 @@ struct FUiRequests
 	 * where it cannot be opened, opens the window that asks for a scene, which says why.
 	 */
 	std::optional<std::string> SceneToOpen;
+
+	/**
+	 * True if the Output Log is to be shown in front of the panels that share its place, and opened if it was closed,
+	 * as a click on the problem that the status bar shows asks. The Output Log does it when it is next laid out.
+	 */
+	bool bShowOutputLog = false;
 };

@@ -47,6 +47,23 @@ int64 FMemoryLogSink::GetRevision() const
 	return Revision;
 }
 
+std::optional<FLogMessage> FMemoryLogSink::FindNewest(ELogVerbosity LeastSevere, int64& OutNumber) const
+{
+	// From the newest back, under the lock, so that the message and its number are of the same moment.
+	const std::scoped_lock Lock(Mutex);
+
+	for (std::size_t Index = Messages.size(); Index > 0; --Index)
+	{
+		const FLogMessage& Message = Messages[Index - 1];
+		if (Message.Verbosity <= LeastSevere)
+		{
+			OutNumber = WrittenCount - static_cast<int64>(Messages.size()) + static_cast<int64>(Index - 1);
+			return Message;
+		}
+	}
+	return std::nullopt;
+}
+
 void FMemoryLogSink::Clear()
 {
 	const std::scoped_lock Lock(Mutex);

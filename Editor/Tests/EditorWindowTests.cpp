@@ -144,20 +144,23 @@ TEST_SUITE("FEditorWindow")
 		CHECK(Test.Window->GetPicture()->GetWidth() == 1024);
 		CHECK(Test.Window->GetPicture()->GetHeight() == 500);
 		// The panels are laid out for the new size: the outliner reaches its right edge, and the Content Browser, which
-		// is below the viewport, its bottom.
+		// is below the viewport, the status bar at its bottom.
 		const std::optional<FUiRectangle> Viewport = Test.Window->GetUi().FindItem("Viewport");
 		const std::optional<FUiRectangle> Outliner = Test.Window->GetUi().FindItem("Outliner/Search");
 		const std::optional<FUiRectangle> Tiles = Test.Window->GetUi().FindItem("ContentBrowser/Tiles");
+		const std::optional<FUiRectangle> StatusBar = Test.Window->GetUi().FindItem("StatusBar");
 		REQUIRE(Viewport.has_value());
 		REQUIRE(Outliner.has_value());
 		REQUIRE(Tiles.has_value());
+		REQUIRE(StatusBar.has_value());
 		CHECK(Outliner->Right > 1000.0f);
 		CHECK(Outliner->Right < 1024.0f);
 		CHECK(Viewport->Bottom > 300.0f);
 		CHECK(Tiles->Top > Viewport->Bottom);
 		// An item that reached beyond the picture would be found ending at its edge.
-		CHECK(Tiles->Bottom > 480.0f);
-		CHECK(Tiles->Bottom < 500.0f);
+		CHECK(StatusBar->Bottom == 500.0f);
+		CHECK(Tiles->Bottom <= StatusBar->Top);
+		CHECK(Tiles->Bottom > StatusBar->Top - 20.0f);
 		CHECK(CountLoggedErrors(Test.Capture) == 0);
 	}
 

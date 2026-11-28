@@ -1,0 +1,134 @@
+#include "Ui/StatusBar.h"
+
+#include "Editor.h"
+#include "Logging/LogMessage.h"
+#include "Logging/MemoryLogSink.h"
+#include "Math/Color.h"
+#include "Ui/ImGuiLibrary.h"
+#include "Ui/Panels/OutputLogPanel.h"
+#include "Ui/UiFrame.h"
+#include "Ui/UiItems.h"
+#include "Ui/UiRectangle.h"
+#include "Ui/UiRequests.h"
+#include "Ui/UiText.h"
+
+#include <string_view>
+#include <vector>
+
+namespace
+{
+	/** How wide the tooltip that shows a problem whole is at most, in heights of a letter. */
+	constexpr float TooltipWidth = 40.0f;
+
+	/** The problem is shown on one line. */
+	constexpr int32 ShownLineCount = 1;
+
+	/** Returns how wide a text is as the bar draws it. */
+	float MeasureText(std::string_view Text)
+	{
+		return ImGui::CalcTextSize(Text.data(), Text.data() + Text.size()).x;
+	}
+}
+
+void FStatusBar::Draw(FUiFrame& Frame)
+{
+	// As high as a line of text with the room of a field around it, and as wide as the main window.
+	const ImGuiStyle& Style = ImGui::GetStyle();
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(Style.WindowPadding.x, Style.FramePadding.y));
+	constexpr ImGuiWindowFlags Flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings;
+	// The bar shows no title. The name is what the list of windows calls it that Ctrl+Tab goes through.
+	const bool bIsVisible = ImGui::BeginViewportSideBar(
+		"Status Bar###StatusBar", ImGui::GetMainViewport(), ImGuiDir_Down, ImGui::GetFrameHeight(), Flags);
+	ImGui::PopStyleVar();
+	if (bIsVisible)
+	{
+		const ImVec2 Corner = ImGui::GetWindowPos();
+		const ImVec2 Size = ImGui::GetWindowSize();
+		FUiRectangle Bar;
+		Bar.Left = Corner.x;
+		Bar.Top = Corner.y;
+		Bar.Right = Corner.x + Size.x;
+		Bar.Bottom = Corner.y + Size.y;
+		Frame.Items.Add("StatusBar", Bar);
+
+		Refresh(Frame.Editor);
+		DrawProblem(Frame);
+	}
+	ImGui::End();
+}
+
+void FStatusBar::Refresh(const FEditor& Editor)
+{
+	// The log is looked into when something was logged or forgotten since, and not in every frame.
+	const FMemoryLogSink& Log = Editor.GetLog();
+	const int64 Revision = Log.GetRevision();
+	if (Revision == FetchedRevision)
+	{
+		return;
+	}
+	FetchedRevision = Revision;
+
+	int64 Number = 0;
+	const std::optional<FLogMessage> Newest = Log.FindNewest(ELogVerbosity::Warning, Number);
+	if (!Newest.has_value() || Number <= SeenNumber)
+	{
+		Problem.reset();
+		return;
+	}
+	Problem = FProblem{Number, Newest->Verbosity, FOutputLogPanel::MakeLineText(*Newest)};
+}
+
+void FStatusBar::DrawProblem(FUiFrame& Frame)
+{
+	if (!Problem.has_value())
+	{
+		return;
+	}
+
+	// As much of the beginning of the line as fits, which says what went wrong, and where it ends, an ellipsis.
+	const float Width = ImGui::GetContentRegionAvail().x;
+	const float FontSize = ImGui::GetFontSize();
+	if (Problem->Number != ShownNumber || Width != ShownWidth || FontSize != ShownFontSize)
+	{
+		// A line is never empty, as it begins with what the message is about and a colon, and a text that is not
+		// empty is fitted to one line at least.
+		const std::vector<std::string> Lines = FUiText::FitLines(Problem->Line, Width, ShownLineCount, MeasureText);
+		WW_CHECK(!Lines.empty());
+		ShownLine = Lines.front();
+		ShownNumber = Problem->Number;
+		ShownWidth = Width;
+		ShownFontSize = FontSize;
+	}
+
+	// The item has no text of its own, because a message may have in it what the library takes for the end of a label
+	// (D-076): the line is written over it, in the colour that the Output Log writes it in. The bar shows warnings and
+	// errors only, which have colours of their own.
+	const ImVec2 TextCorner = ImGui::GetCursorScreenPos();
+	const bool bWasClicked =
+		ImGui::Selectable("##Problem", false, ImGuiSelectableFlags_None, ImVec2(MeasureText(ShownLine), 0.0f));
+	Frame.Items.NameLastItem("StatusBar/Problem");
+	const std::optional<FColor> Color = FOutputLogPanel::GetLineColor(Problem->Verbosity);
+	WW_CHECK(Color.has_value());
+	ImGui::GetWindowDrawList()->AddText(TextCorner,
+		IM_COL32(Color->R, Color->G, Color->B, Color->A),
+		ShownLine.data(),
+		ShownLine.data() + ShownLine.size());
+
+	// The whole of it while the mouse is over it, also where it is cut short.
+	if (ImGui::BeginItemTooltip())
+	{
+		ImGui::PushTextWrapPos(ImGui::GetFontSize() * TooltipWidth);
+		ImGui::TextUnformatted(Problem->Line.data(), Problem->Line.data() + Problem->Line.size());
+		Frame.Items.NameLastItem("StatusBar/Problem/Whole");
+		ImGui::PopTextWrapPos();
+		ImGui::TextDisabled("Click to show it in the Output Log");
+		ImGui::EndTooltip();
+	}
+
+	if (bWasClicked)
+	{
+		Frame.Requests.bShowOutputLog = true;
+		SeenNumber = Problem->Number;
+		Problem.reset();
+	}
+}

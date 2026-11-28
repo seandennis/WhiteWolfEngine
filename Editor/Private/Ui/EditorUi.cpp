@@ -16,6 +16,7 @@
 #include "Ui/Panels/OutlinerPanel.h"
 #include "Ui/Panels/OutputLogPanel.h"
 #include "Ui/Panels/ViewportPanel.h"
+#include "Ui/StatusBar.h"
 #include "Ui/UiContent.h"
 #include "Ui/UiDrawData.h"
 #include "Ui/UiFrame.h"
@@ -105,7 +106,8 @@ struct FEditorUi::FImplementation
 	}
 
 	/**
-	 * Lays out one frame of the user interface: the menu bar, the space the panels are docked in, and the panels.
+	 * Lays out one frame of the user interface: the menu bar, the toolbar and the status bar, the space the panels are
+	 * docked in between them, and the panels.
 	 *
 	 * @return False, with the reason in OutError, if a panel could not get what it draws with.
 	 */
@@ -117,16 +119,17 @@ struct FEditorUi::FImplementation
 		FUiFrame Frame{Editor, Items, Textures, Workspace, Requests, Content};
 		MenuBar.Draw(Frame);
 		Toolbar.Draw(Frame);
+		StatusBar.Draw(Frame);
 
 		const ImGuiViewport* const MainViewport = ImGui::GetMainViewport();
 		const ImGuiID DockSpaceId = ImGui::GetID("EditorDockSpace");
 		if (Workspace.bWantsDefaultLayout)
 		{
-			// The layout is built for the room that this frame's menu bar and toolbar leave. What the viewport
-			// gives as its work area is still the last frame's, and in the first frame of all the whole window: a
-			// layout built for that would be squeezed afterwards, and its panels a pixel off from where they are
-			// built now. A window that is too small to have any room below its bars still gets its layout, for
-			// the smallest room there can be: the panels are then where they belong once it is made larger.
+			// The layout is built for the room that this frame's bars leave. What the viewport gives as its work
+			// area is still the last frame's, and in the first frame of all the whole window: a layout built for
+			// that would be squeezed afterwards, and its panels a pixel off from where they are built now. A window
+			// that is too small to have any room between its bars still gets its layout, for the smallest room there
+			// can be: the panels are then where they belong once it is made larger.
 			const ImRect WorkArea = static_cast<const ImGuiViewportP*>(MainViewport)->GetBuildWorkRect();
 			const ImVec2 Room(
 				std::max(WorkArea.GetWidth(), MinLayoutSize), std::max(WorkArea.GetHeight(), MinLayoutSize));
@@ -177,6 +180,7 @@ struct FEditorUi::FImplementation
 
 	FMainMenuBar MenuBar;
 	FMainToolbar Toolbar;
+	FStatusBar StatusBar;
 	FViewportPanel Viewport;
 	FOutlinerPanel Outliner;
 	FDetailsPanel Details;

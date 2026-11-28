@@ -207,9 +207,12 @@ TEST_SUITE("FEditorUi")
 		const FUiRectangle Tiles = Test.RequireItem("ContentBrowser/Tiles");
 		CHECK(Viewport.Right < SearchAfter.Left);
 		CHECK(Tiles.Top > Viewport.Bottom);
-		// The tiles reach down to the bottom of the surface, but for the edge of their panel.
+		// The tiles reach down to the status bar at the bottom of the surface, but for the edge of their panel.
 		constexpr float PanelEdge = 40.0f;
-		CHECK(Tiles.Bottom >= static_cast<float>(FEditorUiTest::DefaultHeight) - PanelEdge);
+		const FUiRectangle StatusBar = Test.RequireItem("StatusBar");
+		CHECK(StatusBar.Bottom == static_cast<float>(FEditorUiTest::DefaultHeight));
+		CHECK(Tiles.Bottom <= StatusBar.Top);
+		CHECK(Tiles.Bottom >= StatusBar.Top - PanelEdge);
 		CHECK(CountLoggedErrors(Test.Capture) == 0);
 	}
 

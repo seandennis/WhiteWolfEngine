@@ -9,6 +9,7 @@
 #include "Ui/UiFrame.h"
 #include "Ui/UiItems.h"
 #include "Ui/UiNames.h"
+#include "Ui/UiRequests.h"
 #include "Ui/UiTheme.h"
 #include "Ui/UiWorkspace.h"
 
@@ -55,29 +56,41 @@ namespace
 		std::ranges::replace(Text, '\n', ' ');
 		return Text;
 	}
+}
 
-	/** Returns the colour that a kind of message is written in, or nothing for the colour of any text. */
-	std::optional<FColor> GetVerbosityColor(ELogVerbosity Verbosity)
+std::string FOutputLogPanel::MakeLineText(const FLogMessage& Message)
+{
+	return std::format("{}: {}", Message.Category, MakeOneLine(Message.Text));
+}
+
+std::optional<FColor> FOutputLogPanel::GetLineColor(ELogVerbosity Verbosity)
+{
+	switch (Verbosity)
 	{
-		switch (Verbosity)
-		{
-			case ELogVerbosity::Fatal:
-			case ELogVerbosity::Error:
-				return FUiTheme::GetErrorColor();
-			case ELogVerbosity::Warning:
-				return FUiTheme::GetWarningColor();
-			case ELogVerbosity::Display:
-			case ELogVerbosity::Log:
-			case ELogVerbosity::Verbose:
-			case ELogVerbosity::VeryVerbose:
-			default:
-				return std::nullopt;
-		}
+		case ELogVerbosity::Fatal:
+		case ELogVerbosity::Error:
+			return FUiTheme::GetErrorColor();
+		case ELogVerbosity::Warning:
+			return FUiTheme::GetWarningColor();
+		case ELogVerbosity::Display:
+		case ELogVerbosity::Log:
+		case ELogVerbosity::Verbose:
+		case ELogVerbosity::VeryVerbose:
+		default:
+			return std::nullopt;
 	}
 }
 
 void FOutputLogPanel::Draw(FUiFrame& Frame)
 {
+	if (Frame.Requests.bShowOutputLog)
+	{
+		// Focus is what brings a panel in front of those that share its place: its tab is chosen when the row of tabs
+		// is next laid out, which is in the next frame.
+		Frame.Requests.bShowOutputLog = false;
+		Frame.Workspace.bShowOutputLog = true;
+		ImGui::SetNextWindowFocus();
+	}
 	if (!Frame.Workspace.bShowOutputLog)
 	{
 		return;
@@ -106,7 +119,7 @@ void FOutputLogPanel::Refresh(const FEditor& Editor)
 	}
 
 	int64 FirstNumber = 0;
-	std::vector<FLogMessage> Messages = Log.GetMessages(FirstNumber);
+	const std::vector<FLogMessage> Messages = Log.GetMessages(FirstNumber);
 
 	// Lines whose messages the log has discarded since they were shown have gone from the top of the list. With
 	// another filter the lines are other lines, and none of them was shown before.
@@ -124,7 +137,7 @@ void FOutputLogPanel::Refresh(const FEditor& Editor)
 	Categories.clear();
 	WidestLine = 0.0f;
 	int64 Number = FirstNumber;
-	for (FLogMessage& Message : Messages)
+	for (const FLogMessage& Message : Messages)
 	{
 		if (std::ranges::find(Categories, Message.Category) == Categories.end())
 		{
@@ -132,7 +145,7 @@ void FOutputLogPanel::Refresh(const FEditor& Editor)
 		}
 		if (Filter.Matches(Message))
 		{
-			std::string Text = std::format("{}: {}", Message.Category, MakeOneLine(std::move(Message.Text)));
+			std::string Text = MakeLineText(Message);
 			WidestLine = std::max(WidestLine, ImGui::CalcTextSize(Text.c_str()).x);
 			Lines.push_back({Message.Verbosity, std::move(Text), Number});
 		}
@@ -255,7 +268,7 @@ void FOutputLogPanel::DrawLines(FUiFrame& Frame)
 			for (int Index = Clipper.DisplayStart; Index < Clipper.DisplayEnd; ++Index)
 			{
 				const FLine& Line = Lines[static_cast<std::size_t>(Index)];
-				const std::optional<FColor> Color = GetVerbosityColor(Line.Verbosity);
+				const std::optional<FColor> Color = GetLineColor(Line.Verbosity);
 				if (Color.has_value())
 				{
 					ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(Color->R, Color->G, Color->B, Color->A));

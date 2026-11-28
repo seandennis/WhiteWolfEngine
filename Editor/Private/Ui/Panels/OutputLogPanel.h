@@ -4,11 +4,14 @@
 
 #include "Logging/LogFilter.h"
 #include "Logging/LogVerbosity.h"
+#include "Math/Color.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
 class FEditor;
+struct FLogMessage;
 struct FUiFrame;
 
 /**
@@ -18,12 +21,24 @@ struct FUiFrame;
  *
  * Above the messages are what chooses among them: how important a message has to be, what it has to be about,
  * and a text that it has to have in it. Warnings and errors are in colours of their own.
+ *
+ * Asked to (FUiRequests::bShowOutputLog), the panel opens if it was closed and comes in front of the panels that
+ * share its place, from the next frame on.
  */
 class FOutputLogPanel
 {
 public:
 	/** What the panel is called on its tab. Dear ImGui also knows the panel by this. */
 	static constexpr const char* Title = "Output Log";
+
+	/**
+	 * Returns what the line of a message says: what the message is about and what it says, on one line whatever it
+	 * was logged as. The status bar shows a message as the panel does, so that it can be found here.
+	 */
+	static std::string MakeLineText(const FLogMessage& Message);
+
+	/** Returns the colour that the line of a message is written in, or nothing for the colour of any text. */
+	static std::optional<FColor> GetLineColor(ELogVerbosity Verbosity);
 
 	/** Lays the panel out. */
 	void Draw(FUiFrame& Frame);

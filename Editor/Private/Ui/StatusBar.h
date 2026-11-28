@@ -1,0 +1,69 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+#include "Logging/LogVerbosity.h"
+
+#include <optional>
+#include <string>
+
+class FEditor;
+struct FUiFrame;
+
+/**
+ * The bar across the bottom of the editor's main window. It shows the newest warning or error that the editor's log
+ * keeps (FEditor::GetLog), as the line of the Output Log says it and in its colour, cut short where it does not fit:
+ * whatever went wrong, a command that failed or anything else, is in sight whichever panels are in front.
+ *
+ * A click on it brings the Output Log in front, opened if it was closed (FUiRequests::bShowOutputLog), and takes the
+ * problem off the bar until a newer one is logged. Clearing the log clears the bar.
+ */
+class FStatusBar
+{
+public:
+	/**
+	 * Lays the bar out across the bottom of the main window, and does what the user asked for in it. Call it before the
+	 * panels are docked: they are docked in the room that it leaves.
+	 */
+	void Draw(FUiFrame& Frame);
+
+private:
+	/** A warning or an error as the bar shows it. */
+	struct FProblem
+	{
+		/** The number of the message among all that were ever logged (FMemoryLogSink::FindNewest). */
+		int64 Number = 0;
+
+		ELogVerbosity Verbosity = ELogVerbosity::Warning;
+
+		/** What the line of the message in the Output Log says (FOutputLogPanel::MakeLineText). */
+		std::string Line;
+	};
+
+	/** Looks for the problem to show again if the log has changed since it was looked for. */
+	void Refresh(const FEditor& Editor);
+
+	/** Lays out the problem, if there is one to show. */
+	void DrawProblem(FUiFrame& Frame);
+
+	/** The problem that is shown, or nothing. */
+	std::optional<FProblem> Problem;
+
+	/** What the log's revision was when the problem was looked for. */
+	int64 FetchedRevision = -1;
+
+	/**
+	 * The number of the newest problem that the user went to the Output Log for: neither it nor the problems before it
+	 * are shown again.
+	 */
+	int64 SeenNumber = -1;
+
+	/**
+	 * What is shown of the problem's line: as much of its beginning as fits. It is measured again for another
+	 * problem, another width and another size of the letters, and not in every frame.
+	 */
+	std::string ShownLine;
+	int64 ShownNumber = -1;
+	float ShownWidth = 0.0f;
+	float ShownFontSize = 0.0f;
+};
