@@ -5,6 +5,7 @@
 #include "Assets/AssetPackage.h"
 #include "Assets/AssetPath.h"
 #include "Assets/AssetReferenceContext.h"
+#include "Assets/ContentIndex.h"
 #include "Assets/EditedAssets.h"
 #include "Commands/CommandEffect.h"
 #include "Commands/CommandRegistry.h"
@@ -16,6 +17,7 @@
 #include "Json/JsonValue.h"
 #include "Object/Class.h"
 #include "Object/ObjectGlobals.h"
+#include "Project/Project.h"
 #include "Reflection/ObjectProperties.h"
 #include "Rendering/GltfImporter.h"
 #include "Rendering/Material.h"
@@ -326,24 +328,29 @@ namespace
 		const FProject* const Project = Editor.GetProject();
 		if (Project != nullptr)
 		{
-			std::error_code ErrorCode;
-			for (std::filesystem::recursive_directory_iterator Entry(Project->GetContentDirectory(), ErrorCode);
-				 !ErrorCode && Entry != std::filesystem::recursive_directory_iterator();
-				 Entry.increment(ErrorCode))
-			{
-				std::error_code EntryError;
-				if (!Entry->is_regular_file(EntryError) || !FAssetManager::IsAssetFile(Entry->path()))
-				{
-					continue;
-				}
-				if (std::optional<std::string> File = FAssetManager::GetAssetFileOfPath(Entry->path()))
-				{
-					Files.push_back(std::move(*File));
-				}
-			}
+			std::ranges::move(
+				FContentIndex::Read(Project->GetContentDirectory()).GetAssetFiles(), std::back_inserter(Files));
 		}
 		std::ranges::sort(Files);
 		return FCommandResult::Success(MakeStringList(Files));
+	}
+
+	FCommandResult ListFolders(FEditor& Editor, const FCommandArguments& /*Arguments*/)
+	{
+		const FProject* const Project = Editor.GetProject();
+		if (Project == nullptr)
+		{
+			return FCommandResult::Failure("No project is open, and it is the folders of a project's content that are "
+										   "listed. Create one with Project.New or open one with Project.Open.");
+		}
+
+		const FContentIndex Index = FContentIndex::Read(Project->GetContentDirectory());
+		if (!Index.GetReadError().empty())
+		{
+			return FCommandResult::Failure(
+				std::format("The folders of the project could not all be listed: {}.", Index.GetReadError()));
+		}
+		return FCommandResult::Success(MakeStringList(Index.GetFolders()));
 	}
 
 	FCommandResult DescribeAsset(FEditor& Editor, const FCommandArguments& Arguments)
@@ -634,6 +641,15 @@ void FAssetCommands::Register(FCommandRegistry& Registry)
 			{},
 			ECommandEffect::LeavesScene},
 		ListAssets);
+
+	Registry.Register(
+		{"Asset.ListFolders",
+			"Returns the folders of the project's content directory, empty ones included, as paths relative to it with "
+			"forward slashes, such as \"Models/Props\", in the order of the names: what Asset.Import's Folder and the "
+			"paths of assets name. A link to a folder is neither listed nor followed.",
+			{},
+			ECommandEffect::LeavesScene},
+		ListFolders);
 
 	Registry.Register(
 		{"Asset.Describe",

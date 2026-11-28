@@ -1,5 +1,6 @@
 #include "Commands/SceneCommands.h"
 
+#include "Assets/ContentIndex.h"
 #include "Commands/CommandEffect.h"
 #include "Commands/CommandRegistry.h"
 #include "Commands/CommandWhilePlaying.h"
@@ -15,11 +16,9 @@
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
 
-#include <algorithm>
 #include <filesystem>
 #include <format>
 #include <string>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -130,27 +129,9 @@ namespace
 										   "Create one with Project.New or open one with Project.Open.");
 		}
 
-		const std::filesystem::path ContentDirectory = Project->GetContentDirectory();
-		std::vector<std::string> Files;
-		std::error_code ErrorCode;
-		for (std::filesystem::recursive_directory_iterator Entry(ContentDirectory, ErrorCode);
-			 !ErrorCode && Entry != std::filesystem::recursive_directory_iterator();
-			 Entry.increment(ErrorCode))
-		{
-			std::error_code EntryError;
-			const bool bIsSceneFile = Entry->is_regular_file(EntryError) &&
-				FFileHelper::PathToUtf8(Entry->path().extension()) == FSceneSerializer::FileExtension;
-			if (bIsSceneFile)
-			{
-				// As a path that Scene.Open takes: relative to the content directory, with forward slashes.
-				const std::u8string Relative = Entry->path().lexically_relative(ContentDirectory).generic_u8string();
-				Files.emplace_back(Relative.begin(), Relative.end());
-			}
-		}
-		std::ranges::sort(Files);
-
+		// As paths that Scene.Open takes: relative to the content directory, with forward slashes.
 		FJsonValue List = FJsonValue::MakeArray();
-		for (std::string& File : Files)
+		for (std::string& File : FContentIndex::Read(Project->GetContentDirectory()).GetSceneFiles())
 		{
 			List.AddElement(std::move(File));
 		}
