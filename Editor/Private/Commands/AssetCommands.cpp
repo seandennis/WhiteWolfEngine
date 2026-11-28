@@ -4,10 +4,12 @@
 #include "Assets/AssetManager.h"
 #include "Assets/AssetPackage.h"
 #include "Assets/AssetPath.h"
+#include "Assets/AssetPictures.h"
 #include "Assets/AssetReferenceContext.h"
 #include "Assets/ContentIndex.h"
 #include "Assets/EditedAssets.h"
 #include "Commands/CommandEffect.h"
+#include "Commands/CommandPicture.h"
 #include "Commands/CommandRegistry.h"
 #include "Commands/CommandTargets.h"
 #include "Commands/CommandWhilePlaying.h"
@@ -20,11 +22,13 @@
 #include "Project/Project.h"
 #include "Reflection/ObjectProperties.h"
 #include "Rendering/GltfImporter.h"
+#include "Rendering/Image.h"
 #include "Rendering/Material.h"
 #include "Rendering/MaterialSerializer.h"
 #include "Rendering/Texture.h"
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
+#include "Scene/SceneSerializer.h"
 #include "Scene/TransformRule.h"
 
 #include <algorithm>
@@ -41,6 +45,9 @@ namespace
 {
 	constexpr std::string_view NoProjectError = "No project is open, and assets belong to a project. Create one with "
 												"Project.New or open one with Project.Open.";
+
+	/** The size of a picture that Asset.Capture is not given a size for, in pixels either way. */
+	constexpr int64 DefaultAssetPictureSize = 256;
 
 	/** Returns lines of text as a JSON array of strings. */
 	FJsonValue MakeStringList(const std::vector<std::string>& Lines)
@@ -713,6 +720,53 @@ namespace
 		Value.SetMember("Warnings", MakeStringList(Warnings));
 		return FCommandResult::Success(std::move(Value));
 	}
+
+	FCommandResult CaptureAsset(FEditor& Editor, const FCommandArguments& Arguments)
+	{
+		const std::string& AssetPath = Arguments.GetString("Asset");
+		const int64 Size = Arguments.Has("Size") ? Arguments.GetInteger("Size") : DefaultAssetPictureSize;
+		if (Size < 1 || Size > FAssetPictures::MaxSize)
+		{
+			return FCommandResult::Failure(
+				std::format("Size must be from 1 to {} pixels, and {} was given.", FAssetPictures::MaxSize, Size));
+		}
+		std::filesystem::path File;
+		std::string Error;
+		if (!FCommandPicture::ReadPath(Arguments, File, Error))
+		{
+			return FCommandResult::Failure(std::move(Error));
+		}
+
+		// Without a project only what the engine has built in can be shown, and a scene, which is no asset, has no
+		// picture of its own: both are said before anything is loaded.
+		const std::optional<FAssetPath> Path = FAssetPath::Parse(AssetPath, Error);
+		if (Path.has_value())
+		{
+			if (Editor.GetProject() == nullptr && !FAssetManager::IsBuiltInFile(Path->File))
+			{
+				return FCommandResult::Failure(std::string(NoProjectError));
+			}
+			if (FFileHelper::PathToUtf8(FFileHelper::PathFromUtf8(Path->File).extension()) ==
+				FSceneSerializer::FileExtension)
+			{
+				return FCommandResult::Failure(
+					std::format("\"{}\" is a scene, which has no picture of its own: open it with Scene.Open and take "
+								"one with Viewport.Capture.",
+						Path->File));
+			}
+		}
+
+		FImage Picture;
+		if (!Editor.GetAssetPictures().Draw(Editor.GetGraphics(), AssetPath, static_cast<int32>(Size), Picture, Error))
+		{
+			return FCommandResult::Failure(std::move(Error));
+		}
+		FJsonValue Value = FJsonValue::MakeObject();
+		Value.SetMember("Asset", AssetPath);
+		Value.SetMember("Width", Picture.GetWidth());
+		Value.SetMember("Height", Picture.GetHeight());
+		return FCommandPicture::Finish(Editor, Picture, File, std::move(Value));
+	}
 }
 
 void FAssetCommands::Register(FCommandRegistry& Registry)
@@ -844,4 +898,31 @@ void FAssetCommands::Register(FCommandRegistry& Registry)
 					ECommandArgumentType::Integer,
 					"The identifier of the entity to attach the model to. At the root of the scene if left out.")}},
 		PlaceAsset);
+
+	Registry.Register(
+		{"Asset.Capture",
+			"Draws a picture of an asset and returns it as a PNG image, or writes it to Path instead. A picture or an "
+			"environment is shown from its own pixels, flat and with its proportions, made smaller if it is larger "
+			"than "
+			"Size, and an environment with as much of its light as a display shows. A material is shown on a ball, a "
+			"mesh in grey and a whole model as Asset.Place would place it, each lit on a stage of its own and seen "
+			"from "
+			"in front, to the side and above. It shows an asset without putting it into the scene, changes nothing, "
+			"and works while a game plays. Returns the asset and the size of the picture. A material, a mesh or a "
+			"model needs Vulkan 1.3, on a graphics card or in software; the first such picture opens it, which takes a "
+			"moment.",
+			{FCommandParameter::Required("Asset",
+				 ECommandArgumentType::String,
+				 "The asset's path, as Asset.Describe returns it, or the file of a whole model: \"Models/Crate.glb\", "
+				 "\"Models/Crate.glb#Materials/0\", \"Materials/Brick.wwmaterial\", \"Textures/Wood.png\" or "
+				 "\"Engine/Shapes#Cube\"."),
+				FCommandParameter::Optional("Size",
+					ECommandArgumentType::Integer,
+					"How large the picture is at most either way, in pixels, from 1 to 1024. 256 if left out. A "
+					"material, a mesh and a model are drawn this size, square; a picture and an environment keep their "
+					"proportions and are never enlarged."),
+				FCommandParameter::Optional(
+					"Path", ECommandArgumentType::String, std::string(FCommandPicture::PathDescription))},
+			ECommandEffect::LeavesScene},
+		CaptureAsset);
 }

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Assets/AssetPictures.h"
 #include "Assets/EditedAssets.h"
 #include "Commands/CommandRegistry.h"
 #include "Commands/CommandResult.h"
@@ -44,7 +45,8 @@ extern EDITOR_API FLogCategory LogEditor;
  * set that things are moved with in the viewport. It remembers which projects were opened last
  * (FEditorSettings), from one run to the next if it is given a file to keep that in. It keeps what is logged while
  * it exists, for the user and for an agent to read. And it has the one render device that whatever draws for it
- * draws with, which it opens only when something first draws (GetGraphics).
+ * draws with, which it opens only when something first draws (GetGraphics), and draws pictures of assets with it
+ * (GetAssetPictures).
  *
  * Every change to the scene can be undone. After each command that can change the scene (ECommandEffect), the
  * editor writes the scene down, and if it differs from what it was, that is a step of the history; Undo and Redo
@@ -397,6 +399,12 @@ public:
 		return Graphics;
 	}
 
+	/** Returns what draws the pictures of assets, as Asset.Capture returns them, with the stage it keeps for them. */
+	FAssetPictures& GetAssetPictures()
+	{
+		return AssetPictures;
+	}
+
 	/**
 	 * Returns the file that a path given to a command means: a relative path is relative to the content directory
 	 * of the project, if one is open, so that a scene can be named as "Scenes/Level1.json". Any other path is
@@ -479,6 +487,9 @@ private:
 
 	/** The one render device that whatever draws for the editor draws with. */
 	FEditorGraphics Graphics;
+
+	/** What draws the pictures of assets; see GetAssetPictures. */
+	FAssetPictures AssetPictures;
 
 	/** Where the log's messages are kept for GetLog. The log has it for as long as the editor exists. */
 	std::shared_ptr<FMemoryLogSink> LogSink;

@@ -1,0 +1,92 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+#include "Object/WeakObjectPtr.h"
+
+#include <string>
+#include <string_view>
+
+class FEditorGraphics;
+class FImage;
+class WEntity;
+class WMaterial;
+class WScene;
+class WStaticMesh;
+
+/**
+ * Draws the pictures of assets, which show what an asset is without putting it into the scene: Asset.Capture returns
+ * them to an agent.
+ *
+ * A picture, or a texture of a model, and an environment are drawn from their pixels, without the graphics card: a
+ * picture as it is stored if it fits, and otherwise shrunk to fit with its proportions, each pixel the average of the
+ * pixels that it covers, colours as amounts of light and data textures as they are stored; an environment the same way,
+ * averaged as light and fitted to what a display shows. Neither is enlarged. A material is shown on a ball, a mesh in a
+ * grey of the picture's own and a whole model as it would be placed, each on a stage of their own, lit by a light from
+ * above and a grey sky, which is also behind them. The stage is seen from in front, to the side and above, as the
+ * viewport first sees a scene, from where what is shown fills the picture, and drawn square with the editor's render
+ * device (FEditorGraphics).
+ *
+ * An asset whose file is not loaded is loaded for its picture and let go after: a collection is asked for
+ * (FGarbageCollector::RequestCollection), as it is after every picture on the stage. A picture or an environment that
+ * is a file of its own and is not loaded is read from its file and not loaded at all. The stage is a scene of its own,
+ * never edited or played, made for the first picture that needs it and kept in the root set until this is destroyed.
+ */
+class FAssetPictures
+{
+public:
+	/** The largest picture there is, in pixels either way. */
+	static constexpr int32 MaxSize = 1024;
+
+	EDITOR_API FAssetPictures();
+	EDITOR_API ~FAssetPictures();
+
+	FAssetPictures(const FAssetPictures&) = delete;
+	FAssetPictures& operator=(const FAssetPictures&) = delete;
+
+	/**
+	 * Draws the picture of an asset.
+	 *
+	 * @param Graphics The render device that a material, a mesh or a model is drawn with; opened if it is not.
+	 * @param AssetPath The asset, as Asset.List and Asset.Import name the assets of a file, or the file of a whole
+	 * model.
+	 * @param Size How large the picture is at most either way, from 1 to MaxSize pixels; another size is a fatal
+	 * error. A material, a mesh and a model are drawn this size, square; a picture and an environment keep their
+	 * proportions.
+	 * @param OutPicture Receives the picture, its pixels sRGB-encoded. Unchanged on failure.
+	 * @param OutError Receives the reason on failure, a whole sentence: the asset cannot be loaded, it is a file of
+	 * several assets that is no model, it is of a class that has no picture, it shows nothing, or it could not be
+	 * drawn, as on a machine without Vulkan 1.3 or beside another render device.
+	 * @return True if the picture was drawn.
+	 */
+	EDITOR_API bool Draw(
+		FEditorGraphics& Graphics, std::string_view AssetPath, int32 Size, FImage& OutPicture, std::string& OutError);
+
+private:
+	/** Returns the stage, made the first time it is asked for. */
+	WScene& GetStage();
+
+	/** Draws a material on a ball, or a mesh in grey, on the stage. */
+	bool DrawOnStage(FEditorGraphics& Graphics,
+		std::string_view AssetPath,
+		WStaticMesh& Mesh,
+		WMaterial* Material,
+		int32 Size,
+		FImage& OutPicture,
+		std::string& OutError);
+
+	/** Draws a whole model on the stage, placed as Asset.Place places it. */
+	bool DrawModel(
+		FEditorGraphics& Graphics, const std::string& File, int32 Size, FImage& OutPicture, std::string& OutError);
+
+	/** Draws what an entity of the stage shows, with what is below it, and destroys the entity. */
+	bool DrawSubject(FEditorGraphics& Graphics,
+		std::string_view AssetPath,
+		WEntity& Subject,
+		int32 Size,
+		FImage& OutPicture,
+		std::string& OutError);
+
+	/** The stage, from the first picture that needs it; in the root set, which is what keeps it. */
+	TWeakObjectPtr<WScene> Stage;
+};

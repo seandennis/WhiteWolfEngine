@@ -1,31 +1,26 @@
 #include "Commands/ViewportCommands.h"
 
 #include "Commands/CommandEffect.h"
+#include "Commands/CommandPicture.h"
 #include "Commands/CommandRegistry.h"
 #include "Commands/CommandTargets.h"
-#include "Core/FileHelper.h"
 #include "Editor.h"
 #include "EditorGraphics.h"
 #include "Json/JsonValue.h"
 #include "Math/Box.h"
-#include "Object/ObjectGlobals.h"
 #include "Object/ObjectPtr.h"
 #include "Reflection/PropertyValueTraits.h"
 #include "Rendering/CameraView.h"
 #include "Rendering/Image.h"
-#include "Rendering/ImageFile.h"
 #include "Rendering/SceneViewMode.h"
-#include "Rendering/StaticMeshComponent.h"
-#include "Scene/Component.h"
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
+#include "Viewport/EntityMeshBounds.h"
 #include "Viewport/ViewportCamera.h"
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cmath>
-#include <cstddef>
 #include <filesystem>
 #include <format>
 #include <optional>
@@ -147,17 +142,6 @@ namespace
 		return true;
 	}
 
-	/** Returns true if the name of a file ends in ".png", in capitals or not. */
-	bool IsPngFile(const std::filesystem::path& File)
-	{
-		const std::string Extension = FFileHelper::PathToUtf8(File.extension());
-		constexpr std::string_view PngExtension = ".png";
-		return std::ranges::equal(Extension,
-			PngExtension,
-			[](char Letter, char PngLetter)
-			{ return std::tolower(static_cast<unsigned char>(Letter)) == static_cast<unsigned char>(PngLetter); });
-	}
-
 	FCommandResult Capture(FEditor& Editor, const FCommandArguments& Arguments)
 	{
 		int32 Width = 0;
@@ -168,23 +152,10 @@ namespace
 		{
 			return FCommandResult::Failure(std::move(Error));
 		}
-
 		std::filesystem::path File;
-		if (Arguments.Has("Path"))
+		if (!FCommandPicture::ReadPath(Arguments, File, Error))
 		{
-			File = FFileHelper::PathFromUtf8(Arguments.GetString("Path"));
-			// A picture is no asset: written into the content directory, a PNG file would become a texture of the
-			// project.
-			if (!File.is_absolute())
-			{
-				return FCommandResult::Failure(
-					"Path must be a whole path, such as C:/Pictures/Level1.png: a picture is no file of the project, "
-					"and a relative path would be taken as one.");
-			}
-			if (!IsPngFile(File))
-			{
-				return FCommandResult::Failure("Path must name a PNG file, whose name ends in \".png\".");
-			}
+			return FCommandResult::Failure(std::move(Error));
 		}
 
 		FImage Picture;
@@ -208,26 +179,7 @@ namespace
 			// Which moment of the game the picture shows.
 			Value.SetMember("Frame", Editor.GetScene().GetPlayedFrameCount());
 		}
-
-		if (!File.empty())
-		{
-			if (!FImageFile::SavePng(Picture, File, Error))
-			{
-				return FCommandResult::Failure(
-					std::format("The picture was drawn and could not be written: {}.", Error));
-			}
-			// A whole path may be one into the project's content, where a PNG file is a picture of the project.
-			Editor.NoteContentChange();
-			Value.SetMember("Path", FFileHelper::PathToUtf8(File));
-			return FCommandResult::Success(std::move(Value));
-		}
-
-		std::vector<std::byte> PngFile;
-		if (!FImageFile::SavePngToMemory(Picture, PngFile, Error))
-		{
-			return FCommandResult::Failure(std::format("The picture was drawn and could not be encoded: {}.", Error));
-		}
-		return FCommandResult::SuccessWithPicture(std::move(Value), std::move(PngFile));
+		return FCommandPicture::Finish(Editor, Picture, File, std::move(Value));
 	}
 
 	FCommandResult GetCamera(FEditor& Editor, const FCommandArguments& /*Arguments*/)
@@ -348,22 +300,6 @@ namespace
 		return FCommandResult::Success();
 	}
 
-	/** Adds the room that the meshes of an entity, and of everything below it in the tree, take up to a box. */
-	void AddMeshBounds(const WEntity& Entity, FBox& Bounds)
-	{
-		for (const TObjectPtr<WComponent>& Component : Entity.GetComponents())
-		{
-			if (const WStaticMeshComponent* const Mesh = Cast<WStaticMeshComponent>(Component.Get()))
-			{
-				Bounds.Add(Mesh->GetWorldBounds());
-			}
-		}
-		for (const TObjectPtr<WEntity>& Child : Entity.GetChildren())
-		{
-			AddMeshBounds(*Child, Bounds);
-		}
-	}
-
 	/** Adds the place of an entity, and of everything below it in the tree, to a box. */
 	void AddLocations(const WEntity& Entity, FBox& Bounds)
 	{
@@ -397,7 +333,7 @@ namespace
 		FBox Bounds;
 		for (const int64 EntityId : EntityIds)
 		{
-			AddMeshBounds(*Scene.FindEntityById(EntityId), Bounds);
+			FEntityMeshBounds::Add(*Scene.FindEntityById(EntityId), Bounds);
 		}
 		if (Bounds.bIsEmpty)
 		{
@@ -497,10 +433,8 @@ void FViewportCommands::Register(FCommandRegistry& Registry)
 				FCommandParameter::Optional("Height",
 					ECommandArgumentType::Integer,
 					"The height of the picture in pixels, from 1 to 4096. 540 if left out."),
-				FCommandParameter::Optional("Path",
-					ECommandArgumentType::String,
-					"A whole path to a PNG file, such as C:/Pictures/Level1.png, to write the picture to instead of "
-					"returning it. Folders that are not there are made, and a file that is there is replaced.")},
+				FCommandParameter::Optional(
+					"Path", ECommandArgumentType::String, std::string(FCommandPicture::PathDescription))},
 			ECommandEffect::LeavesScene},
 		Capture);
 }
