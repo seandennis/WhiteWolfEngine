@@ -5,6 +5,7 @@
 #include "Logging/MemoryLogSink.h"
 #include "Math/Color.h"
 #include "Ui/ImGuiLibrary.h"
+#include "Ui/ImportQueue.h"
 #include "Ui/Panels/OutputLogPanel.h"
 #include "Ui/UiFrame.h"
 #include "Ui/UiItems.h"
@@ -12,6 +13,10 @@
 #include "Ui/UiRequests.h"
 #include "Ui/UiText.h"
 
+#include <algorithm>
+#include <format>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -22,6 +27,9 @@ namespace
 
 	/** The problem is shown on one line. */
 	constexpr int32 ShownLineCount = 1;
+
+	/** How wide the bar that shows how far the work being done has got is, in heights of a letter. */
+	constexpr float ProgressBarWidth = 6.0f;
 
 	/** Returns how wide a text is as the bar draws it. */
 	float MeasureText(std::string_view Text)
@@ -51,10 +59,36 @@ void FStatusBar::Draw(FUiFrame& Frame)
 		Bar.Bottom = Corner.y + Size.y;
 		Frame.Items.Add("StatusBar", Bar);
 
+		// The work that is being done has the right end of the bar, and the problem the room that it leaves.
 		Refresh(Frame.Editor);
-		DrawProblem(Frame);
+		const ImVec2 Start = ImGui::GetCursorScreenPos();
+		const float Room = ImGui::GetContentRegionAvail().x;
+		const std::optional<FImportQueue::FProgress> Progress = Frame.Imports.GetProgress();
+		const std::string TasksText = Progress.has_value()
+			? std::format("Importing {} of {}", Progress->DoneCount + 1, Progress->FileCount)
+			: std::string();
+		const float TasksWidth = Progress.has_value()
+			? MeasureText(TasksText) + Style.ItemSpacing.x + ImGui::GetFontSize() * ProgressBarWidth
+			: 0.0f;
+		DrawProblem(Frame, Progress.has_value() ? std::max(0.0f, Room - TasksWidth - Style.ItemSpacing.x) : Room);
+		if (Progress.has_value())
+		{
+			ImGui::SetCursorScreenPos(ImVec2(Start.x + Room - TasksWidth, Start.y));
+			DrawTasks(Frame, TasksText, *Progress);
+		}
 	}
 	ImGui::End();
+}
+
+void FStatusBar::DrawTasks(FUiFrame& Frame, const std::string& Text, const FImportQueue::FProgress& Progress)
+{
+	ImGui::BeginGroup();
+	ImGui::TextUnformatted(Text.c_str());
+	ImGui::SameLine();
+	const float Fraction = static_cast<float>(Progress.DoneCount) / static_cast<float>(Progress.FileCount);
+	ImGui::ProgressBar(Fraction, ImVec2(ImGui::GetFontSize() * ProgressBarWidth, ImGui::GetTextLineHeight()), "");
+	ImGui::EndGroup();
+	Frame.Items.NameLastItem("StatusBar/Tasks");
 }
 
 void FStatusBar::Refresh(const FEditor& Editor)
@@ -78,7 +112,7 @@ void FStatusBar::Refresh(const FEditor& Editor)
 	Problem = FProblem{Number, Newest->Verbosity, FOutputLogPanel::MakeLineText(*Newest)};
 }
 
-void FStatusBar::DrawProblem(FUiFrame& Frame)
+void FStatusBar::DrawProblem(FUiFrame& Frame, float Width)
 {
 	if (!Problem.has_value())
 	{
@@ -86,7 +120,6 @@ void FStatusBar::DrawProblem(FUiFrame& Frame)
 	}
 
 	// As much of the beginning of the line as fits, which says what went wrong, and where it ends, an ellipsis.
-	const float Width = ImGui::GetContentRegionAvail().x;
 	const float FontSize = ImGui::GetFontSize();
 	if (Problem->Number != ShownNumber || Width != ShownWidth || FontSize != ShownFontSize)
 	{

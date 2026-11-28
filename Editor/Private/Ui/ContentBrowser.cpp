@@ -11,8 +11,10 @@
 #include "Rendering/StaticMesh.h"
 #include "Rendering/Texture.h"
 #include "Ui/ImGuiLibrary.h"
+#include "Ui/ImportQueue.h"
 #include "Ui/UiAsset.h"
 #include "Ui/UiContent.h"
+#include "Ui/UiDroppedFiles.h"
 #include "Ui/UiFrame.h"
 #include "Ui/UiItems.h"
 #include "Ui/UiRectangle.h"
@@ -262,11 +264,73 @@ void FContentBrowser::Draw(FUiFrame& Frame)
 	ImGui::EndChild();
 	Frame.Items.NameLastItem(ItemPrefix + "/Tiles");
 
+	// Files dropped anywhere else on the view go into the folder that is shown: where the mouse is, also while a list
+	// is open, as one may have been when the user went to the program the files came from. What waits for an answer
+	// still keeps them away. A field that has the keyboard keeps the mouse from nothing while no button is held.
+	constexpr ImGuiHoveredFlags ViewDropFlags =
+		ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByPopup;
+	if (Frame.DroppedFiles.IsWaiting() && ImGui::IsWindowHovered(ViewDropFlags))
+	{
+		const bool bIsFolder = Place.Root == ERoot::Content && Place.File.empty();
+		TakeDrop(Frame, bIsFolder ? std::optional<std::string>(Place.Folder) : std::nullopt);
+	}
+
 	CarryOut(Frame);
+}
+
+void FContentBrowser::TakeDropOnItem(FUiFrame& Frame, const std::optional<std::string>& Folder)
+{
+	// The item under the mouse, whatever the user was in the middle of: also while a list is open, and not the one with
+	// the keyboard's mark, which the library would otherwise take for the one hovered while the mark is shown.
+	constexpr ImGuiHoveredFlags ItemDropFlags =
+		ImGuiHoveredFlags_AllowWhenBlockedByPopup | ImGuiHoveredFlags_NoNavOverride;
+	if (Frame.DroppedFiles.IsWaiting() && ImGui::IsItemHovered(ItemDropFlags))
+	{
+		TakeDrop(Frame, Folder);
+	}
+}
+
+void FContentBrowser::TakeDrop(FUiFrame& Frame, const std::optional<std::string>& Folder)
+{
+	Frame.DroppedFiles.bIsTaken = true;
+	if (!Frame.Content.HasProject())
+	{
+		WW_LOG(LogEditor, Warning, "What was dropped was not imported: no project is open, to put it in.");
+		return;
+	}
+	if (!Folder.has_value())
+	{
+		WW_LOG(LogEditor,
+			Warning,
+			"What was dropped was not imported: files are imported into a folder of the project's content, and not "
+			"into what the engine has built in or into a file.");
+		return;
+	}
+	if (!CanHoldAssets(*Folder))
+	{
+		WW_LOG(LogEditor,
+			Warning,
+			"What was dropped was not imported: no asset path can name what is in \"{}\", whose path has a \"#\".",
+			*Folder);
+		return;
+	}
+	Frame.Imports.Add(Frame.Editor, Frame.DroppedFiles.Files, *Folder);
 }
 
 void FContentBrowser::TakeMadeContent(FUiFrame& Frame)
 {
+	// What was dropped and imported is selected where it is shown, and nothing moves for it: the files may have been
+	// dropped on another folder, and the user may be doing something else in the view by then.
+	if (Frame.Requests.ImportedToSelect.has_value())
+	{
+		const std::string& Imported = *Frame.Requests.ImportedToSelect;
+		if (Place == FPlace{ERoot::Content, GetParentFolder(Imported), std::string()})
+		{
+			SelectedPath = Imported;
+		}
+		Frame.Requests.ImportedToSelect.reset();
+	}
+
 	if (!Frame.Requests.ContentToSelect.has_value())
 	{
 		return;
@@ -311,6 +375,13 @@ void FContentBrowser::DrawFolderMenuEntries(FUiFrame& Frame, const std::string& 
 {
 	// The menu has the keyboard while it is open, and the keys that act on the scene's selection do nothing in it.
 	KeepSceneKeys();
+	// Files dropped on the menu are for its folder, which it offers to import into, wherever the menu lies: it opens at
+	// the mouse and reaches over the rows or tiles of other folders, none of which counts as hovered under it, or lies
+	// beside the tiles of the folder that is shown.
+	if (Frame.DroppedFiles.IsWaiting() && ImGui::IsWindowHovered())
+	{
+		TakeDrop(Frame, Folder);
+	}
 	if (ImGui::MenuItem("New Folder..."))
 	{
 		Pending.NewFolderParent = Folder;
@@ -449,6 +520,7 @@ void FContentBrowser::DrawTree(FUiFrame& Frame)
 			Pending.PlaceToShow = FPlace();
 		}
 		DrawFolderMenu(Frame, std::string());
+		TakeDropOnItem(Frame, std::string());
 		if (bIsOpen && !TopFolders.empty())
 		{
 			for (const std::string& Folder : TopFolders)
@@ -471,6 +543,7 @@ void FContentBrowser::DrawTree(FUiFrame& Frame)
 	{
 		Pending.PlaceToShow = FPlace{ERoot::Engine, std::string(), std::string()};
 	}
+	TakeDropOnItem(Frame, std::nullopt);
 	if (bIsEngineOpen)
 	{
 		for (const std::string& File : FAssetManager::GetBuiltInFiles())
@@ -489,6 +562,7 @@ void FContentBrowser::DrawTree(FUiFrame& Frame)
 			{
 				Pending.PlaceToShow = FPlace{ERoot::Engine, std::string(), File};
 			}
+			TakeDropOnItem(Frame, std::nullopt);
 		}
 		ImGui::TreePop();
 	}
@@ -527,6 +601,7 @@ void FContentBrowser::DrawFolderRow(FUiFrame& Frame, const std::string& Folder)
 		Pending.PlaceToShow = FPlace{ERoot::Content, Folder, std::string()};
 	}
 	DrawFolderMenu(Frame, Folder);
+	TakeDropOnItem(Frame, Folder);
 	if (bIsOpen && !Children.empty())
 	{
 		for (const std::string& Child : Children)
@@ -752,6 +827,7 @@ void FContentBrowser::DrawTile(FUiFrame& Frame, const FTile& Tile)
 	if (Tile.Opening == ETileOpening::Folder)
 	{
 		DrawFolderMenu(Frame, Tile.Path);
+		TakeDropOnItem(Frame, Tile.Path);
 	}
 
 	if (ImGui::BeginItemTooltip())

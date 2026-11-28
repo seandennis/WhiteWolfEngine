@@ -70,4 +70,12 @@ struct FUiRequests
 	 * its panel is not shown, which then shows it when it is next.
 	 */
 	std::optional<std::string> ContentToSelect;
+
+	/**
+	 * The file that was imported last of those dropped on the Content Browser, relative to the content directory, in
+	 * the frame in which the last of them is done (FImportQueue), before anything of the frame is laid out. A view of
+	 * the Content Browser that shows its folder selects it, and none goes anywhere: the files may have been dropped on
+	 * another folder, and the user may be doing something else by then. It is taken away in the frame it is made in.
+	 */
+	std::optional<std::string> ImportedToSelect;
 };

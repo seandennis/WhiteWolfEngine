@@ -165,6 +165,8 @@ void FUiTheme::Apply(float Scale)
 	Colors[ImGuiCol_TabDimmedSelectedOverline] = Rgb(0, 0, 0, 0.0f);
 	Colors[ImGuiCol_DockingPreview] = Rgb(0, 112, 224, 0.5f);
 	Colors[ImGuiCol_DockingEmptyBg] = Backdrop;
+	Colors[ImGuiCol_PlotHistogram] = Accent;
+	Colors[ImGuiCol_PlotHistogramHovered] = AccentHovered;
 	Colors[ImGuiCol_TableHeaderBg] = Raised;
 	Colors[ImGuiCol_TableBorderStrong] = Outline;
 	Colors[ImGuiCol_TableBorderLight] = Rgb(26, 26, 26);

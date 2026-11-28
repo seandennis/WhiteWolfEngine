@@ -4,6 +4,8 @@
 
 #include <bitset>
 #include <cstddef>
+#include <string>
+#include <vector>
 
 namespace
 {
@@ -39,6 +41,7 @@ void FInputState::BeginFrame()
 	MouseButtonsPressed.reset();
 	MouseButtonsReleased.reset();
 	TypedText.clear();
+	DroppedFiles.clear();
 	MouseDelta = FVector2D(0.0);
 	ScrollDelta = FVector2D(0.0);
 }
@@ -111,6 +114,11 @@ void FInputState::HandleFocusLost()
 void FInputState::HandleFocusGained()
 {
 	bHasFocus = true;
+}
+
+void FInputState::HandleFilesDropped(const std::vector<std::string>& Paths)
+{
+	DroppedFiles.insert(DroppedFiles.end(), Paths.begin(), Paths.end());
 }
 
 bool FInputState::IsKeyDown(EKey Key) const

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Logging/LogVerbosity.h"
+#include "Ui/ImportQueue.h"
 
 #include <optional>
 #include <string>
@@ -17,6 +18,10 @@ struct FUiFrame;
  *
  * A click on it brings the Output Log in front, opened if it was closed (FUiRequests::bShowOutputLog), and takes the
  * problem off the bar until a newer one is logged. Clearing the log clears the bar.
+ *
+ * While files that were dropped on the Content Browser wait to be imported (FImportQueue), the right end of the bar
+ * says which of them is next, as "Importing 2 of 5", with a bar whose part that is done is in the accent, and the
+ * problem has the room that is left.
  */
 class FStatusBar
 {
@@ -43,8 +48,15 @@ private:
 	/** Looks for the problem to show again if the log has changed since it was looked for. */
 	void Refresh(const FEditor& Editor);
 
-	/** Lays out the problem, if there is one to show. */
-	void DrawProblem(FUiFrame& Frame);
+	/**
+	 * Lays out the problem, if there is one to show.
+	 *
+	 * @param Width The room there is for it, in pixels.
+	 */
+	void DrawProblem(FUiFrame& Frame, float Width);
+
+	/** Lays out how far the files that were dropped have got in being imported: a text and a bar that fills. */
+	static void DrawTasks(FUiFrame& Frame, const std::string& Text, const FImportQueue::FProgress& Progress);
 
 	/** The problem that is shown, or nothing. */
 	std::optional<FProblem> Problem;

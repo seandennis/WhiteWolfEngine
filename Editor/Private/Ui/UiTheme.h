@@ -9,8 +9,9 @@
 #include <optional>
 
 /**
- * How the editor looks: dark grey panels, light grey text, a blue accent for what is selected in a panel and an
- * orange line around what is selected in the viewport, in the manner of the editors its users know.
+ * How the editor looks: dark grey panels, light grey text, a blue accent for what is selected in a panel and for the
+ * part of a bar that says how far work has got, and an orange line around what is selected in the viewport, in the
+ * manner of the editors its users know.
  */
 class FUiTheme
 {

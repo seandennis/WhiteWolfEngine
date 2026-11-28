@@ -5,6 +5,7 @@
 #include "Platform/PlatformState.h"
 
 #include <cmath>
+#include <cstddef>
 #include <format>
 #include <memory>
 #include <string>
@@ -96,6 +97,18 @@ struct FWindow::FImplementation
 		From(WindowHandle).SetContentScale(ScaleX);
 	}
 
+	static void HandleDrop(GLFWwindow* WindowHandle, int PathCount, const char* Paths[])
+	{
+		// The window system puts the mouse where the files were dropped before it says that they were.
+		std::vector<std::string> Files;
+		Files.reserve(static_cast<std::size_t>(PathCount));
+		for (int Index = 0; Index < PathCount; ++Index)
+		{
+			Files.emplace_back(Paths[Index]);
+		}
+		From(WindowHandle).Input.HandleFilesDropped(Files);
+	}
+
 	static void HandleFocus(GLFWwindow* WindowHandle, int Focused)
 	{
 		// Keys released while another window has the focus are never reported to this one, so losing the focus
@@ -161,6 +174,7 @@ std::unique_ptr<FWindow> FWindow::Create(const FWindowDescription& Description, 
 	glfwSetFramebufferSizeCallback(Handle, &FImplementation::HandleFramebufferSize);
 	glfwSetWindowContentScaleCallback(Handle, &FImplementation::HandleContentScale);
 	glfwSetWindowFocusCallback(Handle, &FImplementation::HandleFocus);
+	glfwSetDropCallback(Handle, &FImplementation::HandleDrop);
 
 	std::unique_ptr<FWindow> Window = std::make_unique<FWindow>(std::move(NewImplementation));
 	State.Windows.push_back(Window.get());

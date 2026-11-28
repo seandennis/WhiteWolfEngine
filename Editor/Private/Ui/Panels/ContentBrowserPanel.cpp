@@ -7,8 +7,9 @@
 
 void FContentBrowserPanel::Draw(FUiFrame& Frame)
 {
-	// What a window made is gone to in the frame it was made in, also while the panel is closed or behind another:
-	// it is there when the panel is next shown, and a request left for later would act on what the user did since.
+	// What a window made is gone to, and what was dropped and imported is selected, in the frame it was made in, also
+	// while the panel is closed or behind another: it is there when the panel is next shown, and a request left for
+	// later would act on what the user did since.
 	Browser.TakeMadeContent(Frame);
 	if (!Frame.Workspace.bShowContentBrowser)
 	{

@@ -2,7 +2,9 @@
 
 #include <doctest/doctest.h>
 
+#include <ostream>
 #include <string>
+#include <vector>
 
 TEST_SUITE("FInputState")
 {
@@ -380,5 +382,45 @@ TEST_SUITE("FInputState")
 		Input.ReleaseAll();
 
 		CHECK(Input.HasFocus());
+	}
+
+	TEST_CASE("Files dropped on the window are kept for that frame, in the order they came")
+	{
+		FInputState Input;
+		CHECK(Input.GetDroppedFiles().empty());
+
+		Input.HandleFilesDropped({"C:/Downloads/Oak.png", "C:/Downloads/Crate.glb"});
+		Input.HandleFilesDropped({});
+		Input.HandleFilesDropped({"D:/Sky.hdr"});
+
+		CHECK(Input.GetDroppedFiles() ==
+			std::vector<std::string>{"C:/Downloads/Oak.png", "C:/Downloads/Crate.glb", "D:/Sky.hdr"});
+		Input.BeginFrame();
+		CHECK(Input.GetDroppedFiles().empty());
+	}
+
+	TEST_CASE("Letting go of everything and losing the keyboard keep what was dropped, and a drop moves nothing")
+	{
+		FInputState Input;
+		Input.HandleMouseMove(FVector2D(10.0, 20.0));
+		Input.BeginFrame();
+
+		// As a drag from another program ends: the window is told where the mouse is, then what was dropped there,
+		// while the other program has the keyboard.
+		Input.HandleFocusLost();
+		Input.HandleMouseMove(FVector2D(30.0, 40.0));
+		Input.HandleFilesDropped({"C:/Downloads/Oak.png"});
+		const std::vector<std::string> Dropped{"C:/Downloads/Oak.png"};
+		CHECK(Input.GetDroppedFiles() == Dropped);
+
+		// Losing the keyboard, and letting go of everything, after the drop in the same frame.
+		Input.HandleFocusLost();
+		CHECK(Input.GetDroppedFiles() == Dropped);
+		Input.ReleaseAll();
+		CHECK(Input.GetDroppedFiles() == Dropped);
+
+		CHECK_FALSE(Input.HasFocus());
+		CHECK(Input.GetMousePosition() == FVector2D(30.0, 40.0));
+		CHECK_FALSE(Input.WasMouseButtonPressed(EMouseButton::Left));
 	}
 }

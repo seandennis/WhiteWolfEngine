@@ -9,6 +9,7 @@
 #include <bitset>
 #include <cstddef>
 #include <string>
+#include <vector>
 
 /**
  * The state of the keyboard and mouse as one window sees it: which keys and buttons are down, which went down or
@@ -22,9 +23,9 @@ class FInputState
 {
 public:
 	/**
-	 * Starts a new frame: forgets which keys and buttons were pressed or released during the previous frame and
-	 * what was typed, and resets the mouse and scroll deltas. Keys that are held stay down. Call it once per frame,
-	 * before the frame's events are handled.
+	 * Starts a new frame: forgets which keys and buttons were pressed or released during the previous frame, what was
+	 * typed and what was dropped, and resets the mouse and scroll deltas. Keys that are held stay down. Call it once
+	 * per frame, before the frame's events are handled.
 	 */
 	ENGINE_API void BeginFrame();
 
@@ -79,6 +80,15 @@ public:
 	/** Records that the window has the keyboard focus again. */
 	ENGINE_API void HandleFocusGained();
 
+	/**
+	 * Records that files were dropped on the window, as the operating system reports a drag from another program that
+	 * ends there. The mouse position is where they were dropped: the window reports it first.
+	 *
+	 * @param Paths The files and folders, each its whole path in UTF-8, in the order the system gives them. They are
+	 * added after those dropped before in the same frame; an empty list adds nothing.
+	 */
+	ENGINE_API void HandleFilesDropped(const std::vector<std::string>& Paths);
+
 	/** Returns true while the key is held down. */
 	ENGINE_API bool IsKeyDown(EKey Key) const;
 
@@ -105,6 +115,16 @@ public:
 	const std::string& GetTypedText() const
 	{
 		return TypedText;
+	}
+
+	/**
+	 * Returns the files that were dropped on the window during the current frame, in the order they came: whole paths
+	 * in UTF-8. Letting go of the keys and buttons, or losing the keyboard, keeps them: a drag from another program
+	 * ends while that program has the keyboard.
+	 */
+	const std::vector<std::string>& GetDroppedFiles() const
+	{
+		return DroppedFiles;
 	}
 
 	/**
@@ -148,6 +168,7 @@ private:
 	std::bitset<MouseButtonCount> MouseButtonsReleased;
 
 	std::string TypedText;
+	std::vector<std::string> DroppedFiles;
 
 	FVector2D MousePosition = FVector2D(0.0);
 	FVector2D MouseDelta = FVector2D(0.0);

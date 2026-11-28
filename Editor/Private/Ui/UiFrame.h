@@ -3,9 +3,11 @@
 #include "CoreMinimal.h"
 
 class FEditor;
+class FImportQueue;
 class FUiContent;
 class FUiItems;
 class FUiTextures;
+struct FUiDroppedFiles;
 struct FUiRequests;
 struct FUiWorkspace;
 
@@ -28,4 +30,10 @@ struct FUiFrame
 
 	/** The content of the project, as the views of the Content Browser show it. */
 	FUiContent& Content;
+
+	/** The files that were dropped on the window in this frame, and whether something has taken them. */
+	FUiDroppedFiles& DroppedFiles;
+
+	/** The files that were dropped on the Content Browser and wait to be imported, one in each frame. */
+	FImportQueue& Imports;
 };

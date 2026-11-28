@@ -154,8 +154,15 @@ void FUiInput::Feed(const FInputState& Input, ImGuiIO& Io)
 {
 	// Whether the window has the keyboard comes first of all. A window that loses it lets go of every key, and
 	// Dear ImGui must not take that for a hand letting go of them: Alt that is let go of by itself takes the
-	// keyboard to the tabs of the panels, which is not what changing to another program is meant to do.
-	Io.AddFocusEvent(Input.HasFocus());
+	// keyboard to the tabs of the panels, which is not what changing to another program is meant to do. It is told
+	// only when that changes: the library takes every loss that it is told of for a new one, and forgets the mouse
+	// for it, which would leave it no mouse at all while another program has the keyboard, as Explorer has while files
+	// are dragged from it onto the window.
+	if (Input.HasFocus() != bHasToldFocus)
+	{
+		Io.AddFocusEvent(Input.HasFocus());
+		bHasToldFocus = Input.HasFocus();
+	}
 
 	// Where the mouse is comes before the keys, and before what its buttons did there. Dear ImGui takes in nothing
 	// more of a frame once a position follows a key that has changed, so a key that it was given before the

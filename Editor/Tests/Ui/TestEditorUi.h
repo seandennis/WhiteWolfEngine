@@ -26,6 +26,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 /**
  * Gives an editor a new project, in a directory of the project's name below the given one, and returns the
@@ -211,6 +212,23 @@ public:
 			Input.HandleKeyEvent(HeldKey, EInputEvent::Released);
 		}
 		DrawFrames(SettlingFrameCount);
+	}
+
+	/**
+	 * Drops files on the middle of the item with the given name, as a drag from another program ends there: in one
+	 * frame the window is told where the mouse is and then what was dropped, which is the frame that is drawn. What the
+	 * files lead to in the frames after, the test draws itself.
+	 */
+	void DropFiles(std::string_view Name, const std::vector<std::filesystem::path>& Files)
+	{
+		std::vector<std::string> Paths;
+		for (const std::filesystem::path& File : Files)
+		{
+			Paths.push_back(FFileHelper::PathToUtf8(File));
+		}
+		Input.HandleMouseMove(RequireItem(Name).GetCenter());
+		Input.HandleFilesDropped(Paths);
+		DrawFrame();
 	}
 
 	/** Holds a key down, or lets it go, from the next frame on. */

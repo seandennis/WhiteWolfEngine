@@ -9,6 +9,7 @@
 #include "Rendering/UiDrawList.h"
 #include "Rendering/UiRenderer.h"
 #include "Ui/ImGuiLibrary.h"
+#include "Ui/ImportQueue.h"
 #include "Ui/MainMenuBar.h"
 #include "Ui/MainToolbar.h"
 #include "Ui/Panels/ContentBrowserPanel.h"
@@ -19,6 +20,7 @@
 #include "Ui/StatusBar.h"
 #include "Ui/UiContent.h"
 #include "Ui/UiDrawData.h"
+#include "Ui/UiDroppedFiles.h"
 #include "Ui/UiFrame.h"
 #include "Ui/UiInput.h"
 #include "Ui/UiItems.h"
@@ -53,6 +55,26 @@ namespace
 
 	/** What a surface shows where the user interface leaves it uncovered, which it never does. */
 	constexpr FLinearColor UncoveredColor(0.0f, 0.0f, 0.0f);
+
+	/**
+	 * Returns true if the mouse is in use in the frame that Dear ImGui has begun: a button is down, or came up, which
+	 * is when a click is acted on, on what was pressed.
+	 */
+	bool IsMouseInUse()
+	{
+		if (ImGui::IsAnyMouseDown())
+		{
+			return true;
+		}
+		for (ImGuiMouseButton Button = 0; Button < ImGuiMouseButton_COUNT; ++Button)
+		{
+			if (ImGui::IsMouseReleased(Button))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
 }
 
 /** Everything the user interface holds. It lives here so that no Dear ImGui type appears in a public header. */
@@ -113,10 +135,20 @@ struct FEditorUi::FImplementation
 	 */
 	bool LayOut(bool bForceContentRefresh, std::string& OutError)
 	{
+		// One file that was dropped on the Content Browser is imported in each frame, before the content is read for
+		// the frame, which then has it, and before the status bar says how far the files have got. Not in a frame in
+		// which files are dropped, nor while the mouse is in use: what the user does is aimed at what the frame before
+		// showed, and a file that is imported first, with a tile or a row that comes before what the user aimed at,
+		// would have it land on something else.
+		if (DroppedFiles.Files.empty() && !IsMouseInUse())
+		{
+			Imports.ImportNext(Editor, Requests);
+		}
+
 		// The content is read again when the editor says that it changed, and when it may have changed elsewhere.
 		Content.Refresh(Editor, bForceContentRefresh);
 
-		FUiFrame Frame{Editor, Items, Textures, Workspace, Requests, Content};
+		FUiFrame Frame{Editor, Items, Textures, Workspace, Requests, Content, DroppedFiles, Imports};
 		MenuBar.Draw(Frame);
 		Toolbar.Draw(Frame);
 		StatusBar.Draw(Frame);
@@ -151,6 +183,18 @@ struct FEditorUi::FImplementation
 		// front of in the default layout.
 		OutputLog.Draw(Frame);
 		ContentBrowser.Draw(Frame);
+
+		// Files dropped where nothing takes them are not imported, and the user is told why.
+		if (DroppedFiles.IsWaiting())
+		{
+			const bool bIsAnswerAwaited = ImGui::GetTopMostPopupModal() != nullptr;
+			WW_LOG(LogEditor,
+				Warning,
+				"What was dropped on the window was not imported: {}",
+				bIsAnswerAwaited ? "a window waits for an answer."
+								 : "files are imported where they are dropped on the Content Browser, on a folder or "
+								   "beside its tiles.");
+		}
 		return bViewportSucceeded;
 	}
 
@@ -163,11 +207,14 @@ struct FEditorUi::FImplementation
 	std::unique_ptr<FUiRenderer> UiRenderer;
 	std::unique_ptr<FSceneRenderer> SceneRenderer;
 
+	FUiInput UiInput;
 	FUiTextures Textures;
 	FUiItems Items;
 	FUiWorkspace Workspace;
 	FUiRequests Requests;
 	FUiContent Content;
+	FUiDroppedFiles DroppedFiles;
+	FImportQueue Imports;
 
 	/**
 	 * True while the window had the keyboard in the last frame. When it gets it back, the user was in another
@@ -243,10 +290,11 @@ bool FEditorUi::Draw(FRenderTarget& Target, const FInputState& Input, double Del
 	ImGuiIO& Io = ImGui::GetIO();
 	Io.DisplaySize = ImVec2(static_cast<float>(Target.GetWidth()), static_cast<float>(Target.GetHeight()));
 	Io.DeltaTime = std::max(static_cast<float>(DeltaSeconds), MinDeltaSeconds);
-	FUiInput::Feed(Input, Io);
+	Ui.UiInput.Feed(Input, Io);
 
 	Ui.Textures.BeginFrame();
 	Ui.Items.BeginFrame();
+	Ui.DroppedFiles = FUiDroppedFiles{Input.GetDroppedFiles(), false};
 	const bool bHasRegainedFocus = Input.HasFocus() && !Ui.bHadFocus;
 	Ui.bHadFocus = Input.HasFocus();
 	ImGui::NewFrame();

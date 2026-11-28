@@ -37,6 +37,13 @@ struct FUiFrame;
  * project, at the top of Engine, in a file that is opened or for a folder whose path has a "#", in which no asset
  * path can name anything. While the menu is open, Delete, F2 and Ctrl+D do nothing, as in the tree and the tiles.
  *
+ * Files dropped on the view from another program are imported, one in each frame (FImportQueue): into the folder whose
+ * row or tile, or open menu, they are dropped on, and anywhere else on the view into the folder that is shown, by where
+ * the mouse is, whatever list was open or field had the keyboard. Where there is no such folder, or no project, the
+ * view says why it does not import them. Once they are, a view that shows the folder of the one imported last selects
+ * it, and nothing moves for it, as in Explorer: the user said where the files go, and may be doing something else by
+ * then.
+ *
  * While the keyboard is in its tree or its tiles, which it is once the user clicks there, Delete, F2 and Ctrl+D are
  * the view's, and do nothing: they would act on what is selected in the scene, which the user does not look at then,
  * and assets cannot be deleted, renamed or copied yet.
@@ -59,8 +66,9 @@ public:
 
 	/**
 	 * Goes to what a window made in the project's content, if one asks (FUiRequests::ContentToSelect): to its folder,
-	 * shown whole, selects it, and gives the keyboard to the tiles when the view is next laid out. Call it in every
-	 * frame, also while the view is not laid out, so that what was made is shown whenever the view is next.
+	 * shown whole, selects it, and gives the keyboard to the tiles when the view is next laid out. Selects the file
+	 * that was imported last of what was dropped, if the view shows its folder (FUiRequests::ImportedToSelect). Call it
+	 * in every frame, also while the view is not laid out, so that what was made is shown whenever the view is next.
 	 */
 	void TakeMadeContent(FUiFrame& Frame);
 
@@ -149,6 +157,23 @@ private:
 
 	/** Lays out the entries of the menu of a folder, in a menu that is open. */
 	void DrawFolderMenuEntries(FUiFrame& Frame, const std::string& Folder);
+
+	/**
+	 * Takes the files that were dropped in this frame, if nothing has and the item that was laid out last is under the
+	 * mouse, whether or not a list is open, a field has the keyboard or the keyboard's mark is elsewhere (TakeDrop).
+	 *
+	 * @param Folder The folder of the content that the item is, or nothing for an item that is no such folder.
+	 */
+	static void TakeDropOnItem(FUiFrame& Frame, const std::optional<std::string>& Folder);
+
+	/**
+	 * Takes the files that were dropped in this frame: adds them to be imported into a folder of the project's content
+	 * (FImportQueue), or, where they cannot go, says why with a warning.
+	 *
+	 * @param Folder The folder, relative to the content directory; nothing where there is no folder of the content to
+	 * put them in, as at the top of Engine or in a file that is opened.
+	 */
+	static void TakeDrop(FUiFrame& Frame, const std::optional<std::string>& Folder);
 
 	/** Lays out the row of buttons above the tree and the tiles. */
 	void DrawToolbar(FUiFrame& Frame);
