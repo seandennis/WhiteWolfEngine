@@ -22,10 +22,15 @@ namespace
 
 void FOpenSceneDialog::Open(FEditor& Editor)
 {
+	Open(Editor, std::string(), std::string());
+}
+
+void FOpenSceneDialog::Open(FEditor& Editor, const std::string& Path, const std::string& Reason)
+{
 	bWantsToOpen = true;
 	bFocusField = true;
-	Error.clear();
-	PathText.clear();
+	Error = Reason;
+	PathText = Path;
 	Scenes = FUiCommands::ListScenes(Editor);
 }
 

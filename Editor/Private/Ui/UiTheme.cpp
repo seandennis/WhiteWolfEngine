@@ -64,6 +64,22 @@ namespace
 
 	/** What lies behind buttons over a picture: the grey of a panel, with a fifth of the picture showing through. */
 	constexpr FColor OverlayColor(36, 36, 36, 204);
+
+	// The Content Browser, at a scale of one, in pixels: how wide a tile is and how high its picture, so that a row of
+	// tiles with two lines of name fits below the viewport in the default layout; how wide its tree is to begin with;
+	// and how high the band of colour below the picture of a tile is.
+	constexpr float ContentTileSize = 72.0f;
+	constexpr float ContentTreeWidth = 168.0f;
+	constexpr float ContentBandHeight = 3.0f;
+
+	// The colours of the bands of the tiles, a hue for each kind, all as light as one another on the dark panel.
+	constexpr FColor FolderColor(196, 164, 98);
+	constexpr FColor ModelColor(92, 150, 228);
+	constexpr FColor MeshColor(84, 188, 208);
+	constexpr FColor PictureColor(214, 94, 94);
+	constexpr FColor EnvironmentColor(226, 168, 62);
+	constexpr FColor MaterialColor(112, 186, 92);
+	constexpr FColor SceneColor(172, 124, 220);
 }
 
 void FUiTheme::AddFonts()
@@ -250,4 +266,44 @@ void FUiTheme::PopHeadingColors()
 {
 	constexpr int32 HeadingColorCount = 3;
 	ImGui::PopStyleColor(HeadingColorCount);
+}
+
+float FUiTheme::GetContentTileSize()
+{
+	return ContentTileSize * ImGui::GetStyle().FontScaleDpi;
+}
+
+float FUiTheme::GetContentTreeWidth()
+{
+	return ContentTreeWidth * ImGui::GetStyle().FontScaleDpi;
+}
+
+float FUiTheme::GetContentBandHeight()
+{
+	return ContentBandHeight * ImGui::GetStyle().FontScaleDpi;
+}
+
+FColor FUiTheme::GetContentKindColor(const std::optional<EContentKind>& Kind)
+{
+	if (!Kind.has_value())
+	{
+		return FolderColor;
+	}
+	switch (*Kind)
+	{
+		case EContentKind::Model:
+			return ModelColor;
+		case EContentKind::Mesh:
+			return MeshColor;
+		case EContentKind::Picture:
+			return PictureColor;
+		case EContentKind::Environment:
+			return EnvironmentColor;
+		case EContentKind::Material:
+			return MaterialColor;
+		case EContentKind::Scene:
+			return SceneColor;
+		default:
+			return FolderColor;
+	}
 }

@@ -216,6 +216,8 @@ namespace
 				return FCommandResult::Failure(
 					std::format("The picture was drawn and could not be written: {}.", Error));
 			}
+			// A whole path may be one into the project's content, where a PNG file is a picture of the project.
+			Editor.NoteContentChange();
 			Value.SetMember("Path", FFileHelper::PathToUtf8(File));
 			return FCommandResult::Success(std::move(Value));
 		}

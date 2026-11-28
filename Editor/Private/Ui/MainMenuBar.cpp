@@ -301,6 +301,17 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 			}
 			CarryOutViewportShortcuts(Frame);
 
+			// A scene that the Content Browser asked for in the frame before. One that cannot be opened is asked for
+			// in the window for it, which says why.
+			if (Frame.Requests.SceneToOpen.has_value() && !bIsPlaying)
+			{
+				const FCommandResult Result = FUiCommands::OpenScene(Frame.Editor, *Frame.Requests.SceneToOpen);
+				if (!Result.HasSucceeded())
+				{
+					OpenSceneDialog.Open(Frame.Editor, *Frame.Requests.SceneToOpen, Result.GetError());
+				}
+			}
+
 			// The windows for projects are also asked for from outside the menu bar: the first when the editor
 			// starts, and never while a game exists, during which no project is opened; the second by the first, for
 			// someone who has no project to open yet.
@@ -325,6 +336,7 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 	Frame.Requests.bOpenProject = false;
 	Frame.Requests.bNewProject = false;
 	Frame.Requests.PlayAction.reset();
+	Frame.Requests.SceneToOpen.reset();
 
 	DrawAboutWindow(Frame);
 	OpenProjectDialog.Draw(Frame);
@@ -522,6 +534,7 @@ void FMainMenuBar::DrawWindowMenu(FUiFrame& Frame)
 	MenuToggle(Frame, "Window", "Viewport", Frame.Workspace.bShowViewport);
 	MenuToggle(Frame, "Window", "Outliner", Frame.Workspace.bShowOutliner);
 	MenuToggle(Frame, "Window", "Details", Frame.Workspace.bShowDetails);
+	MenuToggle(Frame, "Window", "Content Browser", Frame.Workspace.bShowContentBrowser);
 	MenuToggle(Frame, "Window", "Output Log", Frame.Workspace.bShowOutputLog);
 	ImGui::Separator();
 	if (MenuEntry(Frame, "Window", "Load Default Layout", nullptr))

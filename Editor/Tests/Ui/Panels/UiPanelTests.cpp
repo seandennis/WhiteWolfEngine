@@ -18,12 +18,13 @@
 
 namespace
 {
-	/** The tab of each panel of the default layout, and an item that the panel shows below it. */
+	/** The tab of each panel of the default layout, and an item that the panel shows below it once it is in front. */
 	const std::vector<std::pair<std::string, std::string>> TabsAndItems = {
 		{"Tab/Viewport", "Viewport"},
 		{"Tab/Outliner", "Outliner/Search"},
 		{"Tab/Details", "Details/NothingSelected"},
 		{"Tab/Output Log", "OutputLog/Verbosity"},
+		{"Tab/Content Browser", "ContentBrowser/Tiles"},
 	};
 }
 
@@ -36,6 +37,8 @@ TEST_SUITE("FUiPanel")
 		for (const auto& [TabName, ItemName] : TabsAndItems)
 		{
 			CAPTURE(TabName);
+			// The Output Log and the Content Browser share a place, and one of them is behind the other.
+			Test.Click(TabName);
 			const FUiRectangle Tab = Test.RequireItem(TabName);
 			const FUiRectangle Item = Test.RequireItem(ItemName);
 			CHECK(Tab.GetWidth() > 0.0f);

@@ -1,6 +1,7 @@
 #include "Ui/EditorUi.h"
 
 #include "Editor.h"
+#include "Input/InputState.h"
 #include "Math/LinearColor.h"
 #include "Rendering/RenderDevice.h"
 #include "Rendering/RenderTarget.h"
@@ -10,10 +11,12 @@
 #include "Ui/ImGuiLibrary.h"
 #include "Ui/MainMenuBar.h"
 #include "Ui/MainToolbar.h"
+#include "Ui/Panels/ContentBrowserPanel.h"
 #include "Ui/Panels/DetailsPanel.h"
 #include "Ui/Panels/OutlinerPanel.h"
 #include "Ui/Panels/OutputLogPanel.h"
 #include "Ui/Panels/ViewportPanel.h"
+#include "Ui/UiContent.h"
 #include "Ui/UiDrawData.h"
 #include "Ui/UiFrame.h"
 #include "Ui/UiInput.h"
@@ -35,8 +38,11 @@ namespace
 	/** The part of that column's height that the Details panel has, below the outliner. */
 	constexpr float DetailsFraction = 0.6f;
 
-	/** The part of the height left of that column that the panels below the viewport have. */
-	constexpr float BottomFraction = 0.25f;
+	/**
+	 * The part of the height left of that column that the panels below the viewport have: room for a row of tiles of
+	 * the Content Browser, with their names, in a window of 1280 by 720 pixels.
+	 */
+	constexpr float BottomFraction = 0.3f;
 
 	/** The least width and height that a layout of panels is built for, in pixels. */
 	constexpr float MinLayoutSize = 1.0f;
@@ -85,13 +91,16 @@ struct FEditorUi::FImplementation
 		ImGuiID OutlinerId = RightId;
 		const ImGuiID DetailsId =
 			ImGui::DockBuilderSplitNode(OutlinerId, ImGuiDir_Down, DetailsFraction, nullptr, &OutlinerId);
-		// Below the viewport is what is read while working in it: for now, the log.
+		// Below the viewport are the content of the project and the log, as two tabs. Which of them is in front is
+		// the one that is laid out last (LayOut): tabs docked here are in the order they are first laid out, and the
+		// last of them is chosen.
 		const ImGuiID BottomId =
 			ImGui::DockBuilderSplitNode(MiddleId, ImGuiDir_Down, BottomFraction, nullptr, &MiddleId);
 		ImGui::DockBuilderDockWindow(FViewportPanel::Title, MiddleId);
 		ImGui::DockBuilderDockWindow(FOutlinerPanel::Title, OutlinerId);
 		ImGui::DockBuilderDockWindow(FDetailsPanel::Title, DetailsId);
 		ImGui::DockBuilderDockWindow(FOutputLogPanel::Title, BottomId);
+		ImGui::DockBuilderDockWindow(FContentBrowserPanel::Title, BottomId);
 		ImGui::DockBuilderFinish(DockSpaceId);
 	}
 
@@ -100,9 +109,12 @@ struct FEditorUi::FImplementation
 	 *
 	 * @return False, with the reason in OutError, if a panel could not get what it draws with.
 	 */
-	bool LayOut(std::string& OutError)
+	bool LayOut(bool bForceContentRefresh, std::string& OutError)
 	{
-		FUiFrame Frame{Editor, Items, Textures, Workspace, Requests};
+		// The content is read again when the editor says that it changed, and when it may have changed elsewhere.
+		Content.Refresh(Editor, bForceContentRefresh);
+
+		FUiFrame Frame{Editor, Items, Textures, Workspace, Requests, Content};
 		MenuBar.Draw(Frame);
 		Toolbar.Draw(Frame);
 
@@ -132,7 +144,10 @@ struct FEditorUi::FImplementation
 		Details.Draw(Frame);
 		Outliner.Draw(Frame);
 		const bool bViewportSucceeded = Viewport.Draw(Frame, Device, OutError);
+		// The Content Browser, in which nothing is typed for the scene, comes after the log, whose tab it is in
+		// front of in the default layout.
 		OutputLog.Draw(Frame);
+		ContentBrowser.Draw(Frame);
 		return bViewportSucceeded;
 	}
 
@@ -149,6 +164,13 @@ struct FEditorUi::FImplementation
 	FUiItems Items;
 	FUiWorkspace Workspace;
 	FUiRequests Requests;
+	FUiContent Content;
+
+	/**
+	 * True while the window had the keyboard in the last frame. When it gets it back, the user was in another
+	 * program, which may have changed the files of the project, and the content is read again.
+	 */
+	bool bHadFocus = true;
 
 	/** By how much the sizes of the user interface are multiplied; see FEditorUi::SetScale. */
 	float Scale = 1.0f;
@@ -159,6 +181,7 @@ struct FEditorUi::FImplementation
 	FOutlinerPanel Outliner;
 	FDetailsPanel Details;
 	FOutputLogPanel OutputLog;
+	FContentBrowserPanel ContentBrowser;
 
 	/** The triangles of the frame being drawn. Kept between frames so that its memory is used again. */
 	FUiDrawList DrawList;
@@ -220,8 +243,10 @@ bool FEditorUi::Draw(FRenderTarget& Target, const FInputState& Input, double Del
 
 	Ui.Textures.BeginFrame();
 	Ui.Items.BeginFrame();
+	const bool bHasRegainedFocus = Input.HasFocus() && !Ui.bHadFocus;
+	Ui.bHadFocus = Input.HasFocus();
 	ImGui::NewFrame();
-	const bool bWasLaidOut = Ui.LayOut(OutError);
+	const bool bWasLaidOut = Ui.LayOut(bHasRegainedFocus, OutError);
 	// A frame that was begun is ended whatever happened in it.
 	ImGui::Render();
 	if (!bWasLaidOut)

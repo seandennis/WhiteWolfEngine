@@ -5,6 +5,7 @@
 #include "Ui/UiPlayAction.h"
 
 #include <optional>
+#include <string>
 
 /**
  * What one part of the user interface asks of another. Whoever is asked looks at the request when it is next laid
@@ -41,4 +42,11 @@ struct FUiRequests
 	 * that came before.
 	 */
 	std::optional<EUiPlayAction> PlayAction;
+
+	/**
+	 * The scene file that the user asked to open, as a double click on its tile in the Content Browser does: relative
+	 * to the content directory. The menu bar opens it at the start of the next frame, unless a game exists then, and
+	 * where it cannot be opened, opens the window that asks for a scene, which says why.
+	 */
+	std::optional<std::string> SceneToOpen;
 };

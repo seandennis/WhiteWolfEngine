@@ -138,6 +138,31 @@ public:
 		ClickAt(RequireItem(Name).GetCenter(), Button);
 	}
 
+	/**
+	 * Clicks twice with the left button in the middle of the item with the given name, quickly enough to be one double
+	 * click. It first lets the time of a double click pass, so that the two clicks are not counted with clicks before
+	 * them at the same place, which would make them a third and a fourth.
+	 */
+	void DoubleClick(std::string_view Name)
+	{
+		DrawFrames(DoubleClickPauseFrameCount);
+		const FVector2D Center = RequireItem(Name).GetCenter();
+		ClickAt(Center);
+		ClickAt(Center);
+	}
+
+	/**
+	 * Has the window lose the keyboard to another program for a frame and get it back, as when the user was in
+	 * another program, which may have changed the files of the project.
+	 */
+	void ReturnFromAnotherProgram()
+	{
+		Input.HandleFocusLost();
+		DrawFrame();
+		Input.HandleFocusGained();
+		DrawFrames(SettlingFrameCount);
+	}
+
 	/** Drags with the left mouse button from the middle of one item to the middle of another, and lets go there. */
 	void Drag(std::string_view FromName, std::string_view ToName)
 	{
@@ -214,6 +239,9 @@ private:
 
 	/** In how many steps a dragged mouse crosses the distance. */
 	static constexpr int32 DragStepCount = 5;
+
+	/** How many frames are longer than the time within which two clicks are one double click: a third of a second. */
+	static constexpr int32 DoubleClickPauseFrameCount = 20;
 
 	// Declared in the order they are created, and destroyed in the opposite one: the user interface before the
 	// editor, whose render device it uses.

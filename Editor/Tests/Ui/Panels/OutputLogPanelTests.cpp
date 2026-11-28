@@ -57,12 +57,14 @@ namespace
 		return -1;
 	}
 
-	/** An editor with its user interface, and a log that holds nothing yet. */
+	/** An editor with its user interface, the Output Log in front of the Content Browser, and a log that holds nothing.
+	 */
 	struct FLogTest : FEditorUiTest
 	{
 		FLogTest()
 			: FEditorUiTest(SurfaceWidth, SurfaceHeight)
 		{
+			Click("Tab/Output Log");
 			Editor.ClearLog();
 			DrawFrame();
 		}
@@ -504,14 +506,13 @@ TEST_SUITE("FOutputLogPanel")
 		WW_LOG(LogEditor, Log, "While it was open");
 		Test.DrawFrame();
 		REQUIRE(CountLines(Test) == 1);
-		const float ViewportBottom = Test.RequireItem("Viewport").Bottom;
 
 		Test.Click("Menu/Window");
 		Test.Click("Menu/Window/Output Log");
 		CHECK_FALSE(Test.HasItem("OutputLog/Search"));
 		CHECK(CountLines(Test) == 0);
-		// The viewport has the room that the panel had.
-		CHECK(Test.RequireItem("Viewport").Bottom > ViewportBottom + 50.0f);
+		// The Content Browser, which it shares its place with, is in front.
+		CHECK(Test.HasItem("ContentBrowser/Tiles"));
 
 		WW_LOG(LogEditor, Log, "While it was closed");
 		Test.Click("Menu/Window");

@@ -289,6 +289,7 @@ void FEditor::SetProject(FProject NewProject)
 	EditedAssets.ReleaseAll();
 	FAssetManager::SetContentDirectory(NewProject.GetContentDirectory());
 	Project = std::move(NewProject);
+	NoteContentChange();
 
 	// Another editor may have written the settings since this one read them: what it remembered is kept.
 	ReadSettings();
@@ -299,6 +300,11 @@ void FEditor::SetProject(FProject NewProject)
 	WScene* const EmptyScene = NewObject<WScene>();
 	EmptyScene->SetName(std::string(DefaultSceneName));
 	SetScene(*EmptyScene, std::filesystem::path());
+}
+
+void FEditor::NoteContentChange()
+{
+	++ContentRevision;
 }
 
 std::vector<FProject> FEditor::FindRecentProjects() const

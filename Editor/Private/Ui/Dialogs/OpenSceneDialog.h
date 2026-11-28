@@ -21,6 +21,12 @@ public:
 	/** Has the window open when it is next laid out, with the project's scenes as they are now. */
 	void Open(FEditor& Editor);
 
+	/**
+	 * Has the window open when it is next laid out, as Open does, with a scene file in the field and why it could not
+	 * be opened: for a scene that was asked for elsewhere, so that the user can see why and choose another.
+	 */
+	void Open(FEditor& Editor, const std::string& Path, const std::string& Reason);
+
 	/** Lays the window out if it is open, and opens the scene that the user asks for. */
 	void Draw(FUiFrame& Frame);
 

@@ -338,6 +338,7 @@ namespace
 			NewFolders.Remove();
 			return FCommandResult::Failure(std::format("The file was not imported: {}.", Error));
 		}
+		Editor.NoteContentChange();
 		return FCommandResult::Success(std::move(Value));
 	}
 
@@ -460,6 +461,7 @@ namespace
 			NewFolders.Remove();
 			return Refuse(Error);
 		}
+		Editor.NoteContentChange();
 		return FCommandResult::Success(std::move(Value));
 	}
 
@@ -530,6 +532,7 @@ namespace
 				"the file system could not make \"{}\": {}", Path->File, FFileHelper::DescribeError(ErrorCode)));
 		}
 
+		Editor.NoteContentChange();
 		FJsonValue Value = FJsonValue::MakeObject();
 		Value.SetMember("Folder", Path->File);
 		return FCommandResult::Success(std::move(Value));
@@ -650,6 +653,10 @@ namespace
 		{
 			return FCommandResult::Failure(
 				std::format("The material \"{}\" was not saved: {}.", Asset->GetAssetPath(), Error));
+		}
+		if (bWritten)
+		{
+			Editor.NoteContentChange();
 		}
 		FJsonValue Value = FJsonValue::MakeObject();
 		Value.SetMember("Path", Asset->GetAssetPath());

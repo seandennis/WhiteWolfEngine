@@ -27,8 +27,10 @@ public:
 	/** A file of the content that is an asset or a scene. */
 	struct FFile
 	{
-		/** Relative to the content directory, with forward slashes: an asset file's asset path, or what Scene.Open
-		 * takes. */
+		/**
+		 * Relative to the content directory, with forward slashes: an asset file's asset path, or what Scene.Open
+		 * takes.
+		 */
 		std::string Path;
 
 		EContentKind Kind = EContentKind::Model;

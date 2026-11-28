@@ -8,6 +8,7 @@ struct FUiWorkspace
 	bool bShowViewport = true;
 	bool bShowOutliner = true;
 	bool bShowDetails = true;
+	bool bShowContentBrowser = true;
 	bool bShowOutputLog = true;
 
 	/**

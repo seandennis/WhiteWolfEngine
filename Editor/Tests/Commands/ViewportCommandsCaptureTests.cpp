@@ -203,11 +203,14 @@ TEST_SUITE("Viewport commands capture")
 		FCaptureTest Test;
 		const FScopedTempDirectory Directory;
 		const std::filesystem::path File = Directory.GetPath() / "Pictures" / "Shot.PNG";
+		const int64 ContentRevision = Test.Editor.GetContentRevision();
 
 		const FCommandResult Written = Test.Capture(std::format(
 			R"({{"Width": 64, "Height": 36, "Path": {}}})", WriteTestJson(FJsonValue(FFileHelper::PathToUtf8(File)))));
 
 		CHECK(Written.GetPicture().empty());
+		// A file was written, which may be one of the project's content.
+		CHECK(Test.Editor.GetContentRevision() != ContentRevision);
 		CHECK(*Written.GetValue().FindMember("Path") == FJsonValue(FFileHelper::PathToUtf8(File)));
 		FImage FromFile;
 		std::string Error;
@@ -222,9 +225,11 @@ TEST_SUITE("Viewport commands capture")
 		Test.Editor.SetSelection({Test.CubeId});
 		const std::vector<std::string> UndoSteps = Test.Editor.GetHistory().GetUndoStepNames();
 		const FViewportCamera Camera = Test.Editor.GetViewportCamera();
+		const int64 ContentRevision = Test.Editor.GetContentRevision();
 
 		Test.Capture(R"({"Width": 64, "Height": 36})");
 
+		CHECK(Test.Editor.GetContentRevision() == ContentRevision);
 		CHECK(Test.Editor.GetHistory().GetUndoStepNames() == UndoSteps);
 		CHECK(Test.Editor.GetViewportCamera().Location == Camera.Location);
 		CHECK(Test.Editor.GetViewportCamera().Yaw == Camera.Yaw);

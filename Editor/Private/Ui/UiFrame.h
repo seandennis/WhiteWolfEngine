@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 class FEditor;
+class FUiContent;
 class FUiItems;
 class FUiTextures;
 struct FUiRequests;
@@ -24,4 +25,7 @@ struct FUiFrame
 
 	/** What the parts of the user interface ask of one another. */
 	FUiRequests& Requests;
+
+	/** The content of the project, as the views of the Content Browser show it. */
+	FUiContent& Content;
 };

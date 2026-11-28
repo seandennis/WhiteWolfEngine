@@ -121,3 +121,88 @@ std::string FUiText::FitEnd(std::string_view Text, float Width, const std::funct
 	}
 	return std::string(Ellipsis);
 }
+
+std::vector<std::string> FUiText::FitLines(
+	std::string_view Text, float Width, int32 LineCount, const std::function<float(std::string_view)>& Measure)
+{
+	WW_CHECKF(LineCount >= 1, "A text cannot be shown on {} lines", LineCount);
+
+	// Where the next character after the one that begins at Start begins.
+	const auto NextCharacter = [&Text](std::size_t Start)
+	{
+		std::size_t Next = Start + 1;
+		while (Next < Text.size() && !BeginsCharacter(Text[Next]))
+		{
+			++Next;
+		}
+		return Next;
+	};
+
+	std::vector<std::string> Lines;
+	std::string_view Rest = Text;
+	while (!Rest.empty())
+	{
+		if (Measure(Rest) <= Width)
+		{
+			Lines.emplace_back(Rest);
+			break;
+		}
+
+		const bool bIsLastLine = static_cast<int32>(Lines.size()) + 1 == LineCount;
+		if (bIsLastLine)
+		{
+			// As much of the beginning as fits before the ellipsis, which is all that is left if nothing does.
+			std::size_t Fitting = 0;
+			for (std::size_t End = NextCharacter(0); End <= Rest.size(); End = NextCharacter(End))
+			{
+				std::string Shortened(Rest.substr(0, End));
+				Shortened += Ellipsis;
+				if (Measure(Shortened) > Width)
+				{
+					break;
+				}
+				Fitting = End;
+				if (End == Rest.size())
+				{
+					break;
+				}
+			}
+			// No space is shown before the ellipsis either.
+			std::string_view Kept = Rest.substr(0, Fitting);
+			while (!Kept.empty() && Kept.back() == ' ')
+			{
+				Kept.remove_suffix(1);
+			}
+			std::string LastLine(Kept);
+			LastLine += Ellipsis;
+			Lines.push_back(std::move(LastLine));
+			break;
+		}
+
+		// The longest beginning that fits, at least one character, ended where a word ends if it holds one.
+		std::size_t Fitting = NextCharacter(0);
+		std::size_t WordEnd = 0;
+		for (std::size_t End = Fitting; End < Rest.size(); End = NextCharacter(End))
+		{
+			if (Measure(Rest.substr(0, End)) > Width)
+			{
+				break;
+			}
+			Fitting = End;
+			const char Last = Rest[End - 1];
+			if (Last == ' ' || Last == '_' || Last == '-' || Last == '.')
+			{
+				WordEnd = End;
+			}
+		}
+		const std::size_t LineEnd = WordEnd > 0 ? WordEnd : Fitting;
+		std::string_view Line = Rest.substr(0, LineEnd);
+		if (Line.size() > 1 && Line.back() == ' ')
+		{
+			Line.remove_suffix(1);
+		}
+		Lines.emplace_back(Line);
+		Rest.remove_prefix(LineEnd);
+	}
+	return Lines;
+}

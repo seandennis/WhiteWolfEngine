@@ -1,9 +1,13 @@
 #include "Ui/UiText.h"
 
+#include "TestSupport/ScopedLogCapture.h"
+
 #include <doctest/doctest.h>
 
+#include <ostream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace
 {
@@ -146,5 +150,63 @@ TEST_SUITE("FUiText")
 		CHECK(FUiText::FitEnd("Projects/Tetris", 15.0f, MeasureWideDots) == "Projects/Tetris");
 		// Where the dots alone are too wide, they are still what is returned.
 		CHECK(FUiText::FitEnd("Projects/Tetris", 5.0f, MeasureWideDots) == "...");
+	}
+
+	TEST_CASE("FitLines returns a text that fits as one line, and no line for no text")
+	{
+		CHECK(FUiText::FitLines("Crate", 5.0f, 2, MeasureBytes) == std::vector<std::string>{"Crate"});
+		CHECK(FUiText::FitLines("Crate", 40.0f, 2, MeasureBytes) == std::vector<std::string>{"Crate"});
+		CHECK(FUiText::FitLines("", 10.0f, 2, MeasureBytes).empty());
+	}
+
+	TEST_CASE("FitLines ends a line after a space, an underscore, a hyphen or a period where it can")
+	{
+		// The space at which a line ends is not shown.
+		CHECK(
+			FUiText::FitLines("Big Red Crate", 8.0f, 2, MeasureBytes) == std::vector<std::string>{"Big Red", "Crate"});
+		CHECK(
+			FUiText::FitLines("Big_Red_Crate", 8.0f, 2, MeasureBytes) == std::vector<std::string>{"Big_Red_", "Crate"});
+		CHECK(
+			FUiText::FitLines("Big-Red-Crate", 8.0f, 2, MeasureBytes) == std::vector<std::string>{"Big-Red-", "Crate"});
+		CHECK(
+			FUiText::FitLines("Big.Red.Crate", 8.0f, 2, MeasureBytes) == std::vector<std::string>{"Big.Red.", "Crate"});
+	}
+
+	TEST_CASE("FitLines ends a line inside a word that has nowhere else to end")
+	{
+		CHECK(FUiText::FitLines("Woodenbarrel", 6.0f, 2, MeasureBytes) == std::vector<std::string>{"Wooden", "barrel"});
+	}
+
+	TEST_CASE("FitLines ends its last line in the dots where the text goes on")
+	{
+		CHECK(FUiText::FitLines("Big Red Crate Of Wood", 8.0f, 2, MeasureBytes) ==
+			std::vector<std::string>{"Big Red", "Crate..."});
+		CHECK(
+			FUiText::FitLines("Big Red Crate Of Wood", 8.0f, 1, MeasureBytes) == std::vector<std::string>{"Big R..."});
+		// Nor is a space shown before the dots.
+		CHECK(FUiText::FitLines("Long Name", 8.0f, 1, MeasureBytes) == std::vector<std::string>{"Long..."});
+	}
+
+	TEST_CASE("FitLines gives a line one character where not even that fits, and its last line the dots alone")
+	{
+		CHECK(FUiText::FitLines("Crate", 0.0f, 3, MeasureBytes) == std::vector<std::string>{"C", "r", "..."});
+	}
+
+	TEST_CASE("FitLines leaves a character of several bytes on one line, whole")
+	{
+		// "ab", then the letter e with an acute accent, which is two bytes in UTF-8, then "cd".
+		const std::string Text = "ab\xC3\xA9"
+								 "cd";
+
+		// Room for three bytes is not room for the accented letter after "ab".
+		CHECK(FUiText::FitLines(Text, 3.0f, 2, MeasureBytes) == std::vector<std::string>{"ab", "..."});
+		CHECK(FUiText::FitLines(Text, 4.0f, 2, MeasureBytes) == std::vector<std::string>{"ab\xC3\xA9", "cd"});
+	}
+
+	TEST_CASE("FitLines is a fatal error for no line at all")
+	{
+		const FScopedLogCapture Capture;
+
+		CHECK_THROWS_AS(FUiText::FitLines("Crate", 10.0f, 0, MeasureBytes), FFatalErrorException);
 	}
 }

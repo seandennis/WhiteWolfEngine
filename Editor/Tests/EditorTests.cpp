@@ -1,7 +1,11 @@
 #include "Editor.h"
 
 #include "Commands/CommandEffect.h"
+#include "Commands/CommandResult.h"
 #include "Commands/CommandWhilePlaying.h"
+#include "Commands/TestAssetCommands.h"
+#include "Core/FileHelper.h"
+#include "Json/JsonValue.h"
 #include "Logging/LogMessage.h"
 #include "Logging/LogVerbosity.h"
 #include "Object/ObjectGlobals.h"
@@ -9,6 +13,7 @@
 #include "Scene/Scene.h"
 #include "TestEditorObjects.h"
 #include "TestSupport/ScopedLogCapture.h"
+#include "TestSupport/ScopedTempDirectory.h"
 
 #include <doctest/doctest.h>
 
@@ -20,6 +25,54 @@
 
 TEST_SUITE("FEditor")
 {
+	TEST_CASE("The content revision changes with another project and with every command that writes a file")
+	{
+		FAssetCommandTest Test;
+		int64 Revision = Test.Editor.GetContentRevision();
+		// Returns true if the revision changed since this was last asked.
+		const auto HasChanged = [&Test, &Revision]()
+		{
+			const int64 Now = Test.Editor.GetContentRevision();
+			const bool bHasChanged = Now != Revision;
+			Revision = Now;
+			return bHasChanged;
+		};
+
+		// What writes no file leaves it.
+		REQUIRE(Test.Execute("Entity.Create", R"({"Name": "Player"})").HasSucceeded());
+		REQUIRE(Test.Execute("Asset.List").HasSucceeded());
+		CHECK_FALSE(HasChanged());
+
+		REQUIRE(Test.Import(Test.WritePicture("Wood.png")).HasSucceeded());
+		CHECK(HasChanged());
+		REQUIRE(Test.Execute("Asset.CreateFolder", R"({"Path": "Made"})").HasSucceeded());
+		CHECK(HasChanged());
+		REQUIRE(Test.Execute("Asset.CreateMaterial", R"({"Path": "Red.wwmaterial"})").HasSucceeded());
+		CHECK(HasChanged());
+		// A change of a material is kept in memory until it is saved.
+		REQUIRE(
+			Test.Execute("Asset.SetProperty", R"({"Asset": "Red.wwmaterial", "Property": "Roughness", "Value": 0.25})")
+				.HasSucceeded());
+		CHECK_FALSE(HasChanged());
+		REQUIRE(Test.Execute("Asset.Save", R"({"Asset": "Red.wwmaterial"})").HasSucceeded());
+		CHECK(HasChanged());
+		// A save that has nothing to write writes nothing.
+		REQUIRE(Test.Execute("Asset.Save", R"({"Asset": "Red.wwmaterial"})").HasSucceeded());
+		CHECK_FALSE(HasChanged());
+		REQUIRE(Test.Execute("Scene.Save", R"({"Path": "Level.wwscene"})").HasSucceeded());
+		CHECK(HasChanged());
+		// A command that fails writes nothing.
+		REQUIRE_FALSE(Test.Execute("Asset.CreateFolder", R"({"Path": "Made"})").HasSucceeded());
+		CHECK_FALSE(HasChanged());
+
+		const FScopedTempDirectory Other;
+		FJsonValue Arguments = FJsonValue::MakeObject();
+		Arguments.SetMember("Directory", FFileHelper::PathToUtf8(Other.GetPath() / "Other"));
+		Arguments.SetMember("Name", "Other");
+		REQUIRE(Test.Editor.ExecuteCommand("Project.New", Arguments).HasSucceeded());
+		CHECK(HasChanged());
+	}
+
 	TEST_CASE("A new editor has an empty scene that is called Untitled and has no file")
 	{
 		const FScopedEditorTest EditorTest;

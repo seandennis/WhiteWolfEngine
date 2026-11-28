@@ -2,8 +2,11 @@
 
 #include "CoreMinimal.h"
 
+#include "Assets/ContentKind.h"
 #include "Math/Color.h"
 #include "Math/LinearColor.h"
+
+#include <optional>
 
 /**
  * How the editor looks: dark grey panels, light grey text, a blue accent for what is selected in a panel and an
@@ -85,4 +88,20 @@ public:
 
 	/** Ends what PushHeadingColors began. */
 	static void PopHeadingColors();
+
+	/** Returns how wide a tile of the Content Browser is, and how high its picture, in pixels of the surface. */
+	static float GetContentTileSize();
+
+	/** Returns how wide the tree of places of the Content Browser is to begin with, in pixels of the surface. */
+	static float GetContentTreeWidth();
+
+	/** Returns how high the band below the picture of a tile is, in pixels of the surface. */
+	static float GetContentBandHeight();
+
+	/**
+	 * Returns the colour of the band of a tile, which tells the kinds of assets apart at a glance.
+	 *
+	 * @param Kind What the tile is; nothing for a folder.
+	 */
+	static FColor GetContentKindColor(const std::optional<EContentKind>& Kind);
 };

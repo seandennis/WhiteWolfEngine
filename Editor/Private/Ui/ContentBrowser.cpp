@@ -1,0 +1,588 @@
+#include "Ui/ContentBrowser.h"
+
+#include "Assets/AssetManager.h"
+#include "Assets/ContentIndex.h"
+#include "Assets/EditedAssets.h"
+#include "Editor.h"
+#include "Math/Color.h"
+#include "Object/Class.h"
+#include "Rendering/EnvironmentMap.h"
+#include "Rendering/Material.h"
+#include "Rendering/StaticMesh.h"
+#include "Rendering/Texture.h"
+#include "Ui/ImGuiLibrary.h"
+#include "Ui/UiAsset.h"
+#include "Ui/UiContent.h"
+#include "Ui/UiFrame.h"
+#include "Ui/UiItems.h"
+#include "Ui/UiRectangle.h"
+#include "Ui/UiRequests.h"
+#include "Ui/UiText.h"
+#include "Ui/UiTheme.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <initializer_list>
+#include <string_view>
+#include <utility>
+
+namespace
+{
+	/** How many lines the name of a tile has at most. */
+	constexpr int32 NameLineCount = 2;
+
+	/** The flags of every row of the tree: a click on the arrow opens it, and a click beside goes to its place. */
+	constexpr ImGuiTreeNodeFlags RowFlags =
+		ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_SpanAvailWidth;
+
+	/** Returns the folder that holds a path relative to the content directory, "" for one at its top. */
+	std::string GetParentFolder(std::string_view Path)
+	{
+		const std::size_t Slash = Path.rfind('/');
+		return Slash == std::string_view::npos ? std::string() : std::string(Path.substr(0, Slash));
+	}
+
+	/** Returns the last part of a path: the name of a folder or a file. */
+	std::string_view GetLastPart(std::string_view Path)
+	{
+		const std::size_t Slash = Path.rfind('/');
+		return Slash == std::string_view::npos ? Path : Path.substr(Slash + 1);
+	}
+
+	/** Returns the name of a file without what it ends in, as its tile shows it: "Crate" for "Models/Crate.glb". */
+	std::string GetStem(std::string_view Path)
+	{
+		const std::string_view Name = GetLastPart(Path);
+		const std::size_t Dot = Name.rfind('.');
+		return std::string(Dot == std::string_view::npos || Dot == 0 ? Name : Name.substr(0, Dot));
+	}
+
+	/** Returns the part of an asset path after its "#": the name of the asset within its file. */
+	std::string_view GetKey(std::string_view Path)
+	{
+		const std::size_t KeyStart = Path.find('#');
+		return KeyStart == std::string_view::npos ? Path : Path.substr(KeyStart + 1);
+	}
+
+	/**
+	 * Returns a text that Dear ImGui can know a widget by, made of a path. Every "#" is followed by a character that no
+	 * path has, so that there is no "###" in it, after which the library would forget what came before.
+	 */
+	std::string MakeIdText(std::string_view Path)
+	{
+		constexpr char Separator = '\x01';
+		std::string Text;
+		Text.reserve(Path.size());
+		for (const char Character : Path)
+		{
+			Text.push_back(Character);
+			if (Character == '#')
+			{
+				Text.push_back(Separator);
+			}
+		}
+		return Text;
+	}
+
+	/** Returns what an asset of a file of several is, by its class: nothing for a class that has no kind. */
+	std::optional<EContentKind> FindKindOfAsset(const FUiAsset& Asset)
+	{
+		const WClass* const Class = WClass::FindByName(Asset.ClassName);
+		if (Class == nullptr)
+		{
+			return std::nullopt;
+		}
+		if (Class->IsChildOf(WStaticMesh::StaticClass()))
+		{
+			return EContentKind::Mesh;
+		}
+		if (Class->IsChildOf(WMaterial::StaticClass()))
+		{
+			return EContentKind::Material;
+		}
+		if (Class->IsChildOf(WTexture::StaticClass()))
+		{
+			return EContentKind::Picture;
+		}
+		if (Class->IsChildOf(WEnvironmentMap::StaticClass()))
+		{
+			return EContentKind::Environment;
+		}
+		return std::nullopt;
+	}
+
+	/** Returns the word that says what a tile is, which is written where its picture will be. */
+	const char* GetKindWord(const std::optional<EContentKind>& Kind)
+	{
+		if (!Kind.has_value())
+		{
+			return "Folder";
+		}
+		switch (*Kind)
+		{
+			case EContentKind::Model:
+				return "Model";
+			case EContentKind::Mesh:
+				return "Mesh";
+			case EContentKind::Picture:
+				return "Picture";
+			case EContentKind::Environment:
+				return "Environment";
+			case EContentKind::Material:
+				return "Material";
+			case EContentKind::Scene:
+				return "Scene";
+			default:
+				return "Asset";
+		}
+	}
+
+	ImU32 ToImColor(FColor Color)
+	{
+		return IM_COL32(Color.R, Color.G, Color.B, Color.A);
+	}
+
+	float MeasureText(std::string_view Text)
+	{
+		return ImGui::CalcTextSize(Text.data(), Text.data() + Text.size()).x;
+	}
+
+	/** Writes a text in the middle of a width, at a height. */
+	void WriteCentered(ImDrawList& DrawList, const ImVec2& Corner, float Width, std::string_view Text, ImU32 Color)
+	{
+		const float Indent = std::max(0.0f, (Width - MeasureText(Text)) * 0.5f);
+		DrawList.AddText(ImVec2(Corner.x + Indent, Corner.y), Color, Text.data(), Text.data() + Text.size());
+	}
+
+	/**
+	 * Keeps the keys that act on what is selected in the scene, Delete, F2 and Ctrl+D, for the window that is being
+	 * laid out, while the keyboard is in it, which is once the user has clicked into it: there they do nothing, rather
+	 * than deleting, renaming or copying entities that the user does not look at. Asked for in every frame, as every
+	 * shortcut is.
+	 */
+	void KeepSceneKeys()
+	{
+		for (const ImGuiKeyChord Keys :
+			{ImGuiKeyChord(ImGuiKey_Delete), ImGuiKeyChord(ImGuiKey_F2), ImGuiKeyChord(ImGuiMod_Ctrl | ImGuiKey_D)})
+		{
+			static_cast<void>(ImGui::Shortcut(Keys, ImGuiInputFlags_RouteFocused));
+		}
+	}
+}
+
+FContentBrowser::FContentBrowser(std::string InItemPrefix)
+	: ItemPrefix(std::move(InItemPrefix))
+{
+}
+
+void FContentBrowser::Draw(FUiFrame& Frame)
+{
+	Pending = FPending();
+	KeepPlaceValid(Frame);
+	DrawToolbar(Frame);
+
+	// The tree on the left, as wide as the user drags it, and the tiles beside it, both down to the bottom.
+	if (ImGui::BeginChild(
+			"##Tree", ImVec2(FUiTheme::GetContentTreeWidth(), 0.0f), ImGuiChildFlags_ResizeX | ImGuiChildFlags_Borders))
+	{
+		KeepSceneKeys();
+		DrawTree(Frame);
+	}
+	ImGui::EndChild();
+	ImGui::SameLine();
+	if (ImGui::BeginChild("##Tiles", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders))
+	{
+		KeepSceneKeys();
+		DrawTiles(Frame);
+	}
+	ImGui::EndChild();
+	Frame.Items.NameLastItem(ItemPrefix + "/Tiles");
+
+	CarryOut(Frame);
+}
+
+void FContentBrowser::KeepPlaceValid(const FUiFrame& Frame)
+{
+	// Another project, or none: the view begins again at the top.
+	const FUiContent& Content = Frame.Content;
+	if (Content.GetContentDirectory() != ShownContentDirectory)
+	{
+		ShownContentDirectory = Content.GetContentDirectory();
+		Place = FPlace();
+		SelectedPath.clear();
+		return;
+	}
+	if (Place.Root != ERoot::Content)
+	{
+		return;
+	}
+
+	// A folder or a model that is gone since, which another program may have taken away: the nearest place that is
+	// still there.
+	while (!Place.Folder.empty() && !Content.HasFolder(Place.Folder))
+	{
+		Place.Folder = GetParentFolder(Place.Folder);
+		Place.File.clear();
+	}
+	if (!Place.File.empty())
+	{
+		const std::vector<const FContentIndex::FFile*> Files = Content.GetFiles(Place.Folder);
+		const bool bHasFile =
+			std::ranges::any_of(Files, [this](const FContentIndex::FFile* File) { return File->Path == Place.File; });
+		if (!bHasFile)
+		{
+			Place.File.clear();
+		}
+	}
+}
+
+void FContentBrowser::DrawToolbar(FUiFrame& Frame)
+{
+	if (ImGui::Button("Refresh"))
+	{
+		Pending.bRefresh = true;
+	}
+	Frame.Items.NameLastItem(ItemPrefix + "/Refresh");
+	ImGui::SetItemTooltip("%s", "Read the content of the project again, for what another program changed");
+}
+
+void FContentBrowser::DrawTree(FUiFrame& Frame)
+{
+	const FUiContent& Content = Frame.Content;
+	if (Content.HasProject())
+	{
+		const std::vector<std::string>& TopFolders = Content.GetChildFolders(std::string());
+		ImGuiTreeNodeFlags Flags = RowFlags | ImGuiTreeNodeFlags_DefaultOpen;
+		if (TopFolders.empty())
+		{
+			Flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+		}
+		if (Place.Root == ERoot::Content && Place.Folder.empty())
+		{
+			Flags |= ImGuiTreeNodeFlags_Selected;
+		}
+		if (bRevealPlace && Place.Root == ERoot::Content)
+		{
+			ImGui::SetNextItemOpen(true);
+		}
+		const bool bIsOpen = ImGui::TreeNodeEx("Content", Flags);
+		Frame.Items.NameLastItem(ItemPrefix + "/Tree/Content");
+		if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen())
+		{
+			Pending.PlaceToShow = FPlace();
+		}
+		if (bIsOpen && !TopFolders.empty())
+		{
+			for (const std::string& Folder : TopFolders)
+			{
+				DrawFolderRow(Frame, Folder);
+			}
+			ImGui::TreePop();
+		}
+	}
+
+	// What the engine has built in is there with or without a project, each file of it a place of its own.
+	ImGuiTreeNodeFlags EngineFlags = RowFlags | ImGuiTreeNodeFlags_DefaultOpen;
+	if (Place.Root == ERoot::Engine && Place.File.empty())
+	{
+		EngineFlags |= ImGuiTreeNodeFlags_Selected;
+	}
+	const bool bIsEngineOpen = ImGui::TreeNodeEx("Engine", EngineFlags);
+	Frame.Items.NameLastItem(ItemPrefix + "/Tree/Engine");
+	if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen())
+	{
+		Pending.PlaceToShow = FPlace{ERoot::Engine, std::string(), std::string()};
+	}
+	if (bIsEngineOpen)
+	{
+		for (const std::string& File : FAssetManager::GetBuiltInFiles())
+		{
+			ImGuiTreeNodeFlags FileFlags = RowFlags | ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+			if (Place.Root == ERoot::Engine && Place.File == File)
+			{
+				FileFlags |= ImGuiTreeNodeFlags_Selected;
+			}
+			// A row without rows below it pushes nothing, so the scope of its own can end right after it.
+			ImGui::PushID(MakeIdText(File).c_str());
+			ImGui::TreeNodeEx("Row", FileFlags, "%s", std::string(GetLastPart(File)).c_str());
+			ImGui::PopID();
+			Frame.Items.NameLastItem(std::format("{}/Tree/{}", ItemPrefix, File));
+			if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
+			{
+				Pending.PlaceToShow = FPlace{ERoot::Engine, std::string(), File};
+			}
+		}
+		ImGui::TreePop();
+	}
+
+	bRevealPlace = false;
+}
+
+void FContentBrowser::DrawFolderRow(FUiFrame& Frame, const std::string& Folder)
+{
+	const std::vector<std::string>& Children = Frame.Content.GetChildFolders(Folder);
+	ImGuiTreeNodeFlags Flags = RowFlags;
+	if (Children.empty())
+	{
+		Flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+	}
+	if (Place.Root == ERoot::Content && Place.Folder == Folder)
+	{
+		Flags |= ImGuiTreeNodeFlags_Selected;
+	}
+	// The tree opens down to a place that was gone to from a tile, and at it.
+	const bool bIsAtPlace = Place.Folder == Folder || Place.Folder.starts_with(Folder + "/");
+	if (bRevealPlace && Place.Root == ERoot::Content && bIsAtPlace)
+	{
+		ImGui::SetNextItemOpen(true);
+	}
+
+	// Dear ImGui knows the row by its path and shows its name whole, whatever is in it (D-076).
+	const ImGuiID RowId = ImGui::GetID(MakeIdText(Folder).c_str());
+	const bool bIsOpen = ImGui::TreeNodeEx(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(RowId)),
+		Flags,
+		"%s",
+		std::string(GetLastPart(Folder)).c_str());
+	Frame.Items.NameLastItem(std::format("{}/Tree/Content/{}", ItemPrefix, Folder));
+	if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen())
+	{
+		Pending.PlaceToShow = FPlace{ERoot::Content, Folder, std::string()};
+	}
+	if (bIsOpen && !Children.empty())
+	{
+		for (const std::string& Child : Children)
+		{
+			DrawFolderRow(Frame, Child);
+		}
+		ImGui::TreePop();
+	}
+}
+
+void FContentBrowser::DrawTiles(FUiFrame& Frame)
+{
+	if (Place.Root == ERoot::Content && !Frame.Content.HasProject())
+	{
+		ImGui::TextDisabled("%s", "No project is open. Its content is shown here once one is.");
+		Frame.Items.NameLastItem(ItemPrefix + "/NoProject");
+		return;
+	}
+
+	std::string Error;
+	const std::vector<FTile> Tiles = GatherTiles(Frame, Error);
+	if (!Error.empty())
+	{
+		const FColor ErrorColor = FUiTheme::GetErrorColor();
+		ImGui::PushStyleColor(ImGuiCol_Text, ToImColor(ErrorColor));
+		ImGui::TextWrapped("%s", Error.c_str());
+		ImGui::PopStyleColor();
+		Frame.Items.NameLastItem(ItemPrefix + "/Error");
+	}
+	if (Tiles.empty())
+	{
+		if (Error.empty())
+		{
+			ImGui::TextDisabled("%s", "Nothing is here.");
+			Frame.Items.NameLastItem(ItemPrefix + "/Empty");
+		}
+		return;
+	}
+
+	// As many tiles to a row as there is room for, and only the rows in sight laid out.
+	const float TileWidth = FUiTheme::GetContentTileSize();
+	const float Spacing = ImGui::GetStyle().ItemSpacing.x;
+	const int32 ColumnCount =
+		std::max(1, static_cast<int32>((ImGui::GetContentRegionAvail().x + Spacing) / (TileWidth + Spacing)));
+	const int32 TileCount = static_cast<int32>(Tiles.size());
+	ImGuiListClipper Clipper;
+	Clipper.Begin((TileCount + ColumnCount - 1) / ColumnCount);
+	while (Clipper.Step())
+	{
+		for (int32 Row = Clipper.DisplayStart; Row < Clipper.DisplayEnd; ++Row)
+		{
+			for (int32 Column = 0; Column < ColumnCount; ++Column)
+			{
+				const int32 TileIndex = Row * ColumnCount + Column;
+				if (TileIndex >= TileCount)
+				{
+					break;
+				}
+				if (Column > 0)
+				{
+					ImGui::SameLine();
+				}
+				DrawTile(Frame, Tiles[static_cast<std::size_t>(TileIndex)]);
+			}
+		}
+	}
+	Clipper.End();
+
+	// A click beside the tiles selects none.
+	if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered())
+	{
+		SelectedPath.clear();
+	}
+}
+
+std::vector<FContentBrowser::FTile> FContentBrowser::GatherTiles(FUiFrame& Frame, std::string& OutError)
+{
+	std::vector<FTile> Tiles;
+	FUiContent& Content = Frame.Content;
+
+	if (!Place.File.empty())
+	{
+		const FUiContent::FOpenedFile& Opened = Content.OpenFile(Frame.Editor, Place.File);
+		OutError = Opened.Error;
+		for (const FUiAsset& Asset : Opened.Assets)
+		{
+			Tiles.push_back(
+				{Asset.Path, std::string(GetKey(Asset.Path)), FindKindOfAsset(Asset), ETileOpening::Nothing});
+		}
+		return Tiles;
+	}
+
+	if (Place.Root == ERoot::Engine)
+	{
+		for (const std::string& File : FAssetManager::GetBuiltInFiles())
+		{
+			Tiles.push_back({File, std::string(GetLastPart(File)), std::nullopt, ETileOpening::File});
+		}
+		return Tiles;
+	}
+
+	if (!Content.GetIndex().GetReadError().empty())
+	{
+		OutError =
+			std::format("Not all of the content of the project could be read: {}.", Content.GetIndex().GetReadError());
+	}
+	for (const std::string& Folder : Content.GetChildFolders(Place.Folder))
+	{
+		Tiles.push_back({Folder, std::string(GetLastPart(Folder)), std::nullopt, ETileOpening::Folder});
+	}
+	for (const FContentIndex::FFile* const File : Content.GetFiles(Place.Folder))
+	{
+		ETileOpening Opening = ETileOpening::Nothing;
+		if (File->Kind == EContentKind::Model)
+		{
+			Opening = ETileOpening::File;
+		}
+		else if (File->Kind == EContentKind::Scene)
+		{
+			Opening = ETileOpening::Scene;
+		}
+		Tiles.push_back({File->Path, GetStem(File->Path), File->Kind, Opening});
+	}
+	return Tiles;
+}
+
+void FContentBrowser::DrawTile(FUiFrame& Frame, const FTile& Tile)
+{
+	const ImGuiStyle& Style = ImGui::GetStyle();
+	const float Width = FUiTheme::GetContentTileSize();
+	const float LineHeight = ImGui::GetTextLineHeight();
+	const ImVec2 Size(Width, Width + Style.ItemInnerSpacing.y + LineHeight * static_cast<float>(NameLineCount));
+	const std::string ItemName =
+		std::format("{}/{}/{}", ItemPrefix, Tile.Opening == ETileOpening::Folder ? "Folder" : "Tile", Tile.Path);
+
+	// The tile has no text of its own, so that whatever its name holds is shown whole (D-076).
+	ImGui::PushID(MakeIdText(Tile.Path).c_str());
+	const ImVec2 Corner = ImGui::GetCursorScreenPos();
+	if (ImGui::Selectable("##Tile", Tile.Path == SelectedPath, ImGuiSelectableFlags_AllowDoubleClick, Size))
+	{
+		SelectedPath = Tile.Path;
+		if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+		{
+			switch (Tile.Opening)
+			{
+				case ETileOpening::Folder:
+					Pending.PlaceToShow = FPlace{ERoot::Content, Tile.Path, std::string()};
+					break;
+				case ETileOpening::File:
+					Pending.PlaceToShow = FPlace{Place.Root, Place.Folder, Tile.Path};
+					break;
+				case ETileOpening::Scene:
+					// The menu bar opens it, unless a game exists then, when the scene being edited waits unchanged
+					// (D-083).
+					Pending.SceneToOpen = Tile.Path;
+					break;
+				case ETileOpening::Nothing:
+				default:
+					break;
+			}
+		}
+	}
+	Frame.Items.NameLastItem(ItemName);
+
+	if (ImGui::BeginItemTooltip())
+	{
+		ImGui::TextUnformatted(std::string(GetLastPart(Tile.Path)).c_str());
+		Frame.Items.NameLastItem(ItemName + "/Tooltip");
+		ImGui::TextDisabled("%s", GetKindWord(Tile.Kind));
+		ImGui::TextDisabled("%s", Tile.Path.c_str());
+		if (Tile.Opening == ETileOpening::Scene && Frame.Editor.IsPlaying())
+		{
+			ImGui::TextUnformatted("It can be opened once the game has stopped.");
+			Frame.Items.NameLastItem(ItemName + "/Tooltip/Playing");
+		}
+		ImGui::EndTooltip();
+	}
+
+	// Where the picture of the asset will be, the word that says what it is, and a band in the colour of its kind.
+	ImDrawList& DrawList = *ImGui::GetWindowDrawList();
+	const ImVec2 PictureMax(Corner.x + Width, Corner.y + Width);
+	DrawList.AddRectFilled(Corner, PictureMax, ImGui::GetColorU32(ImGuiCol_FrameBg));
+	DrawList.PushClipRect(Corner, PictureMax, true);
+	WriteCentered(DrawList,
+		ImVec2(Corner.x, Corner.y + (Width - LineHeight) * 0.5f),
+		Width,
+		GetKindWord(Tile.Kind),
+		ImGui::GetColorU32(ImGuiCol_TextDisabled));
+	DrawList.PopClipRect();
+	const float BandHeight = FUiTheme::GetContentBandHeight();
+	DrawList.AddRectFilled(
+		ImVec2(Corner.x, PictureMax.y - BandHeight), PictureMax, ToImColor(FUiTheme::GetContentKindColor(Tile.Kind)));
+
+	// The name below it, on as many lines as it needs and the tile has.
+	float LineTop = PictureMax.y + Style.ItemInnerSpacing.y;
+	for (const std::string& Line : FUiText::FitLines(Tile.Name, Width, NameLineCount, MeasureText))
+	{
+		WriteCentered(DrawList, ImVec2(Corner.x, LineTop), Width, Line, ImGui::GetColorU32(ImGuiCol_Text));
+		LineTop += LineHeight;
+	}
+
+	// A material whose changes are not saved yet has a mark, as its file does not say what it is.
+	const bool bIsUnsaved =
+		Tile.Kind == EContentKind::Material && Frame.Editor.GetEditedAssets().HasUnsavedChanges(Tile.Path);
+	if (bIsUnsaved)
+	{
+		const float Radius = FUiTheme::GetContentBandHeight();
+		const ImVec2 Center(PictureMax.x - Radius * 2.0f, Corner.y + Radius * 2.0f);
+		DrawList.AddCircleFilled(Center, Radius, ToImColor(FUiTheme::GetWarningColor()));
+		FUiRectangle Mark;
+		Mark.Left = Center.x - Radius;
+		Mark.Top = Center.y - Radius;
+		Mark.Right = Center.x + Radius;
+		Mark.Bottom = Center.y + Radius;
+		Frame.Items.Add(ItemName + "/Unsaved", Mark);
+	}
+	ImGui::PopID();
+}
+
+void FContentBrowser::CarryOut(FUiFrame& Frame)
+{
+	if (Pending.PlaceToShow.has_value() && *Pending.PlaceToShow != Place)
+	{
+		Place = *Pending.PlaceToShow;
+		SelectedPath.clear();
+		bRevealPlace = true;
+	}
+	if (Pending.SceneToOpen.has_value())
+	{
+		Frame.Requests.SceneToOpen = *Pending.SceneToOpen;
+	}
+	if (Pending.bRefresh)
+	{
+		Frame.Content.Refresh(Frame.Editor, true);
+	}
+}

@@ -325,6 +325,19 @@ public:
 	 */
 	EDITOR_API void SetProject(FProject NewProject);
 
+	/**
+	 * Returns a number that changes whenever what the project's content holds may have changed through the editor:
+	 * another project was opened, or a command wrote a file. Whoever shows the content reads it again when the number
+	 * is not the one it read it at. A file that another program changes changes nothing here.
+	 */
+	int64 GetContentRevision() const
+	{
+		return ContentRevision;
+	}
+
+	/** Says that what the project's content holds may have changed: what a command that writes a file calls. */
+	EDITOR_API void NoteContentChange();
+
 	/** Returns what the editor remembers from one run to the next; see SetSettingsFile. */
 	const FEditorSettings& GetSettings() const
 	{
@@ -427,6 +440,9 @@ private:
 
 	/** The assets that the editor has changed, and keeps while the history or their unsaved changes need them. */
 	FEditedAssets EditedAssets;
+
+	/** See GetContentRevision. */
+	int64 ContentRevision = 0;
 
 	/** The name of the step that BeginStep began and nothing has ended yet. */
 	std::optional<std::string> OpenStepName;

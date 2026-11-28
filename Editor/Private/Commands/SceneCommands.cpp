@@ -106,6 +106,7 @@ namespace
 		{
 			return FCommandResult::Failure(std::format("The scene was not saved: {}.", Error));
 		}
+		Editor.NoteContentChange();
 
 		// The scene is saved, and its materials may not be: whoever saves should not take the one for the other.
 		FJsonValue UnsavedAssets = FJsonValue::MakeArray();
