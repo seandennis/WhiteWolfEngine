@@ -99,8 +99,9 @@ public:
 	/**
 	 * Carries out a command on this editor; see FCommandRegistry::Execute. If the command can change the scene or the
 	 * assets that the editor changes (ECommandEffect), and either is different afterwards, the difference becomes a
-	 * step of the history, named after the command, that Undo can undo. While a game plays, a command that says it
-	 * cannot be given then (ECommandWhilePlaying::Refused) fails with a sentence that says why, and does nothing.
+	 * step of the history, named after the command, that Undo can undo; while a game exists, nothing is a step. While
+	 * a game plays, a command that says it cannot be given then (ECommandWhilePlaying::Refused) fails with a sentence
+	 * that says why, and does nothing.
 	 *
 	 * @param Arguments A JSON object with one member per argument, or JSON null for no arguments.
 	 */
@@ -203,8 +204,9 @@ public:
 	 * one across the viewport, is undone as one thing. A change made since the last step is a step of its own
 	 * first, as it is before an undo.
 	 *
-	 * Steps do not nest: beginning one while another is open is a fatal error. Undo, Redo, a scene that replaces the
-	 * one being edited, and the beginning and end of a game end an open step. A step during a game records nothing.
+	 * Steps do not nest: beginning one while another is open is a fatal error. Undo and Redo while no game exists, a
+	 * scene that replaces the one being edited, and the beginning and end of a game end an open step. A step during a
+	 * game records nothing, and Undo and Redo, which do nothing then, leave it open.
 	 */
 	EDITOR_API void BeginStep(std::string StepName);
 

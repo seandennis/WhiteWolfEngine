@@ -128,7 +128,7 @@ void FEntityCommands::Register(FCommandRegistry& Registry)
 {
 	Registry.Register(
 		{"Entity.Create",
-			"Creates an entity in the scene being edited. Returns its identifier.",
+			"Creates an entity in the scene, or during a game in the game's copy. Returns its identifier.",
 			{FCommandParameter::Required(
 				 "Name", ECommandArgumentType::String, "The entity's name. Names need not be unique."),
 				FCommandParameter::Optional("Parent",

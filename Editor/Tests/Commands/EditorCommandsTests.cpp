@@ -35,7 +35,7 @@ TEST_SUITE("Editor commands")
 		REQUIRE(CreateEntity != nullptr);
 		const FJsonValue Expected = ParseTestJson(R"({
 			"Name": "Entity.Create",
-			"Summary": "Creates an entity in the scene being edited. Returns its identifier.",
+			"Summary": "Creates an entity in the scene, or during a game in the game's copy. Returns its identifier.",
 			"ChangesScene": true,
 			"AllowedWhilePlaying": true,
 			"Parameters": [

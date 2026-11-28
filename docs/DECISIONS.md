@@ -1605,7 +1605,7 @@ A leak check finds memory by following pointers from what is loaded. Memory that
 
 **Status:** Accepted.
 
-**Context.** Only one render device can exist at a time (D-044), and the editor's window made it. An editor without a window could not draw: not in an agent's session, which has no window and in which an agent will want a picture of the scene it builds (D-086). Something that is neither the window nor a command had to own the device.
+**Context.** Only one render device can exist at a time (D-026), and the editor's window made it. An editor without a window could not draw: not in an agent's session, which has no window and in which an agent will want a picture of the scene it builds (D-086). Something that is neither the window nor a command had to own the device.
 
 **Decision.**
 
