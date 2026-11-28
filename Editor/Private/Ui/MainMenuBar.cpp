@@ -4,11 +4,13 @@
 #include "Commands/CommandResult.h"
 #include "Core/EngineVersion.h"
 #include "Editor.h"
+#include "Play/PlayState.h"
 #include "Ui/Dialogs/UiDialog.h"
 #include "Ui/ImGuiLibrary.h"
 #include "Ui/UiCommands.h"
 #include "Ui/UiFrame.h"
 #include "Ui/UiItems.h"
+#include "Ui/UiPlayAction.h"
 #include "Ui/UiRequests.h"
 #include "Ui/UiWorkspace.h"
 #include "Viewport/GizmoMode.h"
@@ -67,9 +69,14 @@ namespace
 	 *
 	 * @return True if the entry was chosen.
 	 */
-	bool MenuChoice(FUiFrame& Frame, const char* Menu, const char* Label, const char* Shortcut, bool bIsInForce)
+	bool MenuChoice(FUiFrame& Frame,
+		const char* Menu,
+		const char* Label,
+		const char* Shortcut,
+		bool bIsInForce,
+		bool bIsEnabled = true)
 	{
-		const bool bWasChosen = ImGui::MenuItem(Label, Shortcut, bIsInForce);
+		const bool bWasChosen = ImGui::MenuItem(Label, Shortcut, bIsInForce, bIsEnabled);
 		Frame.Items.NameLastItem(std::format("Menu/{}/{}", Menu, Label));
 		return bWasChosen;
 	}
@@ -138,6 +145,90 @@ namespace
 		}
 	}
 
+	/**
+	 * Does what the user asked of the game, if the state of the game allows it now: a request of the toolbar from
+	 * the frame before may have been overtaken by a key or an entry of a menu.
+	 */
+	void CarryOutPlayAction(FEditor& Editor, EUiPlayAction Action)
+	{
+		const EPlayState State = Editor.GetPlayState();
+		switch (Action)
+		{
+			case EUiPlayAction::Start:
+				if (State == EPlayState::Stopped)
+				{
+					FUiCommands::StartPlay(Editor);
+				}
+				break;
+			case EUiPlayAction::Pause:
+				if (State == EPlayState::Playing)
+				{
+					FUiCommands::PausePlay(Editor);
+				}
+				break;
+			case EUiPlayAction::Resume:
+				if (State == EPlayState::Paused)
+				{
+					FUiCommands::ResumePlay(Editor);
+				}
+				break;
+			case EUiPlayAction::StepFrame:
+				if (State == EPlayState::Paused)
+				{
+					FUiCommands::StepPlay(Editor, 1);
+				}
+				break;
+			case EUiPlayAction::Stop:
+				if (State != EPlayState::Stopped)
+				{
+					FUiCommands::StopPlay(Editor);
+				}
+				break;
+			default:
+				break;
+		}
+	}
+
+	/**
+	 * Returns true if Escape can stop the game: nothing else takes it in this frame. Dear ImGui closes a menu or a
+	 * list with Escape, lets go of an item that is held, as the picture of the viewport is while the camera flies
+	 * or the gizmo is dragged, and takes the keyboard from the tabs of the panels, but only while nobody has asked for
+	 * the key: once a shortcut asks for it, the key is the shortcut's from the next frame on. So the key is asked for
+	 * only in a frame that begins with none of those to be done. The mark of the keyboard is no reason to wait: it
+	 * needs Escape only to be hidden, and it is shown after typing, so that waiting for it would cost the user a
+	 * press of Escape that seems to do nothing.
+	 */
+	bool IsEscapeFree()
+	{
+		const bool bIsListOpen = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+		return !bIsListOpen && ImGui::GetActiveID() == 0 && GImGui->NavLayer == ImGuiNavLayer_Main;
+	}
+
+	/**
+	 * Carries out the keys of the game: Alt+P plays it, or lets a paused game go on, and Escape stops it. They are
+	 * taken after the other shortcuts, which see the game as it was when the frame began.
+	 */
+	void CarryOutPlayShortcuts(FUiFrame& Frame)
+	{
+		FEditor& Editor = Frame.Editor;
+
+		// Asked for in every frame, as the keys of the viewport are: a key goes to whoever asked for it the frame
+		// before. While a mouse button is held, the hand is busy with something else.
+		const bool bWantsPlay = IsShortcutPressed(ImGuiMod_Alt | ImGuiKey_P);
+		if (bWantsPlay && !ImGui::IsAnyMouseDown())
+		{
+			CarryOutPlayAction(
+				Editor, Editor.GetPlayState() == EPlayState::Paused ? EUiPlayAction::Resume : EUiPlayAction::Start);
+		}
+
+		// Escape is the one key that is not asked for in every frame, so that it closes, cancels and takes away
+		// whatever it always did, and stops the game only when there is nothing of that to do.
+		if (Editor.IsPlaying() && IsEscapeFree() && IsShortcutPressed(ImGuiKey_Escape))
+		{
+			CarryOutPlayAction(Editor, EUiPlayAction::Stop);
+		}
+	}
+
 	/** Asks the outliner to let the user type a new name for the entity that was selected last. */
 	void RenameSelection(FUiFrame& Frame)
 	{
@@ -157,20 +248,24 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 		const bool bIsBlocked = ImGui::GetTopMostPopupModal() != nullptr;
 		if (!bIsBlocked)
 		{
-			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_N))
+			// While a game plays, the scene being edited, its file and the project wait unchanged: the keys that would
+			// act on them are still asked for, and what they ask is not done.
+			const bool bIsPlaying = Frame.Editor.IsPlaying();
+			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_N) && !bIsPlaying)
 			{
 				FUiCommands::NewScene(Frame.Editor);
 			}
-			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_O))
+			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_O) && !bIsPlaying)
 			{
 				OpenSceneDialog.Open(Frame.Editor);
 			}
-			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S))
+			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S) && !bIsPlaying)
 			{
 				SaveSceneDialog.Open(Frame.Editor);
 			}
 			// What another part of the user interface asked for, such as the toolbar's button, is done here too.
-			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_S) || Frame.Requests.bSave)
+			const bool bWantsSave = IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_S) || Frame.Requests.bSave;
+			if (bWantsSave && !bIsPlaying)
 			{
 				Save(Frame);
 			}
@@ -196,6 +291,11 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 				RenameSelection(Frame);
 			}
 			CarryOutViewportShortcuts(Frame);
+			CarryOutPlayShortcuts(Frame);
+			if (Frame.Requests.PlayAction.has_value())
+			{
+				CarryOutPlayAction(Frame.Editor, *Frame.Requests.PlayAction);
+			}
 
 			// The windows for projects are also asked for from outside the menu bar: the first when the editor
 			// starts, the second by the first, for someone who has no project to open yet.
@@ -219,6 +319,7 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 	Frame.Requests.bSave = false;
 	Frame.Requests.bOpenProject = false;
 	Frame.Requests.bNewProject = false;
+	Frame.Requests.PlayAction.reset();
 
 	DrawAboutWindow(Frame);
 	OpenProjectDialog.Draw(Frame);
@@ -279,29 +380,31 @@ void FMainMenuBar::DrawFileMenu(FUiFrame& Frame)
 		return;
 	}
 
-	if (MenuEntry(Frame, "File", "New Project...", nullptr))
+	// What acts on the scene being edited as a whole, its file or the project waits until a game stops.
+	const bool bIsEditing = !Frame.Editor.IsPlaying();
+	if (MenuEntry(Frame, "File", "New Project...", nullptr, bIsEditing))
 	{
 		NewProjectDialog.Open(Frame.Editor);
 	}
-	if (MenuEntry(Frame, "File", "Open Project...", nullptr))
+	if (MenuEntry(Frame, "File", "Open Project...", nullptr, bIsEditing))
 	{
 		OpenProjectDialog.Open(Frame.Editor);
 	}
 	ImGui::Separator();
-	if (MenuEntry(Frame, "File", "New Scene", "Ctrl+N"))
+	if (MenuEntry(Frame, "File", "New Scene", "Ctrl+N", bIsEditing))
 	{
 		FUiCommands::NewScene(Frame.Editor);
 	}
-	if (MenuEntry(Frame, "File", "Open Scene...", "Ctrl+O"))
+	if (MenuEntry(Frame, "File", "Open Scene...", "Ctrl+O", bIsEditing))
 	{
 		OpenSceneDialog.Open(Frame.Editor);
 	}
 	ImGui::Separator();
-	if (MenuEntry(Frame, "File", "Save", "Ctrl+S"))
+	if (MenuEntry(Frame, "File", "Save", "Ctrl+S", bIsEditing))
 	{
 		Save(Frame);
 	}
-	if (MenuEntry(Frame, "File", "Save Scene As...", "Ctrl+Shift+S"))
+	if (MenuEntry(Frame, "File", "Save Scene As...", "Ctrl+Shift+S", bIsEditing))
 	{
 		SaveSceneDialog.Open(Frame.Editor);
 	}
@@ -329,13 +432,15 @@ void FMainMenuBar::DrawEditMenu(FUiFrame& Frame)
 	const std::string RedoLabel = RedoSteps.empty() ? "Redo" : std::format("Redo {}", RedoSteps.front());
 
 	// The part after ### is what Dear ImGui knows the entry by, so that it stays the same entry as its text changes.
-	if (ImGui::MenuItem(std::format("{}###Undo", UndoLabel).c_str(), "Ctrl+Z", false, !UndoSteps.empty()))
+	// While a game plays, the history waits.
+	const bool bIsEditing = !Frame.Editor.IsPlaying();
+	if (ImGui::MenuItem(std::format("{}###Undo", UndoLabel).c_str(), "Ctrl+Z", false, bIsEditing && !UndoSteps.empty()))
 	{
 		FUiCommands::Undo(Frame.Editor);
 	}
 	Frame.Items.NameLastItem("Menu/Edit/Undo");
 
-	if (ImGui::MenuItem(std::format("{}###Redo", RedoLabel).c_str(), "Ctrl+Y", false, !RedoSteps.empty()))
+	if (ImGui::MenuItem(std::format("{}###Redo", RedoLabel).c_str(), "Ctrl+Y", false, bIsEditing && !RedoSteps.empty()))
 	{
 		FUiCommands::Redo(Frame.Editor);
 	}
@@ -376,6 +481,28 @@ void FMainMenuBar::DrawEditMenu(FUiFrame& Frame)
 	if (MenuChoice(Frame, "Edit", "Scale", "R", GizmoMode == EGizmoMode::Scale))
 	{
 		SetGizmoMode(Frame.Editor, EGizmoMode::Scale);
+	}
+
+	// The game, as the toolbar's buttons play it. The menu bar is laid out first in a frame, so what an entry does is
+	// done before anything else lays out the scene.
+	ImGui::Separator();
+	const EPlayState State = Frame.Editor.GetPlayState();
+	const bool bIsPaused = State == EPlayState::Paused;
+	if (MenuEntry(Frame, "Edit", "Play", "Alt+P", State != EPlayState::Playing))
+	{
+		CarryOutPlayAction(Frame.Editor, bIsPaused ? EUiPlayAction::Resume : EUiPlayAction::Start);
+	}
+	if (MenuChoice(Frame, "Edit", "Pause", nullptr, bIsPaused, State != EPlayState::Stopped))
+	{
+		CarryOutPlayAction(Frame.Editor, bIsPaused ? EUiPlayAction::Resume : EUiPlayAction::Pause);
+	}
+	if (MenuEntry(Frame, "Edit", "Step Frame", nullptr, bIsPaused))
+	{
+		CarryOutPlayAction(Frame.Editor, EUiPlayAction::StepFrame);
+	}
+	if (MenuEntry(Frame, "Edit", "Stop", "Esc", State != EPlayState::Stopped))
+	{
+		CarryOutPlayAction(Frame.Editor, EUiPlayAction::Stop);
 	}
 	ImGui::EndMenu();
 }

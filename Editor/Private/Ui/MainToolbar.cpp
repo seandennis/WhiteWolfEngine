@@ -1,12 +1,16 @@
 #include "Ui/MainToolbar.h"
 
 #include "Assets/AssetManager.h"
+#include "Editor.h"
+#include "Play/PlayState.h"
 #include "Ui/ImGuiLibrary.h"
 #include "Ui/UiCommands.h"
 #include "Ui/UiFrame.h"
 #include "Ui/UiItems.h"
 #include "Ui/UiNewEntity.h"
+#include "Ui/UiPlayAction.h"
 #include "Ui/UiRequests.h"
+#include "Ui/UiTheme.h"
 
 #include <array>
 #include <format>
@@ -66,6 +70,39 @@ namespace
 		NewEntity.Rotation.Yaw = Entry.Yaw;
 		FUiCommands::AddEntity(Frame.Editor, NewEntity);
 	}
+
+	/**
+	 * Lays out a button of the toolbar that plays the game, and asks for an action if it is pressed.
+	 *
+	 * @param bIsEnabled Whether the state of the game lets the button be used.
+	 * @param bIsChosen Whether the button shows what is in force, in the accent.
+	 */
+	void PlayButton(FUiFrame& Frame,
+		const char* Label,
+		const char* ItemName,
+		const char* Tooltip,
+		bool bIsEnabled,
+		bool bIsChosen,
+		EUiPlayAction Action)
+	{
+		ImGui::SameLine();
+		if (bIsChosen)
+		{
+			FUiTheme::PushChosenButtonColors();
+		}
+		ImGui::BeginDisabled(!bIsEnabled);
+		if (ImGui::Button(Label))
+		{
+			Frame.Requests.PlayAction = Action;
+		}
+		ImGui::EndDisabled();
+		if (bIsChosen)
+		{
+			FUiTheme::PopChosenButtonColors();
+		}
+		ImGui::SetItemTooltip("%s", Tooltip);
+		Frame.Items.NameLastItem(ItemName);
+	}
 }
 
 void FMainToolbar::Draw(FUiFrame& Frame)
@@ -76,10 +113,13 @@ void FMainToolbar::Draw(FUiFrame& Frame)
 	// The bar shows no title. The name is what the list of windows calls it that Ctrl+Tab goes through.
 	if (ImGui::BeginViewportSideBar("Toolbar###MainToolbar", ImGui::GetMainViewport(), ImGuiDir_Up, Height, Flags))
 	{
+		// While a game plays, what is shown is its copy, and the scene being edited waits unsaved.
+		ImGui::BeginDisabled(Frame.Editor.IsPlaying());
 		if (ImGui::Button("Save"))
 		{
 			Frame.Requests.bSave = true;
 		}
+		ImGui::EndDisabled();
 		ImGui::SetItemTooltip("Save the scene and the materials that were changed (Ctrl+S)");
 		Frame.Items.NameLastItem("Toolbar/Save");
 
@@ -90,8 +130,50 @@ void FMainToolbar::Draw(FUiFrame& Frame)
 		}
 		Frame.Items.NameLastItem("Toolbar/Add");
 		DrawAddMenu(Frame);
+
+		// What plays the game stands apart from what edits the scene.
+		ImGui::SameLine();
+		ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+		DrawPlayButtons(Frame);
 	}
 	ImGui::End();
+}
+
+void FMainToolbar::DrawPlayButtons(FUiFrame& Frame)
+{
+	const EPlayState State = Frame.Editor.GetPlayState();
+	const bool bIsStopped = State == EPlayState::Stopped;
+	const bool bIsPaused = State == EPlayState::Paused;
+
+	// Play is in the accent while a game exists; it lets a paused game go on.
+	PlayButton(Frame,
+		"Play",
+		"Toolbar/Play",
+		bIsPaused ? "Let the game go on (Alt+P)" : "Play the game in the viewport (Alt+P)",
+		State != EPlayState::Playing,
+		!bIsStopped,
+		bIsPaused ? EUiPlayAction::Resume : EUiPlayAction::Start);
+	PlayButton(Frame,
+		"Pause",
+		"Toolbar/Pause",
+		"Pause the game",
+		!bIsStopped,
+		bIsPaused,
+		bIsPaused ? EUiPlayAction::Resume : EUiPlayAction::Pause);
+	PlayButton(Frame,
+		"Stop",
+		"Toolbar/Stop",
+		"Stop the game and put the scene back as it was (Esc)",
+		!bIsStopped,
+		false,
+		EUiPlayAction::Stop);
+	PlayButton(Frame,
+		"Step Frame",
+		"Toolbar/StepFrame",
+		"Play one frame of the paused game",
+		bIsPaused,
+		false,
+		EUiPlayAction::StepFrame);
 }
 
 void FMainToolbar::DrawAddMenu(FUiFrame& Frame)

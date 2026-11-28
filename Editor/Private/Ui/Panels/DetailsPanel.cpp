@@ -436,6 +436,11 @@ void FDetailsPanel::DrawAssetRows(FUiFrame& Frame, int64 ObjectId, const FProper
 	ImGui::Indent();
 
 	const std::string ItemName = std::format("Details/{}/{}", ObjectId, Property.GetName());
+
+	// While a game plays, the material is the game's copy's and the scene being edited's at once: a change would
+	// outlive the game and could not be undone, and the editor refuses it then (D-083). The rows show the values.
+	const bool bIsPlaying = Frame.Editor.IsPlaying();
+	ImGui::BeginDisabled(bIsPlaying);
 	for (const FProperty* const AssetProperty : FObjectProperties::GetSaved(*Asset.GetClass()))
 	{
 		const std::string Label = FUiText::MakePropertyLabel(AssetProperty->GetName());
@@ -454,16 +459,27 @@ void FDetailsPanel::DrawAssetRows(FUiFrame& Frame, int64 ObjectId, const FProper
 			Pending.ChangedPropertyLabel = Label;
 		}
 	}
+	ImGui::EndDisabled();
 
-	// Worked out in every frame, so that undoing back to what the file says takes the row away.
+	// Worked out in every frame, so that undoing back to what the file says takes the row away. Ctrl+S saves
+	// nothing while a game plays.
 	if (Frame.Editor.GetEditedAssets().HasUnsavedChanges(AssetPath))
 	{
 		ImGui::TableNextRow();
 		ImGui::TableNextColumn();
 		ImGui::TextDisabled("Changes");
 		ImGui::TableNextColumn();
-		ImGui::TextWrapped("Not saved yet. Ctrl+S saves them.");
+		ImGui::TextWrapped(bIsPlaying ? "Not saved yet." : "Not saved yet. Ctrl+S saves them.");
 		Frame.Items.NameLastItem(std::format("{}/Unsaved", ItemName));
+	}
+	if (bIsPlaying)
+	{
+		ImGui::TableNextRow();
+		ImGui::TableNextColumn();
+		ImGui::TextDisabled("Game");
+		ImGui::TableNextColumn();
+		ImGui::TextWrapped("Materials are changed and saved once the game is stopped.");
+		Frame.Items.NameLastItem(std::format("{}/Playing", ItemName));
 	}
 
 	ImGui::Unindent();

@@ -204,6 +204,30 @@ TEST_SUITE("FDetailsPanel materials")
 		CHECK(Test.Editor.GetEditedAssets().GetUnsaved().empty());
 	}
 
+	TEST_CASE("While a game plays, the rows of a material change nothing, log nothing, and say why")
+	{
+		FMaterialPanelTest Panel;
+		FEditorUiTest& Test = Panel.Test;
+		Run(Test, "Asset.SetProperty", R"({"Asset": "Materials/Red.wwmaterial", "Property": "Metallic", "Value": 1})");
+		Run(Test, "Play.Start", "{}");
+		Test.DrawFrames(3);
+		const std::string PlayingRow = std::format("Details/{}/Material/Playing", Panel.Component);
+		REQUIRE(Test.HasItem(PlayingRow));
+		CHECK(Test.HasItem(UnsavedRow(Panel.Component)));
+
+		Test.DragBy(MaterialRow(Panel.Component, "Roughness"), FVector2D(60.0, 0.0));
+
+		CHECK(Panel.GetMaterial().Roughness == 0.5f);
+		CHECK(Test.Editor.IsPlaying());
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+		Run(Test, "Play.Stop", "{}");
+		// Two presses on one widget within a third of a second are a double click, which makes a text field of it.
+		Test.DrawFrames(30);
+		CHECK_FALSE(Test.HasItem(PlayingRow));
+		Test.DragBy(MaterialRow(Panel.Component, "Roughness"), FVector2D(60.0, 0.0));
+		CHECK(Panel.GetMaterial().Roughness > 0.5f);
+	}
+
 	TEST_CASE("A number typed into a row of a material is given to the material")
 	{
 		FMaterialPanelTest Panel;

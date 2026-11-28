@@ -62,6 +62,10 @@ public:
 
 	explicit FEditorUiTest(int32 Width = DefaultWidth, int32 Height = DefaultHeight)
 	{
+		// Opening the render device logged the name of the machine's graphics card, which is nothing a test of the
+		// user interface is about, and would be a line of the Output Log in every picture. The capture keeps it.
+		Editor.ClearLog();
+
 		std::string Error;
 		Ui = FEditorUi::Create(Editor, *Device, Error);
 		INFO("Error: ", Error);

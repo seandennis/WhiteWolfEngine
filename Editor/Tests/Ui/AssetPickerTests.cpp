@@ -345,6 +345,27 @@ TEST_SUITE("FAssetPicker")
 		CHECK_FALSE(Test.HasItem(Mesh + "/Assets/None"));
 	}
 
+	TEST_CASE("While a game plays, Escape closes the list of assets, and the game goes on until the next Escape")
+	{
+		FEditorUiTest Test(SurfaceWidth, SurfaceHeight);
+		WEntity* const Entity = Test.Editor.GetScene().CreateEntity("Thing");
+		const int64 Component = Entity->AddComponent<WStaticMeshComponent>()->GetId();
+		Test.Editor.SetSelection({Entity->GetId()});
+		Test.Editor.StartPlay();
+		Test.DrawFrames(PanelSettlingFrameCount);
+
+		Test.Click(Row(Component, "Mesh") + "/Choose");
+		REQUIRE(Test.HasItem(Row(Component, "Mesh") + "/Assets/None"));
+		Test.PressKey(EKey::Escape);
+
+		CHECK_FALSE(Test.HasItem(Row(Component, "Mesh") + "/Assets/None"));
+		CHECK(Test.Editor.IsPlaying());
+		Test.DrawFrames(3);
+		Test.PressKey(EKey::Escape);
+		CHECK_FALSE(Test.Editor.IsPlaying());
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
 	TEST_CASE("Without a project the list has what the engine has built in, and nothing else")
 	{
 		FEditorUiTest Test(SurfaceWidth, SurfaceHeight);

@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 
+#include "Ui/UiPlayAction.h"
+
 #include <optional>
 
 /**
@@ -31,4 +33,12 @@ struct FUiRequests
 	 * projects asks for someone who has none yet. The menu bar opens the window for it.
 	 */
 	bool bNewProject = false;
+
+	/**
+	 * What the user asked of the game with a button of the toolbar. The menu bar carries it out at the start of the
+	 * next frame, as it does what the shortcuts ask: the toolbar is laid out after the menu bar, and a game that began
+	 * or stopped there would have the parts of the user interface that come after it lay out another scene than those
+	 * that came before.
+	 */
+	std::optional<EUiPlayAction> PlayAction;
 };

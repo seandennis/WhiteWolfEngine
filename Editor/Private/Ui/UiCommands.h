@@ -82,11 +82,32 @@ public:
 	static std::optional<std::vector<FUiAsset>> DescribeAssetFile(
 		FEditor& Editor, const std::string& File, std::string& OutError);
 
-	/** Edit.Undo: undoes the last step of the history, if there is one. */
+	/** Edit.Undo: undoes the last step of the history, if there is one and no game plays. */
 	static void Undo(FEditor& Editor);
 
-	/** Edit.Redo: redoes the step that was undone last, if there is one. */
+	/** Edit.Redo: redoes the step that was undone last, if there is one and no game plays. */
 	static void Redo(FEditor& Editor);
+
+	/**
+	 * Play.Start: begins a game in a copy of the scene being edited. Ends a change that is under way first. Only
+	 * while no game exists.
+	 */
+	static void StartPlay(FEditor& Editor);
+
+	/** Play.Pause: pauses the game. Only while a game plays. */
+	static void PausePlay(FEditor& Editor);
+
+	/** Play.Resume: lets the paused game go on. Only while a game is paused. */
+	static void ResumePlay(FEditor& Editor);
+
+	/** Play.Step: plays frames of the game, paused or not. Only while a game exists. */
+	static void StepPlay(FEditor& Editor, int32 FrameCount);
+
+	/**
+	 * Play.Stop: stops the game, and shows the scene being edited again as it was. Ends a change that is under way
+	 * first. Only while a game exists.
+	 */
+	static void StopPlay(FEditor& Editor);
 
 	/**
 	 * Returns those of the entities that exist and are not below another of them, in the order they were given:

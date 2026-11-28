@@ -229,9 +229,10 @@ std::optional<std::vector<FUiAsset>> FUiCommands::DescribeAssetFile(
 
 void FUiCommands::Undo(FEditor& Editor)
 {
-	// With nothing to undo the command would fail, and a key that is pressed once too often is no failure worth
-	// a line in the log. What a step that is open has changed is not in the history yet, and is undone too.
-	if (Editor.GetHistory().CanUndo() || Editor.IsStepOpen())
+	// With nothing to undo, or while a game plays, the command would fail, and a key that is pressed once too often
+	// is no failure worth a line in the log. What a step that is open has changed is not in the history yet, and is
+	// undone too.
+	if (!Editor.IsPlaying() && (Editor.GetHistory().CanUndo() || Editor.IsStepOpen()))
 	{
 		Editor.ExecuteCommand("Edit.Undo", FJsonValue());
 	}
@@ -239,10 +240,41 @@ void FUiCommands::Undo(FEditor& Editor)
 
 void FUiCommands::Redo(FEditor& Editor)
 {
-	if (Editor.GetHistory().CanRedo())
+	if (!Editor.IsPlaying() && Editor.GetHistory().CanRedo())
 	{
 		Editor.ExecuteCommand("Edit.Redo", FJsonValue());
 	}
+}
+
+void FUiCommands::StartPlay(FEditor& Editor)
+{
+	// A change that the user is in the middle of is one of the scene being edited, and ends before the game begins.
+	EndChange(Editor);
+	ExecuteOwnCommand(Editor, "Play.Start", FJsonValue());
+}
+
+void FUiCommands::PausePlay(FEditor& Editor)
+{
+	ExecuteOwnCommand(Editor, "Play.Pause", FJsonValue());
+}
+
+void FUiCommands::ResumePlay(FEditor& Editor)
+{
+	ExecuteOwnCommand(Editor, "Play.Resume", FJsonValue());
+}
+
+void FUiCommands::StepPlay(FEditor& Editor, int32 FrameCount)
+{
+	FJsonValue Arguments = FJsonValue::MakeObject();
+	Arguments.SetMember("Frames", FrameCount);
+	ExecuteOwnCommand(Editor, "Play.Step", Arguments);
+}
+
+void FUiCommands::StopPlay(FEditor& Editor)
+{
+	// A change that the user is in the middle of is one of the game's copy, which goes.
+	EndChange(Editor);
+	ExecuteOwnCommand(Editor, "Play.Stop", FJsonValue());
 }
 
 void FUiCommands::SetSelection(FEditor& Editor, const std::vector<int64>& EntityIds)
