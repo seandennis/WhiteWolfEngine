@@ -30,6 +30,13 @@ struct FUiFrame;
  * top of Engine, the assets of the files that the engine has built in. A model that is not opened is not looked into.
  * A file that is opened by a double click is shown whole, also where a narrowing found it: the narrowing ends there.
  *
+ * Import, above the tiles, imports a file into the folder that is shown, and a right click on a folder, in the tree or
+ * as a tile, or beside the tiles of a folder, opens a menu that imports a file, makes a folder or makes a material in
+ * it. The menu bar has the windows that ask for what is needed (FUiRequests); what they make, the view then goes to
+ * and selects (FUiRequests::ContentToSelect), with the keyboard in its tiles. None of that is offered without a
+ * project, at the top of Engine, in a file that is opened or for a folder whose path has a "#", in which no asset
+ * path can name anything. While the menu is open, Delete, F2 and Ctrl+D do nothing, as in the tree and the tiles.
+ *
  * While the keyboard is in its tree or its tiles, which it is once the user clicks there, Delete, F2 and Ctrl+D are
  * the view's, and do nothing: they would act on what is selected in the scene, which the user does not look at then,
  * and assets cannot be deleted, renamed or copied yet.
@@ -39,7 +46,8 @@ struct FUiFrame;
  * Models in the tree, "<Prefix>/Folder/Models" the tile of that folder, "<Prefix>/Tile/Models/Crate.glb" the tile of
  * a file, "<Prefix>/Tile/Engine/Shapes#Cube" the tile of an asset, and "<Prefix>/Tiles" the area of the tiles;
  * "<Prefix>/Search" is the field, "<Prefix>/Filters" the button that opens the list of kinds and
- * "<Prefix>/Filters/Pictures" a line of it.
+ * "<Prefix>/Filters/Pictures" a line of it, "<Prefix>/Import" the button that imports, and
+ * "<Prefix>/Menu/New Folder..." an entry of the menu of a folder.
  */
 class FContentBrowser
 {
@@ -48,6 +56,13 @@ public:
 
 	/** Lays the view out below what the window that is being laid out has already, and does what the user asked. */
 	void Draw(FUiFrame& Frame);
+
+	/**
+	 * Goes to what a window made in the project's content, if one asks (FUiRequests::ContentToSelect): to its folder,
+	 * shown whole, selects it, and gives the keyboard to the tiles when the view is next laid out. Call it in every
+	 * frame, also while the view is not laid out, so that what was made is shown whenever the view is next.
+	 */
+	void TakeMadeContent(FUiFrame& Frame);
 
 private:
 	/** Which of the two trees a place is in. */
@@ -107,10 +122,33 @@ private:
 
 		/** True if the place to show is to be shown whole, as a file that is opened is. */
 		bool bEndNarrowing = false;
+
+		// The folders in which a file is to be imported, a folder or a material made, for the menu bar to ask about.
+
+		std::optional<std::string> ImportFolder;
+		std::optional<std::string> NewFolderParent;
+		std::optional<std::string> NewMaterialFolder;
 	};
 
 	/** Puts the view back at the top for another project, and at the nearest place there is for one that is gone. */
 	void KeepPlaceValid(const FUiFrame& Frame);
+
+	/**
+	 * Returns true if the place is a folder of a project's content which files can be imported into and made in: not
+	 * one whose path has a "#", which no asset path can name anything in.
+	 */
+	bool IsFolderPlace(const FUiFrame& Frame) const;
+
+	/**
+	 * Lays out the menu that a right click on the item laid out last opens, for a folder of the content: New Folder...,
+	 * New Material... and Import..., each in that folder. A folder whose path has a "#" has no menu.
+	 *
+	 * @param Folder The folder, relative to the content directory; "" for its top.
+	 */
+	void DrawFolderMenu(FUiFrame& Frame, const std::string& Folder);
+
+	/** Lays out the entries of the menu of a folder, in a menu that is open. */
+	void DrawFolderMenuEntries(FUiFrame& Frame, const std::string& Folder);
 
 	/** Lays out the row of buttons above the tree and the tiles. */
 	void DrawToolbar(FUiFrame& Frame);
@@ -156,6 +194,9 @@ private:
 
 	/** True from the frame in which the place changed until the tree has been opened down to it. */
 	bool bRevealPlace = false;
+
+	/** True from the frame in which a window made something until the tiles, which select it, have the keyboard. */
+	bool bFocusTiles = false;
 
 	/** The content directory that the place is in: for another one, or none, the view begins again at the top. */
 	std::filesystem::path ShownContentDirectory;

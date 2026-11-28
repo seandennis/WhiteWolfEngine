@@ -207,6 +207,15 @@ namespace
 			static_cast<void>(ImGui::Shortcut(Keys, ImGuiInputFlags_RouteFocused));
 		}
 	}
+
+	/**
+	 * Returns true if what is in a folder of the content can be named by an asset path, and so be imported or made
+	 * there: not in a folder whose path has a "#", which begins the key of an asset.
+	 */
+	bool CanHoldAssets(std::string_view Folder)
+	{
+		return Folder.find('#') == std::string_view::npos;
+	}
 }
 
 FContentBrowser::FContentBrowser(std::string InItemPrefix)
@@ -229,15 +238,95 @@ void FContentBrowser::Draw(FUiFrame& Frame)
 	}
 	ImGui::EndChild();
 	ImGui::SameLine();
+	// What was made is selected among the tiles, and the keyboard goes with it: Delete, F2 and Ctrl+D are then the
+	// view's, which shows what they would act on. The window that made it gave the keyboard back to where it was
+	// before, earlier in the frame.
+	if (bFocusTiles)
+	{
+		ImGui::SetNextWindowFocus();
+		bFocusTiles = false;
+	}
 	if (ImGui::BeginChild("##Tiles", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders))
 	{
 		KeepSceneKeys();
 		DrawTiles(Frame);
+
+		// A right click beside the tiles is for the folder that is shown.
+		constexpr ImGuiPopupFlags PlaceMenuFlags = ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems;
+		if (IsFolderPlace(Frame) && ImGui::BeginPopupContextWindow("##PlaceMenu", PlaceMenuFlags))
+		{
+			DrawFolderMenuEntries(Frame, Place.Folder);
+			ImGui::EndPopup();
+		}
 	}
 	ImGui::EndChild();
 	Frame.Items.NameLastItem(ItemPrefix + "/Tiles");
 
 	CarryOut(Frame);
+}
+
+void FContentBrowser::TakeMadeContent(FUiFrame& Frame)
+{
+	if (!Frame.Requests.ContentToSelect.has_value())
+	{
+		return;
+	}
+
+	// The window that made it was laid out after the content was read in this frame: it is read again, which the
+	// command that made it asked for by changing the content's revision, or the place would be taken for gone. What
+	// was made is then shown whole, where it is, in the project that is open now.
+	constexpr bool bForceRead = false;
+	Frame.Content.Refresh(Frame.Editor, bForceRead);
+	ShownContentDirectory = Frame.Content.GetContentDirectory();
+	const std::string& Path = *Frame.Requests.ContentToSelect;
+	Place = FPlace{ERoot::Content, GetParentFolder(Path), std::string()};
+	SelectedPath = Path;
+	Filter = FContentFilter();
+	bRevealPlace = true;
+	bFocusTiles = true;
+	Frame.Requests.ContentToSelect.reset();
+}
+
+bool FContentBrowser::IsFolderPlace(const FUiFrame& Frame) const
+{
+	return Frame.Content.HasProject() && Place.Root == ERoot::Content && Place.File.empty() &&
+		CanHoldAssets(Place.Folder);
+}
+
+void FContentBrowser::DrawFolderMenu(FUiFrame& Frame, const std::string& Folder)
+{
+	if (!CanHoldAssets(Folder))
+	{
+		return;
+	}
+	// The menu of the item that was laid out last: its own, as Dear ImGui knows that item by an identifier of its own.
+	if (ImGui::BeginPopupContextItem())
+	{
+		DrawFolderMenuEntries(Frame, Folder);
+		ImGui::EndPopup();
+	}
+}
+
+void FContentBrowser::DrawFolderMenuEntries(FUiFrame& Frame, const std::string& Folder)
+{
+	// The menu has the keyboard while it is open, and the keys that act on the scene's selection do nothing in it.
+	KeepSceneKeys();
+	if (ImGui::MenuItem("New Folder..."))
+	{
+		Pending.NewFolderParent = Folder;
+	}
+	Frame.Items.NameLastItem(ItemPrefix + "/Menu/New Folder...");
+	if (ImGui::MenuItem("New Material..."))
+	{
+		Pending.NewMaterialFolder = Folder;
+	}
+	Frame.Items.NameLastItem(ItemPrefix + "/Menu/New Material...");
+	ImGui::Separator();
+	if (ImGui::MenuItem("Import..."))
+	{
+		Pending.ImportFolder = Folder;
+	}
+	Frame.Items.NameLastItem(ItemPrefix + "/Menu/Import...");
 }
 
 void FContentBrowser::KeepPlaceValid(const FUiFrame& Frame)
@@ -277,6 +366,17 @@ void FContentBrowser::KeepPlaceValid(const FUiFrame& Frame)
 
 void FContentBrowser::DrawToolbar(FUiFrame& Frame)
 {
+	// A file is imported into the folder that is shown, which a model that is opened or the top of Engine is not.
+	ImGui::BeginDisabled(!IsFolderPlace(Frame));
+	if (ImGui::Button("Import"))
+	{
+		Pending.ImportFolder = Place.Folder;
+	}
+	ImGui::EndDisabled();
+	Frame.Items.NameLastItem(ItemPrefix + "/Import");
+	ImGui::SetItemTooltip("%s", "Import a file into the folder that is shown");
+
+	ImGui::SameLine();
 	if (ImGui::Button("Refresh"))
 	{
 		Pending.bRefresh = true;
@@ -348,6 +448,7 @@ void FContentBrowser::DrawTree(FUiFrame& Frame)
 		{
 			Pending.PlaceToShow = FPlace();
 		}
+		DrawFolderMenu(Frame, std::string());
 		if (bIsOpen && !TopFolders.empty())
 		{
 			for (const std::string& Folder : TopFolders)
@@ -425,6 +526,7 @@ void FContentBrowser::DrawFolderRow(FUiFrame& Frame, const std::string& Folder)
 	{
 		Pending.PlaceToShow = FPlace{ERoot::Content, Folder, std::string()};
 	}
+	DrawFolderMenu(Frame, Folder);
 	if (bIsOpen && !Children.empty())
 	{
 		for (const std::string& Child : Children)
@@ -647,6 +749,10 @@ void FContentBrowser::DrawTile(FUiFrame& Frame, const FTile& Tile)
 		}
 	}
 	Frame.Items.NameLastItem(ItemName);
+	if (Tile.Opening == ETileOpening::Folder)
+	{
+		DrawFolderMenu(Frame, Tile.Path);
+	}
 
 	if (ImGui::BeginItemTooltip())
 	{
@@ -722,5 +828,19 @@ void FContentBrowser::CarryOut(FUiFrame& Frame)
 	if (Pending.bRefresh)
 	{
 		Frame.Content.Refresh(Frame.Editor, true);
+	}
+
+	// The windows for these are the menu bar's, which opens them at the start of the next frame.
+	if (Pending.ImportFolder.has_value())
+	{
+		Frame.Requests.ImportFolder = *Pending.ImportFolder;
+	}
+	if (Pending.NewFolderParent.has_value())
+	{
+		Frame.Requests.NewFolderParent = *Pending.NewFolderParent;
+	}
+	if (Pending.NewMaterialFolder.has_value())
+	{
+		Frame.Requests.NewMaterialFolder = *Pending.NewMaterialFolder;
 	}
 }

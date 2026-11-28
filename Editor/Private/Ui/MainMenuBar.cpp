@@ -323,6 +323,21 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 			{
 				NewProjectDialog.Open(Frame.Editor);
 			}
+
+			// What the Content Browser asked to make in a folder of the project, also while a game plays: files and
+			// folders of the content are nothing that the game has.
+			if (Frame.Requests.ImportFolder.has_value())
+			{
+				ImportDialog.Open(*Frame.Requests.ImportFolder);
+			}
+			if (Frame.Requests.NewFolderParent.has_value())
+			{
+				NewFolderDialog.Open(Frame.Editor, *Frame.Requests.NewFolderParent);
+			}
+			if (Frame.Requests.NewMaterialFolder.has_value())
+			{
+				NewMaterialDialog.OpenInFolder(Frame.Editor, *Frame.Requests.NewMaterialFolder);
+			}
 		}
 
 		DrawFileMenu(Frame);
@@ -337,6 +352,9 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 	Frame.Requests.bNewProject = false;
 	Frame.Requests.PlayAction.reset();
 	Frame.Requests.SceneToOpen.reset();
+	Frame.Requests.ImportFolder.reset();
+	Frame.Requests.NewFolderParent.reset();
+	Frame.Requests.NewMaterialFolder.reset();
 
 	DrawAboutWindow(Frame);
 	OpenProjectDialog.Draw(Frame);
@@ -350,6 +368,8 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 	SaveSceneDialog.Draw(Frame);
 	OpenSceneDialog.Draw(Frame);
 	NewMaterialDialog.Draw(Frame);
+	NewFolderDialog.Draw(Frame);
+	ImportDialog.Draw(Frame);
 }
 
 void FMainMenuBar::Save(FUiFrame& Frame)

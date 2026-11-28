@@ -9,7 +9,8 @@ struct FUiFrame;
 /**
  * The panel that shows the content of the project: its folders, and the models, pictures, environments, materials
  * and scenes in them, and what the engine has built in (FContentBrowser). It is docked below the viewport in the
- * default layout, in front of the Output Log.
+ * default layout, in front of the Output Log. What a window made in the content is gone to in the frame it was made
+ * in, also while the panel is closed or behind another panel, which then shows it when it is next shown.
  */
 class FContentBrowserPanel
 {

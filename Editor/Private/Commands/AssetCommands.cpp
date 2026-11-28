@@ -728,7 +728,7 @@ void FAssetCommands::Register(FCommandRegistry& Registry)
 				FCommandParameter::Optional("Folder",
 					ECommandArgumentType::String,
 					"The folder of the content directory to put it in, for example \"Models\". The content directory "
-					"itself if left out.")},
+					"itself if left out or empty.")},
 			ECommandEffect::LeavesScene},
 		ImportAsset);
 

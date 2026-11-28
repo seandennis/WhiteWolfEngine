@@ -4,12 +4,14 @@
 #include "Commands/CommandResult.h"
 #include "Core/FileHelper.h"
 #include "Editor.h"
+#include "Json/JsonValue.h"
 #include "Rendering/MaterialSerializer.h"
 #include "Ui/Dialogs/UiDialog.h"
 #include "Ui/ImGuiLibrary.h"
 #include "Ui/UiCommands.h"
 #include "Ui/UiFrame.h"
 #include "Ui/UiItems.h"
+#include "Ui/UiRequests.h"
 
 #include <filesystem>
 #include <format>
@@ -34,13 +36,14 @@ namespace
 	}
 
 	/**
-	 * Returns the suggested name of a material file in a folder, with a number from 2 on to tell it from the ones
-	 * before.
+	 * Returns the suggested name of a material file in a folder, "" for the top of the content, with a number from 2
+	 * on to tell it from the ones before.
 	 */
 	std::string MakeSuggestion(std::string_view Folder, int32 Number)
 	{
 		const std::string Suffix = Number > 1 ? std::to_string(Number) : std::string();
-		return std::format("{}/{}{}{}", Folder, SuggestedName, Suffix, FMaterialSerializer::FileExtension);
+		const std::string FileName = std::format("{}{}{}", SuggestedName, Suffix, FMaterialSerializer::FileExtension);
+		return Folder.empty() ? FileName : std::format("{}/{}", Folder, FileName);
 	}
 
 	/**
@@ -88,18 +91,21 @@ namespace
 
 void FNewMaterialDialog::Open(const FEditor& Editor)
 {
+	OpenInFolder(Editor, Editor.GetProject() == nullptr ? std::string(SuggestedFolder) : FindSuggestedFolder(Editor));
+}
+
+void FNewMaterialDialog::OpenInFolder(const FEditor& Editor, const std::string& Folder)
+{
 	bWantsToOpen = true;
 	bFocusField = true;
 	Error.clear();
 
 	// The first name that is free in the project. Without a project the command will say what is missing.
+	PathText = MakeSuggestion(Folder, 1);
 	if (Editor.GetProject() == nullptr)
 	{
-		PathText = MakeSuggestion(SuggestedFolder, 1);
 		return;
 	}
-	const std::string Folder = FindSuggestedFolder(Editor);
-	PathText = MakeSuggestion(Folder, 1);
 	for (int32 Number = 2; !IsFree(Editor, PathText); ++Number)
 	{
 		PathText = MakeSuggestion(Folder, Number);
@@ -144,6 +150,10 @@ void FNewMaterialDialog::Draw(FUiFrame& Frame)
 		const FCommandResult Result = FUiCommands::CreateMaterial(Frame.Editor, WithMaterialEnding(PathText));
 		if (Result.HasSucceeded())
 		{
+			// The command names the material's file, which the Content Browser shows next.
+			const FJsonValue* const File = Result.GetValue().FindMember("File");
+			WW_CHECK(File != nullptr && File->IsString());
+			Frame.Requests.ContentToSelect = File->GetString();
 			ImGui::CloseCurrentPopup();
 		}
 		else

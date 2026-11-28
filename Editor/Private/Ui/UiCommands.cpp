@@ -159,6 +159,21 @@ FCommandResult FUiCommands::CreateMaterial(FEditor& Editor, const std::string& P
 	return Editor.ExecuteCommand("Asset.CreateMaterial", Arguments);
 }
 
+FCommandResult FUiCommands::ImportFile(FEditor& Editor, const std::string& Source, const std::string& Folder)
+{
+	FJsonValue Arguments = FJsonValue::MakeObject();
+	Arguments.SetMember("Source", Source);
+	Arguments.SetMember("Folder", Folder);
+	return Editor.ExecuteCommand("Asset.Import", Arguments);
+}
+
+FCommandResult FUiCommands::CreateFolder(FEditor& Editor, const std::string& Path)
+{
+	FJsonValue Arguments = FJsonValue::MakeObject();
+	Arguments.SetMember("Path", Path);
+	return Editor.ExecuteCommand("Asset.CreateFolder", Arguments);
+}
+
 FCommandResult FUiCommands::SaveAsset(FEditor& Editor, const std::string& AssetPath)
 {
 	FJsonValue Arguments = FJsonValue::MakeObject();

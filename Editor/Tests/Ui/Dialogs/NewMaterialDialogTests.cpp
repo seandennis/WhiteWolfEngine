@@ -1,10 +1,13 @@
 #include "Assets/TestAssets.h"
 #include "Commands/CommandResult.h"
 #include "Core/FileHelper.h"
+#include "Input/Key.h"
+#include "Input/MouseButton.h"
 #include "Json/JsonValue.h"
 #include "Logging/LogMessage.h"
 #include "Logging/LogVerbosity.h"
 #include "TestSupport/ScopedTempDirectory.h"
+#include "Ui/Panels/TestContentBrowser.h"
 #include "Ui/TestEditorUi.h"
 
 #include <doctest/doctest.h>
@@ -235,6 +238,46 @@ TEST_SUITE("FNewMaterialDialog")
 		Test.PressKey(EKey::Enter);
 		CHECK_FALSE(Test.HasItem("NewMaterial/Path"));
 		CHECK(std::filesystem::is_regular_file(Content / "Materials" / "NewMaterial.wwmaterial"));
+	}
+
+	TEST_CASE("New Material in the menu of a folder of the Content Browser makes the material there, and selects it")
+	{
+		FContentBrowserTest Test;
+		std::filesystem::create_directories(Test.Content / "Models");
+		Test.Refresh();
+
+		SUBCASE("A folder")
+		{
+			Test.Click("ContentBrowser/Tree/Content/Models", EMouseButton::Right);
+			Test.Click("ContentBrowser/Menu/New Material...");
+			REQUIRE(Test.HasItem("NewMaterial/Path"));
+			Test.PressKey(EKey::Enter);
+
+			CHECK(std::filesystem::is_regular_file(Test.Content / "Models" / "NewMaterial.wwmaterial"));
+			CHECK(Test.IsTileSelected("ContentBrowser/Tile/Models/NewMaterial.wwmaterial"));
+		}
+		SUBCASE("The top of the content")
+		{
+			Test.Click("ContentBrowser/Tree/Content", EMouseButton::Right);
+			Test.Click("ContentBrowser/Menu/New Material...");
+			REQUIRE(Test.HasItem("NewMaterial/Path"));
+			Test.PressKey(EKey::Enter);
+
+			CHECK(std::filesystem::is_regular_file(Test.Content / "NewMaterial.wwmaterial"));
+			CHECK(Test.IsTileSelected("ContentBrowser/Tile/NewMaterial.wwmaterial"));
+		}
+		CHECK_FALSE(Test.HasItem("NewMaterial/Path"));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("File > New Material has the Content Browser go to the material and select it")
+	{
+		FContentBrowserTest Test;
+
+		OpenNewMaterialWindow(Test);
+		Test.PressKey(EKey::Enter);
+
+		CHECK(Test.IsTileSelected("ContentBrowser/Tile/Materials/NewMaterial.wwmaterial"));
 	}
 
 	TEST_CASE("New Material can be chosen only while a project is open")

@@ -56,6 +56,22 @@ public:
 	static FCommandResult CreateMaterial(FEditor& Editor, const std::string& Path);
 
 	/**
+	 * Asset.Import: copies a file into a folder of the project's content, with the files that a .gltf model keeps its
+	 * data in, and makes the folder if it is not there. The result names the file in the project, or says why it was
+	 * not imported, which the user has to be told and not only the log.
+	 *
+	 * @param Source The file, anywhere on this machine.
+	 * @param Folder The folder, relative to the content directory; "" for its top.
+	 */
+	static FCommandResult ImportFile(FEditor& Editor, const std::string& Source, const std::string& Folder);
+
+	/**
+	 * Asset.CreateFolder: makes a folder of the project's content, and the folders above it that are not there. The
+	 * result says why if it was not made, which the user has to be told and not only the log.
+	 */
+	static FCommandResult CreateFolder(FEditor& Editor, const std::string& Path);
+
+	/**
 	 * Asset.Save: writes a material whose changes are not saved to its file. The result says why if it was not
 	 * written, which the user has to be told and not only the log.
 	 */

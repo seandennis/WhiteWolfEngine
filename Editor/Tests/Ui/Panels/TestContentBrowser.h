@@ -17,6 +17,7 @@
 #include "TestSupport/ScopedLogCapture.h"
 #include "TestSupport/ScopedTempDirectory.h"
 #include "Ui/TestEditorUi.h"
+#include "Ui/UiRectangle.h"
 
 #include <doctest/doctest.h>
 
@@ -116,6 +117,16 @@ struct FContentBrowserTest : FEditorUiTest
 		WriteText("Notes.txt", "Not an asset");
 	}
 
+	/** Writes a picture outside the project, where a file to import is, and returns its path. */
+	std::filesystem::path WriteDownload(const std::string& Name) const
+	{
+		const std::filesystem::path Path = Directory.GetPath() / "Downloads" / FFileHelper::PathFromUtf8(Name);
+		std::filesystem::create_directories(Path.parent_path());
+		std::string Error;
+		REQUIRE(FImageFile::SavePng(FImage(2, 2, FColor(0, 255, 0, 255)), Path, Error));
+		return Path;
+	}
+
 	/** Has the browser read the content again, as its button does. */
 	void Refresh()
 	{
@@ -126,6 +137,19 @@ struct FContentBrowserTest : FEditorUiTest
 	void MoveMouseAway()
 	{
 		MoveMouse(RequireItem("Viewport").GetCenter());
+	}
+
+	/**
+	 * Returns true if a tile shows the accent of what is selected, below its picture, beside its name. The mouse is
+	 * taken away from the tiles first.
+	 */
+	bool IsTileSelected(std::string_view Tile)
+	{
+		MoveMouseAway();
+		const FUiRectangle Rectangle = RequireItem(Tile);
+		const FColor Pixel = ReadPicture().GetPixel(
+			static_cast<int32>(Rectangle.Left + 2.0f), static_cast<int32>(Rectangle.Bottom - 2.0f));
+		return Pixel.B > 150 && Pixel.R < 60;
 	}
 
 	const FScopedTempDirectory Directory;

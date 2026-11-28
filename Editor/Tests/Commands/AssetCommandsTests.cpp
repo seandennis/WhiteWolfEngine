@@ -1,6 +1,7 @@
 #include "Commands/TestAssetCommands.h"
 #include "Core/FileHelper.h"
 #include "Editor.h"
+#include "Json/JsonValue.h"
 #include "Rendering/Material.h"
 #include "Rendering/StaticMesh.h"
 #include "Rendering/StaticMeshComponent.h"
@@ -108,6 +109,21 @@ TEST_SUITE("Asset commands")
 		REQUIRE(Result.HasSucceeded());
 		CHECK(WriteTestJson(Result.GetValue()) ==
 			R"({"File":"Evening.hdr","Assets":[{"Path":"Evening.hdr","Class":"WEnvironmentMap"}],"Warnings":[]})");
+		CHECK(std::filesystem::is_regular_file(Test.GetContentDirectory() / "Evening.hdr"));
+	}
+
+	TEST_CASE("Asset.Import with an empty folder puts the file at the top of the content directory")
+	{
+		FAssetCommandTest Test;
+		FJsonValue Arguments = FJsonValue::MakeObject();
+		Arguments.SetMember("Source", FFileHelper::PathToUtf8(Test.WriteEnvironment("Evening.hdr")));
+		Arguments.SetMember("Folder", std::string());
+
+		const FCommandResult Result = Test.Editor.ExecuteCommand("Asset.Import", Arguments);
+
+		INFO("Error: ", Result.GetError());
+		REQUIRE(Result.HasSucceeded());
+		CHECK(Result.GetValue().FindMember("File")->GetString() == "Evening.hdr");
 		CHECK(std::filesystem::is_regular_file(Test.GetContentDirectory() / "Evening.hdr"));
 	}
 

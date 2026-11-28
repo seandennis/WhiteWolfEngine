@@ -55,4 +55,19 @@ struct FUiRequests
 	 * as a click on the problem that the status bar shows asks. The Output Log does it when it is next laid out.
 	 */
 	bool bShowOutputLog = false;
+
+	// The folders of the project's content in which the user asked to import a file, to make a folder or to make a
+	// material, as the Content Browser's Import button and the menu of a folder ask: relative to the content directory,
+	// "" for its top. The menu bar opens the window for it at the start of the next frame.
+
+	std::optional<std::string> ImportFolder;
+	std::optional<std::string> NewFolderParent;
+	std::optional<std::string> NewMaterialFolder;
+
+	/**
+	 * What one of those windows made in the project's content, a file or a folder, relative to the content directory.
+	 * The Content Browser, which is laid out after the windows, goes to it and selects it in the same frame, also while
+	 * its panel is not shown, which then shows it when it is next.
+	 */
+	std::optional<std::string> ContentToSelect;
 };

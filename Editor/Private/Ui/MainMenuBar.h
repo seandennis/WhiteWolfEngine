@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 
+#include "Ui/Dialogs/ImportDialog.h"
+#include "Ui/Dialogs/NewFolderDialog.h"
 #include "Ui/Dialogs/NewMaterialDialog.h"
 #include "Ui/Dialogs/NewProjectDialog.h"
 #include "Ui/Dialogs/NotSavedDialog.h"
@@ -13,7 +15,8 @@ struct FUiFrame;
 
 /**
  * The menu bar along the top of the editor's main window, and the keyboard shortcuts of its entries, which work
- * whether or not a menu is open.
+ * whether or not a menu is open. It has the windows that have to be answered, and opens them for its entries, for
+ * its shortcuts and for what other parts of the user interface ask (FUiRequests).
  */
 class FMainMenuBar
 {
@@ -49,5 +52,7 @@ private:
 	FSaveSceneDialog SaveSceneDialog;
 	FOpenSceneDialog OpenSceneDialog;
 	FNewMaterialDialog NewMaterialDialog;
+	FNewFolderDialog NewFolderDialog;
+	FImportDialog ImportDialog;
 	FNotSavedDialog NotSavedDialog;
 };
