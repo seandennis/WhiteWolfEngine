@@ -241,6 +241,8 @@ TEST_SUITE("Viewport commands capture")
 		const FScopedTempDirectory Directory;
 		std::string ArgumentText;
 		std::string ExpectedError;
+		// What the case itself puts into the directory before the command is given.
+		int32 MadeEntryCount = 0;
 
 		SUBCASE("A width of nothing")
 		{
@@ -278,8 +280,18 @@ TEST_SUITE("Viewport commands capture")
 		{
 			const std::filesystem::path Folder = Directory.GetPath() / "Shot.png";
 			std::filesystem::create_directories(Folder);
+			MadeEntryCount = 1;
 			ArgumentText = std::format(R"({{"Width": 8, "Height": 8, "Path": {}}})",
 				WriteTestJson(FJsonValue(FFileHelper::PathToUtf8(Folder))));
+			ExpectedError = "The picture was drawn and could not be written: ";
+		}
+		SUBCASE("A file that cannot be written in folders that are made for it")
+		{
+			// No file system takes a name of 300 letters: the folders above it can be made, and the file cannot.
+			const std::filesystem::path File =
+				Directory.GetPath() / "Made" / "Deeper" / (std::string(300, 'a') + ".png");
+			ArgumentText = std::format(
+				R"({{"Width": 8, "Height": 8, "Path": {}}})", WriteTestJson(FJsonValue(FFileHelper::PathToUtf8(File))));
 			ExpectedError = "The picture was drawn and could not be written: ";
 		}
 		CAPTURE(ArgumentText);
@@ -292,14 +304,14 @@ TEST_SUITE("Viewport commands capture")
 		{
 			CHECK(Result.GetError() == ExpectedError);
 		}
-		// Nothing was written beside what the test made.
+		// Nothing was written beside what the test made: no file, and no folder.
 		int32 EntryCount = 0;
 		for ([[maybe_unused]] const std::filesystem::directory_entry& Entry :
 			std::filesystem::recursive_directory_iterator(Directory.GetPath()))
 		{
 			++EntryCount;
 		}
-		CHECK(EntryCount <= 1);
+		CHECK(EntryCount == MadeEntryCount);
 	}
 
 	TEST_CASE("Viewport.Capture fails with a sentence while it cannot open a render device, and works once it can")

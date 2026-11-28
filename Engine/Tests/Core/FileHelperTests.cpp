@@ -105,6 +105,29 @@ TEST_SUITE("FFileHelper")
 		CHECK_FALSE(std::filesystem::exists(Directory.GetPath() / "Folder.tmp"));
 	}
 
+	TEST_CASE("A save that fails takes away the folders that it made for the file, and only those")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path There = Directory.GetPath() / "There";
+		std::filesystem::create_directory(There);
+		// No file system takes a name of 300 letters: the folders above such a name can be made, and it cannot.
+		const std::string TooLong(300, 'a');
+		std::string Error;
+
+		SUBCASE("A file whose name no file system takes")
+		{
+			CHECK_FALSE(FFileHelper::SaveStringToFile("text", There / "Made" / "Deeper" / (TooLong + ".txt"), Error));
+		}
+		SUBCASE("A folder whose name no file system takes")
+		{
+			CHECK_FALSE(FFileHelper::SaveStringToFile("text", There / "Made" / TooLong / "File.txt", Error));
+		}
+
+		CHECK_FALSE(Error.empty());
+		CHECK(std::filesystem::is_directory(There));
+		CHECK_FALSE(std::filesystem::exists(There / "Made"));
+	}
+
 	TEST_CASE("DescribeError gives the words of the operating system without what it ends them with")
 	{
 		// The numbers of a few errors that every system has: no such file, no permission, the file exists.

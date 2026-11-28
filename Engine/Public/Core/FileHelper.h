@@ -25,7 +25,8 @@ public:
 	 * Writes a string to a file, byte for byte, creating the file's directory if needed.
 	 *
 	 * The text is written to a temporary file beside the target, which then replaces the target in one step. A
-	 * failure, or a crash part-way through, therefore leaves an existing file as it was instead of half-written.
+	 * failure, or a crash part-way through, therefore leaves an existing file as it was instead of half-written. A
+	 * failure also takes away the folders that the call made for the file.
 	 *
 	 * @param OutError Receives the reason on failure, including the path.
 	 * @return True if the file now holds Text.

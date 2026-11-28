@@ -6,6 +6,7 @@
 #include <iterator>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -15,6 +16,44 @@
 #include <algorithm>
 #include <cctype>
 #endif
+
+namespace
+{
+	/**
+	 * Returns the folders of a directory that are known not to be there, the deepest first: what creating the
+	 * directory makes. One of which that cannot be told is not among them, so that nothing that may be someone else's
+	 * is taken for one to remove, but the folders above it are looked at all the same: a name that no file system
+	 * takes cannot be told about, and the folders above it can still be made.
+	 */
+	std::vector<std::filesystem::path> FindMissingFolders(const std::filesystem::path& Directory)
+	{
+		std::vector<std::filesystem::path> Missing;
+		for (std::filesystem::path Folder = Directory; Folder.has_relative_path(); Folder = Folder.parent_path())
+		{
+			std::error_code Error;
+			const std::filesystem::file_status Status = std::filesystem::symlink_status(Folder, Error);
+			if (std::filesystem::exists(Status))
+			{
+				break;
+			}
+			if (Status.type() == std::filesystem::file_type::not_found)
+			{
+				Missing.push_back(Folder);
+			}
+		}
+		return Missing;
+	}
+
+	/** Removes folders that a save made before it failed, the deepest first. One that is not empty is left. */
+	void RemoveFolders(const std::vector<std::filesystem::path>& Folders)
+	{
+		for (const std::filesystem::path& Folder : Folders)
+		{
+			std::error_code Error;
+			std::filesystem::remove(Folder, Error);
+		}
+	}
+}
 
 bool FFileHelper::LoadFileToString(const std::filesystem::path& Path, std::string& OutText, std::string& OutError)
 {
@@ -39,13 +78,16 @@ bool FFileHelper::LoadFileToString(const std::filesystem::path& Path, std::strin
 
 bool FFileHelper::SaveStringToFile(std::string_view Text, const std::filesystem::path& Path, std::string& OutError)
 {
+	// What the save makes for the file and then cannot use is taken away again: a failure leaves no folder behind.
 	std::error_code Error;
 	const std::filesystem::path Directory = Path.parent_path();
+	const std::vector<std::filesystem::path> NewFolders = FindMissingFolders(Directory);
 	if (!Directory.empty())
 	{
 		std::filesystem::create_directories(Directory, Error);
 		if (Error)
 		{
+			RemoveFolders(NewFolders);
 			OutError = std::format("cannot create the directory '{}': {}", PathToUtf8(Directory), DescribeError(Error));
 			return false;
 		}
@@ -68,6 +110,7 @@ bool FFileHelper::SaveStringToFile(std::string_view Text, const std::filesystem:
 	if (!bWritten)
 	{
 		std::filesystem::remove(TemporaryPath, Error);
+		RemoveFolders(NewFolders);
 		OutError = std::format("cannot write '{}'", PathToUtf8(Path));
 		return false;
 	}
@@ -77,6 +120,7 @@ bool FFileHelper::SaveStringToFile(std::string_view Text, const std::filesystem:
 	{
 		const std::string Reason = DescribeError(Error);
 		std::filesystem::remove(TemporaryPath, Error);
+		RemoveFolders(NewFolders);
 		OutError = std::format("cannot replace '{}': {}", PathToUtf8(Path), Reason);
 		return false;
 	}
