@@ -233,6 +233,74 @@ TEST_SUITE("WScene play")
 		Scene->EndPlay();
 	}
 
+	TEST_CASE("A component attached in a BeginPlay begins in the next frame, also when the game begins")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		WEntity* const Entity = Scene->CreateEntity("Entity");
+		AddLabelled<WTestComponent>(*Entity, "A");
+		// Every component that begins adds the next, up to the third: what keeps that from ending within one frame
+		// is the wait.
+		FTestComponentStats::Get().OnBeginPlay = [](WTestComponent& Component)
+		{
+			if (Component.Label.size() < 3)
+			{
+				Component.GetOwner()->AddComponent<WTestComponent>()->Label = Component.Label + "A";
+			}
+		};
+		TakeEvents();
+
+		Scene->BeginPlay(QuarterSecond);
+
+		CHECK(TakeEvents() == FEvents{"BeginPlay A", "Attached Unnamed"});
+		REQUIRE(Entity->GetComponents().size() == 2);
+		CHECK_FALSE(Entity->GetComponents()[1]->HasBegunPlay());
+		Scene->StepFrame();
+		CHECK(TakeEvents() == FEvents{"BeginPlay AA", "Attached Unnamed"});
+		Scene->StepFrame();
+		CHECK(TakeEvents() == FEvents{"BeginPlay AAA"});
+		Scene->StepFrame();
+		CHECK(TakeEvents().empty());
+		Scene->EndPlay();
+	}
+
+	TEST_CASE("A component that another removes in its BeginPlay before its turn neither begins, ticks nor ends")
+	{
+		const FScopedSceneTest SceneTest;
+		TWeakObjectPtr<WTestPlayComponent> Second;
+		const FScopedTestScene Scene;
+		WEntity* const Entity = Scene->CreateEntity("Entity");
+		FTestComponentStats::Get().OnBeginPlay = [&Second](WTestComponent& Component)
+		{
+			if (Component.Label == "First")
+			{
+				CHECK(Component.GetOwner()->RemoveComponent(Second.Get()));
+			}
+		};
+
+		SUBCASE("As the game begins")
+		{
+			AddLabelled<WTestComponent>(*Entity, "First");
+			Second = AddLabelled<WTestPlayComponent>(*Entity, "Second");
+			TakeEvents();
+			Scene->BeginPlay(QuarterSecond);
+		}
+		SUBCASE("At the start of a frame")
+		{
+			Scene->BeginPlay(QuarterSecond);
+			AddLabelled<WTestComponent>(*Entity, "First");
+			Second = AddLabelled<WTestPlayComponent>(*Entity, "Second");
+			TakeEvents();
+			Scene->StepFrame();
+		}
+
+		CHECK(TakeEvents() == FEvents{"BeginPlay First", "Detached Second"});
+		CHECK(Second.Get() == nullptr);
+		Scene->StepFrame();
+		Scene->EndPlay();
+		CHECK(TakeEvents() == FEvents{"EndPlay First PlayEnded"});
+	}
+
 	TEST_CASE("A component added and removed between two frames neither begins nor ends play")
 	{
 		const FScopedSceneTest SceneTest;
@@ -463,6 +531,37 @@ TEST_SUITE("WScene play")
 		{
 			CHECK_FALSE(Each->HasBegunPlay());
 		}
+	}
+
+	TEST_CASE("A game ends in the reverse of the order of the scene at its end, which the game can have changed")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		WEntity* const First = Scene->CreateEntity("First");
+		WEntity* const Second = Scene->CreateEntity("Second");
+		AddLabelled<WTestComponent>(*First, "A");
+		AddLabelled<WTestComponent>(*Second, "B");
+		TakeEvents();
+		Scene->BeginPlay(QuarterSecond);
+		// Attached during the game, it begins after B, on the entity that comes first.
+		AddLabelled<WTestComponent>(*First, "C");
+		Scene->StepFrame();
+		CHECK(TakeEvents() == FEvents{"BeginPlay A", "BeginPlay B", "Attached Unnamed", "BeginPlay C"});
+		FEvents Expected;
+
+		SUBCASE("A component attached during the game ends where its entity is")
+		{
+			Expected = {"EndPlay B PlayEnded", "EndPlay C PlayEnded", "EndPlay A PlayEnded"};
+		}
+		SUBCASE("The components of an entity moved during the game end where it went")
+		{
+			REQUIRE(First->SetParent(Second));
+			Expected = {"EndPlay C PlayEnded", "EndPlay A PlayEnded", "EndPlay B PlayEnded"};
+		}
+
+		Scene->EndPlay();
+
+		CHECK(TakeEvents() == Expected);
 	}
 
 	TEST_CASE("A component that destroys its own entity as the game ends is told EndPlay once")

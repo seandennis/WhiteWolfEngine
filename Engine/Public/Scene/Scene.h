@@ -32,10 +32,11 @@ extern ENGINE_API FLogCategory LogScene;
  * BeginPlay, Tick or EndPlay is a fatal error.
  *
  * A scene is also what plays a game. Between BeginPlay and EndPlay it plays in frames (StepFrame), each of which
- * stands for the same length of game time, and in which its components begin play, tick and end play
- * (WComponent::BeginPlay, Tick and EndPlay), in the order of the scene: each root entity followed by its
- * descendants, parents before children, and the components of an entity in the order they were added. Nothing in
- * a frame reads a clock, so the same scene played for the same number of frames comes out the same.
+ * stands for the same length of game time, and in which its components begin play and tick (WComponent::BeginPlay
+ * and Tick) in the order of the scene: each root entity followed by its descendants, parents before children, and
+ * the components of an entity in the order they were added. They end play (WComponent::EndPlay) when they leave the
+ * game or it ends. Nothing in a frame reads a clock, so the same scene played for the same number of frames comes
+ * out the same.
  */
 WCLASS()
 class ENGINE_API WScene : public WObject
@@ -124,9 +125,10 @@ public:
 
 	/**
 	 * Ends the game: every component that began play ends it (EEndPlayReason::PlayEnded), in the reverse of the order
-	 * of the scene, so that what began first ends last. A component that was attached since the last frame has not
-	 * begun, and is not told. The frame count is kept until the scene begins play again, which it can. Destroying a
-	 * scene that plays ends its game first. Does nothing if the scene does not play.
+	 * of the scene as it is now, the last component of the last entity first. That is the reverse of the order in
+	 * which they began, unless the game attached components or moved entities. A component that was attached since
+	 * the last frame has not begun, and is not told. The frame count is kept until the scene begins play again, which
+	 * it can. Destroying a scene that plays ends its game first. Does nothing if the scene does not play.
 	 *
 	 * A fatal error if it is called from inside a component's BeginPlay, Tick or EndPlay.
 	 */

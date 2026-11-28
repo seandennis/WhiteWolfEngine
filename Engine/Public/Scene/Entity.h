@@ -22,7 +22,9 @@ class WScene;
  *
  * Destroy() destroys the entity together with its components and all its descendants, and removes it from its
  * parent at once. Because that changes the lists returned by GetChildren, GetComponents and
- * WScene::GetRootEntities, copy such a list before destroying entities while going through it.
+ * WScene::GetRootEntities, copy such a list before destroying entities while going through it. During a game, each
+ * of those components that began play ends it just before it is detached, in the order of the scene: the entity's
+ * own in the order they were added, then those of its descendants, parents before children.
  */
 WCLASS()
 class ENGINE_API WEntity : public WObject
