@@ -35,7 +35,8 @@ struct FAssetPath
 	 *
 	 * The file has to be a relative path of names separated by single forward slashes; it cannot be empty, start
 	 * with a slash, name a drive, or have a part that is "." or "..", so that it cannot lead out of the content
-	 * directory. A key cannot contain "#". Text that is not UTF-8 is no asset path.
+	 * directory. A key cannot contain "#". Text that is not UTF-8, or that holds U+0000, at which the system would end
+	 * the name of a file, is no asset path.
 	 *
 	 * @param OutError Receives the reason if Text is not an asset path.
 	 */

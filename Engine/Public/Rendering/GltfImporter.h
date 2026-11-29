@@ -80,9 +80,9 @@ public:
 	 * directory, with forward slashes. Empty for a .glb file or a .gltf file that holds everything itself.
 	 * @param OutError Receives the reason on failure.
 	 * @return False if the file cannot be imported, for the reasons Import gives, which include a buffer that it names
-	 * and that is not there or whose name is not UTF-8 once the escapes of its address, such as %20, are read. Also
-	 * false for a picture whose name is not UTF-8 in that way, which Import only leaves out with a warning: no copy
-	 * of it could be named.
+	 * and that is not there, or whose name, once the escapes of its address such as %20 are read, is not UTF-8 or
+	 * holds U+0000, as %00 writes it, at which the system would end the name. Also false for a picture whose name is
+	 * so written, which Import only leaves out with a warning: no copy of it could be named.
 	 */
 	ENGINE_API static bool GetExternalFiles(
 		const std::filesystem::path& Path, std::vector<std::string>& OutFiles, std::string& OutError);

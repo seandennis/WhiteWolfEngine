@@ -8,6 +8,7 @@
 #include "Scene/SceneSerializer.h"
 #include "TestEditorObjects.h"
 #include "TestSupport/ScopedTempDirectory.h"
+#include "TestSupport/TestDirectoryListing.h"
 
 #include <doctest/doctest.h>
 
@@ -182,6 +183,24 @@ TEST_SUITE("Scene commands")
 		CHECK_FALSE(Result.HasSucceeded());
 		CHECK(Result.GetError().starts_with("The scene was not saved: "));
 		CHECK(Editor.GetScenePath() == GoodPath);
+	}
+
+	TEST_CASE("Scene.Save refuses a path that holds U+0000, and writes nothing")
+	{
+		const FScopedEditorTest EditorTest;
+		const FScopedTempDirectory Directory;
+		FEditor Editor;
+		// The system would end the name of the file at U+0000, and the path made of the text names another file.
+		FJsonValue Arguments = FJsonValue::MakeObject();
+		Arguments.SetMember("Path", FFileHelper::PathToUtf8(Directory.GetPath()) + "/Night" + '\0' + ".wwscene");
+
+		const FCommandResult Result = Editor.ExecuteCommand("Scene.Save", Arguments);
+
+		CHECK_FALSE(Result.HasSucceeded());
+		CHECK(Result.GetError() ==
+			"The argument \"Path\" of the command \"Scene.Save\" holds U+0000, which no string argument may.");
+		CHECK(ListTestDirectory(Directory.GetPath()).empty());
+		CHECK(Editor.GetScenePath().empty());
 	}
 
 	TEST_CASE("Scene.Save makes no file or folder under a name that Windows takes for a device")

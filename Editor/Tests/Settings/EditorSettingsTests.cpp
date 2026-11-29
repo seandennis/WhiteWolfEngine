@@ -325,6 +325,17 @@ TEST_SUITE("FEditorSettings")
 			WriteFile(File, R"({"Format": "WhiteWolfEditorSettings", "Version": 1, "RecentProjects": ["A", ""]})");
 			ExpectedReason = "does not give the recent projects as a list of their files";
 		}
+		SUBCASE("A recent project whose text holds U+0000, at which the system would end the name of the file")
+		{
+			FJsonValue Projects = FJsonValue::MakeArray();
+			Projects.AddElement(std::string("C:/Games/Kit") + '\0' + ".wwproject");
+			FJsonValue Document = FJsonValue::MakeObject();
+			Document.SetMember("Format", "WhiteWolfEditorSettings");
+			Document.SetMember("Version", 1);
+			Document.SetMember("RecentProjects", std::move(Projects));
+			WriteFile(File, FJsonWriter::Write(Document));
+			ExpectedReason = "does not give the recent projects as a list of their files";
+		}
 
 		std::string Error;
 		CHECK_FALSE(FEditorSettings::Load(File, Error).has_value());

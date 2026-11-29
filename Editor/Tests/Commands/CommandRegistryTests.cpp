@@ -328,6 +328,21 @@ TEST_SUITE("FCommandRegistry")
 		CHECK(Test.RunCount == 0);
 	}
 
+	TEST_CASE("A string argument that holds U+0000 is refused, and the command does not run")
+	{
+		FMoveCommandTest Test;
+		// As the reader makes it of JSON text that writes it with an escape.
+		FJsonValue Arguments = ParseTestJson(R"({"Entity": 7, "Distance": 2.5, "Relative": true, "Payload": null})");
+		Arguments.SetMember("Direction", std::string("Up") + '\0' + "Down");
+
+		const FCommandResult Result = Test.Registry.Execute(Test.Editor, "Test.Move", Arguments);
+
+		CHECK_FALSE(Result.HasSucceeded());
+		CHECK(Result.GetError() ==
+			"The argument \"Direction\" of the command \"Test.Move\" holds U+0000, which no string argument may.");
+		CHECK(Test.RunCount == 0);
+	}
+
 	TEST_CASE("Registering a command that cannot be given is a fatal error")
 	{
 		const FScopedLogCapture Capture;

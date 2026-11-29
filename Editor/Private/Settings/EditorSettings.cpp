@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <format>
+#include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -40,12 +41,18 @@ namespace
 		return First == Second || std::filesystem::equivalent(First, Second, ErrorCode);
 	}
 
-	/** Returns true if a value of a settings file is a list of files: an array of strings that are not empty. */
+	/**
+	 * Returns true if a value of a settings file is a list of files: an array of strings that are not empty and hold no
+	 * U+0000, which JSON can write and no name of a file has: the path made of it would name another file.
+	 */
 	bool IsListOfFiles(const FJsonValue& Value)
 	{
-		return Value.IsArray() &&
-			std::ranges::all_of(Value.GetElements(),
-				[](const FJsonValue& Element) { return Element.IsString() && !Element.GetString().empty(); });
+		const auto IsFile = [](const FJsonValue& Element)
+		{
+			return Element.IsString() && !Element.GetString().empty() &&
+				Element.GetString().find('\0') == std::string::npos;
+		};
+		return Value.IsArray() && std::ranges::all_of(Value.GetElements(), IsFile);
 	}
 }
 

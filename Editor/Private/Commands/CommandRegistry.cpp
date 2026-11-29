@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <format>
+#include <string>
 #include <utility>
 
 namespace
@@ -115,6 +116,16 @@ namespace
 				OutError = std::format("The argument \"{}\" of the command \"{}\" holds bytes that are not UTF-8.",
 					Parameter.Name,
 					Description.Name);
+				return false;
+			}
+			// JSON can write U+0000, which no name, path or text to look for has: a path made of it would name another
+			// file, as the system ends a name there.
+			if (Parameter.Type == ECommandArgumentType::String && Argument->GetString().find('\0') != std::string::npos)
+			{
+				OutError =
+					std::format("The argument \"{}\" of the command \"{}\" holds U+0000, which no string argument may.",
+						Parameter.Name,
+						Description.Name);
 				return false;
 			}
 		}
