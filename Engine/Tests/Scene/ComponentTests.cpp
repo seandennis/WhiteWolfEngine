@@ -272,6 +272,59 @@ TEST_SUITE("WComponent")
 		CHECK(Stats.DetachedWithOwnerCount == 2);
 	}
 
+	TEST_CASE("A component removed by itself leaves its entity's list whole, whatever it does to the list as it leaves")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		WEntity* const Entity = Scene->CreateEntity("Entity");
+		FTestComponentStats& Stats = FTestComponentStats::Get();
+		WTestComponent* Leaving = nullptr;
+		std::vector<std::string> Expected;
+
+		SUBCASE("It removes the one before it, which moves it in the list")
+		{
+			WTestComponent* const Before = Entity->AddComponent<WTestComponent>();
+			Before->Label = "Before";
+			Leaving = Entity->AddComponent<WTestComponent>();
+			Leaving->Label = "Leaving";
+			Entity->AddComponent<WTestComponent>()->Label = "After";
+			const TWeakObjectPtr<WTestComponent> Other(Before);
+			Stats.OnDetached = [Other](WTestComponent& Component)
+			{
+				if (Component.Label == "Leaving")
+				{
+					CHECK(Component.GetOwner()->RemoveComponent(Other.Get()));
+				}
+			};
+			Expected = {"After"};
+		}
+		SUBCASE("It adds one to the list that held only it, which then moves")
+		{
+			Leaving = Entity->AddComponent<WTestComponent>();
+			Leaving->Label = "Leaving";
+			Stats.OnDetached = [](WTestComponent& Component)
+			{
+				if (Component.Label == "Leaving")
+				{
+					Component.GetOwner()->AddComponent<WTestComponent>()->Label = "Added";
+				}
+			};
+			Expected = {"Added"};
+		}
+
+		CHECK(Entity->RemoveComponent(Leaving));
+		Stats.OnDetached = nullptr;
+
+		std::vector<std::string> Labels;
+		for (const TObjectPtr<WComponent>& Component : Entity->GetComponents())
+		{
+			REQUIRE(Component != nullptr);
+			Labels.push_back(Cast<WTestComponent>(Component.Get())->Label);
+		}
+		CHECK(Labels == Expected);
+		CHECK_FALSE(IsValid(Leaving));
+	}
+
 	TEST_CASE("The properties of a component class include those of its base classes")
 	{
 		const WClass* const Class = WTestDerivedComponent::StaticClass();

@@ -51,7 +51,8 @@ protected:
 
 	/**
 	 * Called once, before the component leaves its entity, whether it is removed alone or the entity is destroyed.
-	 * GetOwner still returns the entity, which may itself be marked for destruction. Undo here what OnAttached did.
+	 * GetOwner still returns the entity, which may itself be marked for destruction; the component is no longer among
+	 * its components (WEntity::GetComponents). Undo here what OnAttached did.
 	 */
 	virtual void OnDetached();
 
@@ -72,8 +73,9 @@ protected:
 
 	/**
 	 * Called once when a component that began play stops taking part in the game: when the game ends, or when the
-	 * component leaves a game that goes on. GetOwner and GetScene still return its entity and scene; OnDetached comes
-	 * after, if the component is leaving its entity. Overrides call Super::EndPlay.
+	 * component leaves a game that goes on. GetOwner and GetScene still return its entity and scene. A component that
+	 * is leaving its entity is no longer among its components (WEntity::GetComponents), and OnDetached comes after.
+	 * Overrides call Super::EndPlay.
 	 *
 	 * @param Reason Whether the game ended or the component left it.
 	 */

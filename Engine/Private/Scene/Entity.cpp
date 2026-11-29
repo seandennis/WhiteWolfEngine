@@ -256,9 +256,12 @@ void WEntity::DetachComponent(WComponent& Component)
 
 void WEntity::HandleComponentDestroyed(WComponent& Component)
 {
-	DetachComponent(Component);
+	// The component leaves the list before its EndPlay and OnDetached run, as all of them do when the entity is
+	// destroyed: what those do may move the list, and a reference to a destroyed component that is moved is stored as
+	// null, which would then stay in the list.
 	std::erase_if(
 		Components, [&Component](const TObjectPtr<WComponent>& Existing) { return Existing.Get() == &Component; });
+	DetachComponent(Component);
 }
 
 std::vector<TObjectPtr<WEntity>>* WEntity::GetSiblings() const
