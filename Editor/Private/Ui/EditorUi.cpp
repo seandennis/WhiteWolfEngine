@@ -344,12 +344,13 @@ bool FEditorUi::Draw(FRenderTarget& Target, const FInputState& Input, double Del
 	// Files are taken where they were dropped, one drop in a frame, which Dear ImGui is told the mouse is at and
 	// nothing else; the rest of the frame's input waits for the first frame that takes no drop (FUiInput::Feed): the
 	// files and what the user did besides land on the picture that the user saw. A drop waits for a later frame while
-	// it cannot be taken: while a mouse button is held from a frame before, the drag that it makes would be taken to
-	// the place of the drop; and while Dear ImGui has yet to take in input that it was given before, as the release of
-	// a click it took the press of, the place of the drop would wait behind that. A drop that comes while another
-	// waits is taken after it.
+	// it cannot be taken: while a mouse button is held from a frame before, by the hand or by Dear ImGui, whose
+	// release may wait behind a frame in which the window got or lost the keyboard, the drag that it makes would be
+	// taken to the place of the drop; and while Dear ImGui has yet to take in input that it was given before, as the
+	// release of a click it took the press of, the place of the drop would wait behind that. A drop that comes while
+	// another waits is taken after it.
 	Ui.HoldDrops(Input);
-	const bool bCanTakeDrop = !IsMouseButtonHeld(Input) && FUiInput::IsAllInputTaken();
+	const bool bCanTakeDrop = !IsMouseButtonHeld(Input) && !ImGui::IsAnyMouseDown() && FUiInput::IsAllInputTaken();
 	std::optional<FFileDrop> Taken;
 	if (bCanTakeDrop && !Ui.WaitingDrops.empty())
 	{

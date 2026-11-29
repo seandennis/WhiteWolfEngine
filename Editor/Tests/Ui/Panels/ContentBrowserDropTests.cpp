@@ -757,6 +757,8 @@ TEST_SUITE("FContentBrowserPanel drops")
 		{
 			Test.WritePicture(std::format("P{:03}.png", Index));
 		}
+		// Of the folders, only Models is empty.
+		Test.WritePicture("Materials/Bark.png");
 		Test.Refresh();
 		const std::filesystem::path Oak = Test.WriteDownload("Oak.png");
 		// The tile of a folder, which both a click into another folder and a turn of the wheel move away.
@@ -804,9 +806,13 @@ TEST_SUITE("FContentBrowserPanel drops")
 			Test.Input.HandleMouseMove(MaterialsRow);
 			Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Pressed);
 			Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Released);
-			Test.DrawFrames(12);
-			// The clicks were taken in in the order they came: the view went into Models, and then into Materials,
-			// where it shows the file dropped there.
+			// The next frame takes the second drop, the one after it the press of the first click, which takes the view
+			// into Models, and the one after that its release: the second press comes in the frame after.
+			Test.DrawFrames(3);
+			CHECK(Test.HasItem("ContentBrowser/Empty"));
+			Test.DrawFrames(9);
+			// The clicks were taken in in the order they came, each where it was made: the view went into Models, and
+			// then into Materials, where it shows the file dropped there.
 			CHECK(Test.HasItem("ContentBrowser/Tile/Materials/Pine.png"));
 		}
 		SUBCASE("A turn of the wheel over the tiles")
@@ -834,13 +840,13 @@ TEST_SUITE("FContentBrowserPanel drops")
 		Test.DrawFrame();
 		const FVector2D Search = Test.RequireItem("Outliner/Search").GetCenter();
 		const FVector2D Textures = Test.RequireItem("ContentBrowser/Folder/Textures").GetCenter();
-		const FVector2D Models = Test.RequireItem("ContentBrowser/Folder/Models").GetCenter();
 
-		// In one frame, files are dropped on two tiles, which takes two frames, and the outliner's field to search with
-		// is clicked. In the frame after, which takes the second drop, text is typed.
+		// In one frame, files are dropped twice on the tile of Textures, which takes two frames, and the outliner's
+		// field to search with is clicked. In the frame after, which takes the second drop, text is typed. Both drops
+		// are at one place, so that the frame of the second moves the library's mouse nowhere: a move would have the
+		// library take in the text only a frame later, with whatever came then.
 		Test.Input.HandleMouseMove(Textures);
 		Test.Input.HandleFilesDropped({FFileHelper::PathToUtf8(Test.WriteDownload("Oak.png"))});
-		Test.Input.HandleMouseMove(Models);
 		Test.Input.HandleFilesDropped({FFileHelper::PathToUtf8(Test.WriteDownload("Pine.png"))});
 		Test.Input.HandleMouseMove(Search);
 		Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Pressed);
@@ -857,7 +863,7 @@ TEST_SUITE("FContentBrowserPanel drops")
 		CHECK(Test.HasItem(std::format("Outliner/{}", Second)));
 		CHECK_FALSE(Test.HasItem(std::format("Outliner/{}", First)));
 		CHECK(std::filesystem::is_regular_file(Test.Content / "Textures" / "Oak.png"));
-		CHECK(std::filesystem::is_regular_file(Test.Content / "Models" / "Pine.png"));
+		CHECK(std::filesystem::is_regular_file(Test.Content / "Textures" / "Pine.png"));
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
@@ -985,6 +991,50 @@ TEST_SUITE("FContentBrowserPanel drops")
 
 		// The mouse never left the crate between down and up, which makes that a click on it.
 		CHECK(Test.Editor.GetSelection() == std::vector<int64>{Crate});
+		CHECK(std::filesystem::is_regular_file(Test.Content / "Textures" / "Oak.png"));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("Files dropped while the library still holds a button, whose release waits behind the keyboard, wait too")
+	{
+		FContentBrowserTest Test;
+		MakeFolders(Test);
+		// An entity that shows nothing, which the history writes down without a warning, has the gizmo all the same.
+		WEntity* const Entity = Test.Editor.GetScene().CreateEntity("Crate");
+		REQUIRE(Entity != nullptr);
+		Entity->SetWorldLocation(Test.Editor.GetViewportCamera().GetFocusPoint());
+		const int64 Crate = Entity->GetId();
+		Test.Editor.SetSelection({Crate});
+		Test.DrawFrames(2);
+		const auto GetCrateLocation = [&Test, Crate]()
+		{
+			const WEntity* const Entity = Test.Editor.GetScene().FindEntityById(Crate);
+			REQUIRE(Entity != nullptr);
+			return Entity->GetWorldLocation();
+		};
+		const FVector Before = GetCrateLocation();
+		const FVector2D Handle = Test.RequireItem("Viewport/Gizmo/X").GetCenter();
+		const FVector2D Textures = Test.RequireItem("ContentBrowser/Folder/Textures").GetCenter();
+
+		// The left button goes down on the handle of X, and the frame after drags it and turns the wheel, which the
+		// library takes in a frame after the mouse moved.
+		PressAt(Test, Handle, EMouseButton::Left);
+		Test.Input.HandleMouseMove(Handle + FVector2D(40.0, 0.0));
+		Test.Input.HandleScroll(FVector2D(0.0, -1.0));
+		Test.DrawFrame();
+		// In the frame after, the button comes up, the window loses the keyboard and files are dropped on the tile of
+		// Textures: that frame waits behind the turn of the wheel, and the library holds the button until it is given.
+		Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Released);
+		Test.Input.HandleFocusLost();
+		Test.Input.HandleMouseMove(Textures);
+		Test.Input.HandleFilesDropped({FFileHelper::PathToUtf8(Test.WriteDownload("Oak.png"))});
+		Test.DrawFrame();
+		const FVector Dragged = GetCrateLocation();
+		REQUIRE(Dragged != Before);
+		Test.DrawFrames(8);
+
+		// The crate stays where the drag left it, and the files went where they were dropped.
+		CHECK(GetCrateLocation() == Dragged);
 		CHECK(std::filesystem::is_regular_file(Test.Content / "Textures" / "Oak.png"));
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
