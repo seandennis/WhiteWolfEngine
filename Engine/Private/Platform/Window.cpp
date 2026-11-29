@@ -239,6 +239,21 @@ void FWindow::RequestClose()
 	glfwSetWindowShouldClose(Implementation->Handle, GLFW_TRUE);
 }
 
+void FWindow::Minimize()
+{
+	glfwIconifyWindow(Implementation->Handle);
+}
+
+void FWindow::Restore()
+{
+	glfwRestoreWindow(Implementation->Handle);
+}
+
+bool FWindow::IsMinimized() const
+{
+	return glfwGetWindowAttrib(Implementation->Handle, GLFW_ICONIFIED) == GLFW_TRUE;
+}
+
 void* FWindow::GetNativeHandle() const
 {
 #if defined(_WIN32)

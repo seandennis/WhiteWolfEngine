@@ -10,6 +10,7 @@
 #include "Platform/ScopedHeadlessPlatform.h"
 #include "Platform/Window.h"
 #include "Rendering/Image.h"
+#include "Rendering/ImageFile.h"
 #include "Rendering/RenderDevice.h"
 #include "Rendering/RenderDeviceDescription.h"
 #include "Rendering/RenderTarget.h"
@@ -20,13 +21,16 @@
 #include "TestSupport/ScopedLogCapture.h"
 #include "TestSupport/ScopedTempDirectory.h"
 #include "Ui/EditorUi.h"
+#include "Ui/TestEditorUi.h"
 #include "Ui/UiRectangle.h"
 #include "Viewport/ViewportCamera.h"
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <format>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <ostream>
@@ -318,6 +322,52 @@ TEST_SUITE("FEditorWindow")
 		Test.Editor.PausePlay();
 		Test.RunFrames(3);
 		CHECK(Test.Editor.GetScene().GetPlayedFrameCount() == 8);
+		Test.Editor.StopPlay();
+		CHECK(CountLoggedErrors(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A minimised window is drawn nothing, and a game and the imports of dropped files go on")
+	{
+		FEditorWindowTest Test;
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path Content = CreateTestProject(Test.Editor, Directory.GetPath());
+		std::vector<std::string> Downloads;
+		for (const char* const Name : {"Red.png", "Blue.png"})
+		{
+			const std::filesystem::path Path = Directory.GetPath() / Name;
+			std::string Error;
+			REQUIRE(FImageFile::SavePng(FImage(2, 2, FColor(255, 0, 0, 255)), Path, Error));
+			Downloads.push_back(FFileHelper::PathToUtf8(Path));
+		}
+		Test.RunFrames(3);
+		const std::optional<FUiRectangle> Tiles = Test.Window->GetUi().FindItem("ContentBrowser/Tiles");
+		REQUIRE(Tiles.has_value());
+
+		// The files are dropped on the tiles, a game is begun, and the window is minimised to wait.
+		FInputState& Input = Test.Window->GetWindow().GetInput();
+		FPlatform::PollEvents();
+		Input.HandleMouseMove(Tiles->GetCenter());
+		Input.HandleFilesDropped(Downloads);
+		Test.DrawFrame();
+		Test.Editor.StartPlay();
+		Test.RunFrame();
+		const FImage Shown = ReadTestTarget(*Test.Window->GetPicture());
+		Test.Window->GetWindow().Minimize();
+		CHECK_FALSE(Test.Window->HasArea());
+		const int64 PlayedBefore = Test.Editor.GetScene().GetPlayedFrameCount();
+
+		Test.RunFrames(4);
+
+		CHECK(Test.Editor.GetScene().GetPlayedFrameCount() == PlayedBefore + 4);
+		CHECK(std::filesystem::is_regular_file(Content / "Red.png"));
+		CHECK(std::filesystem::is_regular_file(Content / "Blue.png"));
+		CHECK(ReadTestTarget(*Test.Window->GetPicture()).GetPixels() == Shown.GetPixels());
+
+		// Restored, it is drawn again.
+		Test.Window->GetWindow().Restore();
+		CHECK(Test.Window->HasArea());
+		Test.RunFrame();
+		CHECK_FALSE(ReadTestTarget(*Test.Window->GetPicture()).GetPixels() == Shown.GetPixels());
 		Test.Editor.StopPlay();
 		CHECK(CountLoggedErrors(Test.Capture) == 0);
 	}

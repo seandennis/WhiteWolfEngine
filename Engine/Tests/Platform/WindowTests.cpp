@@ -239,6 +239,29 @@ TEST_SUITE("FWindow")
 		CHECK_FALSE(First->GetInput().IsKeyDown(EKey::Space));
 	}
 
+	TEST_CASE("A window is minimised, which takes the keyboard from it, and restored")
+	{
+		const FScopedHeadlessPlatform Platform;
+		std::string Error;
+		const std::unique_ptr<FWindow> Window = FWindow::Create(FWindowDescription(), Error);
+		REQUIRE(Window != nullptr);
+		Window->GetInput().HandleKeyEvent(EKey::W, EInputEvent::Pressed);
+		REQUIRE(Window->GetInput().HasFocus());
+		CHECK_FALSE(Window->IsMinimized());
+
+		Window->Minimize();
+
+		CHECK(Window->IsMinimized());
+		CHECK_FALSE(Window->GetInput().HasFocus());
+		CHECK_FALSE(Window->GetInput().IsKeyDown(EKey::W));
+		// A window in memory keeps the size it had, which is why whatever draws asks whether it is minimised.
+		CHECK(Window->GetWidth() > 0);
+
+		Window->Restore();
+
+		CHECK_FALSE(Window->IsMinimized());
+	}
+
 	TEST_CASE("Windows can be destroyed in any order")
 	{
 		const FScopedHeadlessPlatform Platform;

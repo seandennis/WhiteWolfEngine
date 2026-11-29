@@ -68,6 +68,22 @@ public:
 	ENGINE_API void RequestClose();
 
 	/**
+	 * Minimises the window, as its button on the title bar does: it shows nothing until it is restored, and loses the
+	 * keyboard. GetWidth and GetHeight may go on reporting the size that it had, as a window in memory does, so
+	 * whatever asks whether there is anything to draw asks IsMinimized as well.
+	 */
+	ENGINE_API void Minimize();
+
+	/**
+	 * Shows a minimised window again as it was before, as its button on the task bar does. A window that is maximised
+	 * and not minimised is given back the size it had before it was maximised, as the window system restores windows.
+	 */
+	ENGINE_API void Restore();
+
+	/** Returns true while the window is minimised. */
+	ENGINE_API bool IsMinimized() const;
+
+	/**
 	 * Returns the window as the operating system's window system knows it: an HWND on Windows. Null for a window
 	 * that exists in memory only. It is for handing the window to something that is not the engine's, as the
 	 * renderer hands it to the graphics card; everything else about a window goes through this class.

@@ -377,3 +377,8 @@ const FUiStatistics& FEditorUi::GetStatistics() const
 {
 	return Implementation->Statistics;
 }
+
+void FEditorUi::WorkWhileHidden()
+{
+	Implementation->Imports.ImportNext(Implementation->Editor, Implementation->Requests);
+}

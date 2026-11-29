@@ -110,6 +110,13 @@ public:
 	 */
 	EDITOR_API const FUiStatistics& GetStatistics() const;
 
+	/**
+	 * Does in a frame in which the user interface is not drawn, as while its window is minimised, the work that goes on
+	 * out of sight: the next of the files that were dropped on the Content Browser is imported, as in a frame that is
+	 * drawn. The pictures of tiles, which nobody sees then, wait.
+	 */
+	EDITOR_API void WorkWhileHidden();
+
 private:
 	std::unique_ptr<FImplementation> Implementation;
 };

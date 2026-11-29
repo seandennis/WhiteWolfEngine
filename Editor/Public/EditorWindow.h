@@ -60,7 +60,8 @@ public:
 	 * Runs one frame of the editor in the window: lets the frame's time pass for a game that plays
 	 * (FEditor::AdvancePlay), then lays the user interface out for the window's size, with what the window's keyboard
 	 * and mouse did since the last frame, draws it and shows the picture. Call FPlatform::PollEvents before it, once
-	 * per frame. A window without an area, as when it is minimised, is drawn nothing, and a game goes on all the same.
+	 * per frame. A window without an area, as when it is minimised, is drawn nothing; a game goes on all the same, and
+	 * so do the imports of files that were dropped on it (FEditorUi::WorkWhileHidden).
 	 *
 	 * @param DeltaSeconds The time since the last frame.
 	 * @param OutError Receives the reason on failure.
@@ -71,7 +72,10 @@ public:
 	/** Returns true once the user has asked to close the window. */
 	EDITOR_API bool ShouldClose() const;
 
-	/** Returns true if the window has an area to draw into: it is not minimised. */
+	/**
+	 * Returns true if the window has an area to draw into: it is not minimised, which a window in memory says only
+	 * through FWindow::IsMinimized, and its size is not nothing.
+	 */
 	EDITOR_API bool HasArea() const;
 
 	/** Returns the window, for its size and its input. */

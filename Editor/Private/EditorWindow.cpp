@@ -96,6 +96,9 @@ bool FEditorWindow::RunFrame(double DeltaSeconds, std::string& OutError)
 
 	if (!HasArea())
 	{
+		// Nothing is drawn, and the files that were dropped on the window go on being imported all the same, as a game
+		// goes on: the user may well have minimised the window to wait for them.
+		Ui->WorkWhileHidden();
 		return true;
 	}
 
@@ -146,7 +149,7 @@ bool FEditorWindow::ShouldClose() const
 
 bool FEditorWindow::HasArea() const
 {
-	return Window->GetWidth() > 0 && Window->GetHeight() > 0;
+	return !Window->IsMinimized() && Window->GetWidth() > 0 && Window->GetHeight() > 0;
 }
 
 FWindow& FEditorWindow::GetWindow()
