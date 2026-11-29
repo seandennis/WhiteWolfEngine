@@ -182,6 +182,16 @@ public:
 	/** Drags with the left mouse button from one place on the surface to another, and lets go there. */
 	void DragBetween(const FVector2D& From, const FVector2D& To)
 	{
+		HoldDragBetween(From, To);
+		ReleaseMouseButton();
+	}
+
+	/**
+	 * Drags with the left mouse button from one place on the surface to another, and holds the button down there: what
+	 * is dragged is still held, for the test to look at, to press keys or to move the mouse on, until it lets go.
+	 */
+	void HoldDragBetween(const FVector2D& From, const FVector2D& To)
+	{
 		MoveMouse(From);
 		Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Pressed);
 		DrawFrame();
@@ -193,7 +203,12 @@ public:
 			MoveMouse(From + (To - From) * (static_cast<double>(Step) / DragStepCount));
 		}
 		DrawFrame();
-		Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Released);
+	}
+
+	/** Lets go of a mouse button that is held down, where the mouse is. */
+	void ReleaseMouseButton(EMouseButton Button = EMouseButton::Left)
+	{
+		Input.HandleMouseButtonEvent(Button, EInputEvent::Released);
 		DrawFrames(SettlingFrameCount);
 	}
 

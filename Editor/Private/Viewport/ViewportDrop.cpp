@@ -1,0 +1,238 @@
+#include "Viewport/ViewportDrop.h"
+
+#include "Assets/AssetManager.h"
+#include "Assets/AssetPath.h"
+#include "Commands/AssetPlacement.h"
+#include "Editor.h"
+#include "Math/Ray.h"
+#include "Math/Vector.h"
+#include "Object/ObjectGlobals.h"
+#include "Project/Project.h"
+#include "Rendering/EnvironmentMap.h"
+#include "Rendering/Material.h"
+#include "Rendering/SceneRayCast.h"
+#include "Rendering/SceneRayHit.h"
+#include "Rendering/SkyLightComponent.h"
+#include "Rendering/StaticMeshComponent.h"
+#include "Scene/Component.h"
+#include "Scene/Entity.h"
+#include "Scene/Scene.h"
+#include "Viewport/ViewportCamera.h"
+
+#include <glm/common.hpp>
+#include <glm/geometric.hpp>
+
+#include <cmath>
+#include <format>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace
+{
+	/** The parts of a metre that a place is rounded to. */
+	constexpr double PlacesPerMetre = 100.0;
+
+	/** Returns a drop that does nothing, for a reason. */
+	FViewportDrop MakeRefusal(const std::string& Path, std::string Sentence)
+	{
+		FViewportDrop Drop;
+		Drop.Path = Path;
+		Drop.Sentence = std::move(Sentence);
+		return Drop;
+	}
+
+	/** Returns the name of the entity that a component belongs to. */
+	std::string GetEntityName(const WComponent& Component)
+	{
+		const WEntity* const Entity = Component.GetOwner();
+		return Entity != nullptr ? Entity->GetName() : std::string();
+	}
+
+	/** Where something is put down: a point, and which way the surface faces there where it is on one. */
+	struct FDropPoint
+	{
+		FVector Location = FVector(0.0);
+		std::optional<FVector3f> Normal;
+
+		/** The static mesh component that it is on, null on the ground and in the air. */
+		const WStaticMeshComponent* Component = nullptr;
+	};
+
+	/**
+	 * Returns where the ray through a pixel of the viewport's picture puts something down: on the first mesh that it
+	 * meets, else on the ground within reach, else in the air at the depth of the focus point.
+	 */
+	FDropPoint FindDropPoint(const FEditor& Editor, const FRay& Ray)
+	{
+		FDropPoint Point;
+		if (const std::optional<FSceneRayHit> Hit = FSceneRayCast::FindFirstHit(Editor.GetScene(), Ray))
+		{
+			Point.Location = Ray.GetPoint(Hit->Distance);
+			Point.Normal = Hit->Normal;
+			Point.Component = Hit->Component;
+			return Point;
+		}
+
+		// The ground only from above: a ray that goes down and meets the plane begins above it.
+		const FViewportCamera& Camera = Editor.GetViewportCamera();
+		const FVector3f Up(0.0f, 1.0f, 0.0f);
+		if (Ray.Direction.y < 0.0f)
+		{
+			const std::optional<double> Distance = Ray.IntersectPlane(FVector(0.0), Up);
+			if (Distance.has_value() && *Distance <= FViewportDrop::GroundReach * Camera.FocusDistance)
+			{
+				Point.Location = Ray.GetPoint(*Distance);
+				Point.Normal = Up;
+				return Point;
+			}
+		}
+
+		// In the air, on the plane through the focus point that faces the camera. The ray goes forward from the
+		// camera for every point of the picture, so the division is by a number above zero.
+		const double Ahead = static_cast<double>(glm::dot(Ray.Direction, Camera.GetForward()));
+		Point.Location = Camera.Location + FVector(Ray.Direction) * (Camera.FocusDistance / Ahead);
+		return Point;
+	}
+
+	/** Returns true if a sky light lights the scene that it is in, as the renderer takes the first that does. */
+	bool LightsScene(const WSkyLightComponent& Light)
+	{
+		const WEnvironmentMap* const Environment = Light.Environment.Get();
+		return Light.bVisible && std::isfinite(Light.Intensity) && Light.Intensity > 0.0f && IsValid(Environment) &&
+			Environment->HasImage();
+	}
+
+	/** Returns true if a sky light would light the scene once it had an environment. */
+	bool CouldLightScene(const WSkyLightComponent& Light)
+	{
+		return Light.bVisible && std::isfinite(Light.Intensity) && Light.Intensity > 0.0f;
+	}
+
+	/**
+	 * Returns the sky light that an environment is given to: the one that lights the scene, or else the first that
+	 * could, or null where none could.
+	 */
+	const WSkyLightComponent* FindSkyLightToGive(const WScene& Scene)
+	{
+		const std::vector<WSkyLightComponent*> Lights = Scene.GetComponents<WSkyLightComponent>();
+		for (const WSkyLightComponent* const Light : Lights)
+		{
+			if (LightsScene(*Light))
+			{
+				return Light;
+			}
+		}
+		for (const WSkyLightComponent* const Light : Lights)
+		{
+			if (CouldLightScene(*Light))
+			{
+				return Light;
+			}
+		}
+		return nullptr;
+	}
+
+	/** Returns how a drop that places something says where it goes. */
+	std::string DescribePlacing(const std::string& Name, const FDropPoint& Point)
+	{
+		if (Point.Component != nullptr)
+		{
+			return std::format("Place {} on \"{}\"", Name, GetEntityName(*Point.Component));
+		}
+		if (Point.Normal.has_value())
+		{
+			return std::format("Place {} on the ground", Name);
+		}
+		return std::format("Place {} in front of the camera", Name);
+	}
+}
+
+FViewportDrop FViewportDrop::Find(const FEditor& Editor,
+	EContentKind Kind,
+	const std::string& Path,
+	const FVector2f& Pixel,
+	const FVector2f& PictureSize)
+{
+	// A scene's file need not be an asset path, and is no asset.
+	if (Kind == EContentKind::Scene)
+	{
+		return MakeRefusal(Path, "A scene is not placed in another: a double click on its tile opens it.");
+	}
+	std::string Error;
+	const std::optional<FAssetPath> AssetPath = FAssetPath::Parse(Path, Error);
+	if (!AssetPath.has_value())
+	{
+		return MakeRefusal(Path, Error + ".");
+	}
+	if (Editor.GetProject() == nullptr && !FAssetManager::IsBuiltInFile(AssetPath->File))
+	{
+		return MakeRefusal(Path, "No project is open, and without one only what the engine has built in is placed.");
+	}
+	if (Kind == EContentKind::Picture)
+	{
+		return MakeRefusal(Path, "A picture is not placed by itself: a material shows it, as one of its textures.");
+	}
+
+	const FRay Ray = Editor.GetViewportCamera().GetPixelRay(Pixel, PictureSize);
+	const FDropPoint Point = FindDropPoint(Editor, Ray);
+	FViewportDrop Drop;
+	Drop.Path = Path;
+
+	if (Kind == EContentKind::Material)
+	{
+		if (Point.Component == nullptr)
+		{
+			return MakeRefusal(Path, "A material is given to a mesh: let go of it where one is seen.");
+		}
+		Drop.EntityName = GetEntityName(*Point.Component);
+		const WMaterial* const Material = Point.Component->Material.Get();
+		if (IsValid(Material) && Material->GetAssetPath() == Path)
+		{
+			return MakeRefusal(Path, std::format("\"{}\" has this material already.", Drop.EntityName));
+		}
+		Drop.Action = EViewportDropAction::SetMaterial;
+		Drop.ComponentId = Point.Component->GetId();
+		Drop.Sentence = std::format("Give \"{}\" this material", Drop.EntityName);
+		return Drop;
+	}
+
+	if (Kind == EContentKind::Environment)
+	{
+		if (const WSkyLightComponent* const Light = FindSkyLightToGive(Editor.GetScene()))
+		{
+			Drop.EntityName = GetEntityName(*Light);
+			const WEnvironmentMap* const Environment = Light->Environment.Get();
+			if (IsValid(Environment) && Environment->GetAssetPath() == Path)
+			{
+				return MakeRefusal(
+					Path, std::format("\"{}\" lights the scene with this environment already.", Drop.EntityName));
+			}
+			Drop.Action = EViewportDropAction::SetEnvironment;
+			Drop.ComponentId = Light->GetId();
+			Drop.Sentence = std::format("Light the scene with it, through the sky light of \"{}\"", Drop.EntityName);
+			return Drop;
+		}
+		// A sky light shows nothing, and so rests on nothing: it goes where the point is.
+		Drop.Action = EViewportDropAction::Place;
+		Drop.EntityName = FAssetPlacement::GetEntityName(*AssetPath, Kind);
+		Drop.Location = RoundToCentimetre(Point.Location);
+		Drop.Sentence = "Place a Sky Light that lights the scene with it";
+		return Drop;
+	}
+
+	// A model, a mesh of a model or a shape of the engine's.
+	Drop.Action = EViewportDropAction::Place;
+	Drop.EntityName = FAssetPlacement::GetEntityName(*AssetPath, Kind);
+	Drop.Location = RoundToCentimetre(Point.Location);
+	Drop.Normal = Point.Normal;
+	Drop.Sentence = DescribePlacing(Drop.EntityName, Point);
+	return Drop;
+}
+
+FVector FViewportDrop::RoundToCentimetre(const FVector& Location)
+{
+	// Rounding something just below zero leaves a zero with a minus sign, which adding zero takes away.
+	return glm::round(Location * PlacesPerMetre) / PlacesPerMetre + FVector(0.0);
+}

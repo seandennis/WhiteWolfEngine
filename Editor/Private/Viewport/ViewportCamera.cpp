@@ -143,3 +143,16 @@ FCameraView FViewportCamera::GetView() const
 	View.Exposure = Exposure;
 	return View;
 }
+
+FRay FViewportCamera::GetPixelRay(const FVector2f& Pixel, const FVector2f& PictureSize) const
+{
+	WW_CHECKF(PictureSize.x > 0.0f && PictureSize.y > 0.0f,
+		"A picture cannot be {} by {} pixels",
+		PictureSize.x,
+		PictureSize.y);
+
+	// The picture counts from its top left corner and downwards; the camera from the middle, and upwards.
+	const FVector2f FromCorner = Pixel / PictureSize;
+	const FVector2f PicturePoint(FromCorner.x * 2.0f - 1.0f, 1.0f - FromCorner.y * 2.0f);
+	return GetView().GetRay(PicturePoint, PictureSize.x / PictureSize.y);
+}

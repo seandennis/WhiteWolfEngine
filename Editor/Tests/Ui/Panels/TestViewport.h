@@ -2,8 +2,10 @@
 
 #include "CoreMinimal.h"
 
+#include "Assets/AssetManager.h"
 #include "Input/InputEvent.h"
 #include "Input/MouseButton.h"
+#include "Math/Transform.h"
 #include "Math/Vector.h"
 #include "Rendering/CameraView.h"
 #include "Rendering/MeshShapes.h"
@@ -18,6 +20,9 @@
 #include <doctest/doctest.h>
 #include <glm/vec4.hpp>
 
+#include <string>
+#include <string_view>
+
 // What the tests of the viewport share: things to put into the scene that it shows, where they are in its picture,
 // and a mouse that is held down on the picture and moved.
 
@@ -30,6 +35,34 @@ inline int64 AddBox(FEditorUiTest& Test, const char* Name, const FVector& Locati
 	WStaticMeshComponent* const Component = Entity->AddComponent<WStaticMeshComponent>();
 	REQUIRE(Component != nullptr);
 	Component->Mesh = FMeshShapes::CreateBox(FVector3f(1.0f));
+	return Entity->GetId();
+}
+
+/**
+ * Adds an entity that shows a shape that the engine has built in, as FAssetManager::CubeShape, with its middle at a
+ * place in the world and sized by a scale, and returns its identifier. Unlike the mesh of AddBox, the shape has an
+ * asset path: the history writes the scene down with it, after the first command that changes the scene, without a
+ * warning.
+ */
+inline int64 AddShape(FEditorUiTest& Test,
+	const char* Name,
+	std::string_view ShapePath,
+	const FVector& Location,
+	const FVector3f& Scale = FVector3f(1.0f))
+{
+	std::string Error;
+	WStaticMesh* const Mesh = FAssetManager::Load<WStaticMesh>(ShapePath, Error);
+	INFO("Error: ", Error);
+	REQUIRE(Mesh != nullptr);
+	WEntity* const Entity = Test.Editor.GetScene().CreateEntity(Name);
+	REQUIRE(Entity != nullptr);
+	FTransform Transform;
+	Transform.Location = Location;
+	Transform.Scale = Scale;
+	Entity->SetRelativeTransform(Transform);
+	WStaticMeshComponent* const Component = Entity->AddComponent<WStaticMeshComponent>();
+	REQUIRE(Component != nullptr);
+	Component->Mesh = Mesh;
 	return Entity->GetId();
 }
 

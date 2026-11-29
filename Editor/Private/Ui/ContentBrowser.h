@@ -45,6 +45,11 @@ struct FUiFrame;
  * it, and nothing moves for it, as in Explorer: the user said where the files go, and may be doing something else by
  * then.
  *
+ * A tile of a kind of content, a model, a mesh, a picture, an environment, a material or a scene, is dragged with the
+ * left button onto the picture of the viewport, which puts down what it is where it is let go of (FViewportDrop,
+ * D-102). While it is held, a tooltip by the mouse names it, and over the picture says what letting go of it there
+ * would do, or why nothing would be done. A tile that is held over a tab or a row of the tree opens neither.
+ *
  * While the keyboard is in its tree or its tiles, which it is once the user clicks there, Delete, F2 and Ctrl+D are
  * the view's, and do nothing: they would act on what is selected in the scene, which the user does not look at then,
  * and assets cannot be deleted, renamed or copied yet.
@@ -55,7 +60,9 @@ struct FUiFrame;
  * a file, "<Prefix>/Tile/Engine/Shapes#Cube" the tile of an asset, and "<Prefix>/Tiles" the area of the tiles;
  * "<Prefix>/Search" is the field, "<Prefix>/Filters" the button that opens the list of kinds and
  * "<Prefix>/Filters/Pictures" a line of it, "<Prefix>/Import" the button that imports, and
- * "<Prefix>/Menu/New Folder..." an entry of the menu of a folder.
+ * "<Prefix>/Menu/New Folder..." an entry of the menu of a folder. "<Prefix>/Drag" is the name in the tooltip of the
+ * tile that is dragged, "<Prefix>/Drag/Drop" its line that says what letting go of it would do and
+ * "<Prefix>/Drag/Refused" its line that says why nothing would be done.
  */
 class FContentBrowser
 {
@@ -224,6 +231,16 @@ private:
 
 	/** Lays out one tile at the cursor. */
 	void DrawTile(FUiFrame& Frame, const FTile& Tile);
+
+	/**
+	 * Makes the tile that was laid out last what a drag carries (FUiDraggedContent), once the left button that went
+	 * down on it has moved the library's distance for a drag, selects it, and lays out the tooltip by the mouse that
+	 * names it and says what letting go of it would do where the mouse is, as the viewport worked it out in this frame
+	 * (FUiRequests::ContentDrop). A tile without a kind of content, as a folder is, is not dragged.
+	 *
+	 * @return True if the tile is dragged in this frame.
+	 */
+	bool DragTile(FUiFrame& Frame, const FTile& Tile);
 
 	/** Does what the user asked for while the view was laid out. */
 	void CarryOut(FUiFrame& Frame);

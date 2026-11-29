@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Math/Quat.h"
+#include "Math/Ray.h"
 #include "Math/Vector.h"
 #include "Rendering/CameraView.h"
 
@@ -153,6 +154,15 @@ struct FViewportCamera
 
 	/** Returns the view that the scene renderer draws a picture from. */
 	EDITOR_API FCameraView GetView() const;
+
+	/**
+	 * Returns the ray along which the camera sees a pixel of its picture (FCameraView::GetRay): what is under the mouse
+	 * at that pixel is what the ray meets first.
+	 *
+	 * @param Pixel Where on the picture, in pixels from its top left corner, downwards.
+	 * @param PictureSize How large the picture is, in pixels. Both must be greater than zero.
+	 */
+	EDITOR_API FRay GetPixelRay(const FVector2f& Pixel, const FVector2f& PictureSize) const;
 
 	bool operator==(const FViewportCamera& Other) const = default;
 };

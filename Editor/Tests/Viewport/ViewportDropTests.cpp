@@ -1,0 +1,487 @@
+#include "Viewport/ViewportDrop.h"
+
+#include "Assets/AssetManager.h"
+#include "Assets/ContentKind.h"
+#include "Commands/CommandResult.h"
+#include "Commands/TestAssetCommands.h"
+#include "Editor.h"
+#include "Json/JsonValue.h"
+#include "Math/Vector.h"
+#include "Reflection/PropertyValueTraits.h"
+#include "Rendering/EnvironmentMap.h"
+#include "Rendering/SkyLightComponent.h"
+#include "Rendering/StaticMeshComponent.h"
+#include "Scene/Entity.h"
+#include "Scene/Scene.h"
+#include "TestEditorObjects.h"
+#include "Viewport/TestViewportCamera.h"
+#include "Viewport/ViewportCamera.h"
+#include "Viewport/ViewportDropAction.h"
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+#include <format>
+#include <optional>
+#include <ostream>
+#include <string>
+#include <string_view>
+
+namespace
+{
+	/** The picture that the drops of these tests are on, and its middle. */
+	const FVector2f PictureSize(200.0f, 100.0f);
+	const FVector2f Middle(100.0f, 50.0f);
+
+	/** Puts the engine's cube of a metre into the scene, with its middle at a place, and returns its entity. */
+	WEntity& AddCube(FEditor& Editor, const char* Name, const FVector& Location)
+	{
+		FJsonValue Arguments = FJsonValue::MakeObject();
+		Arguments.SetMember("Asset", "Engine/Shapes#Cube");
+		Arguments.SetMember("Location", TPropertyValueTraits<FVector>::ToJson(Location));
+		const FCommandResult Result = Editor.ExecuteCommand("Asset.Place", Arguments);
+		INFO("Error: ", Result.GetError());
+		REQUIRE(Result.HasSucceeded());
+		WEntity* const Entity = Editor.GetScene().FindEntityById(Result.GetValue().FindMember("Id")->GetInteger());
+		REQUIRE(Entity != nullptr);
+		Entity->SetName(Name);
+		return *Entity;
+	}
+
+	/** Returns the static mesh component of an entity. */
+	WStaticMeshComponent& GetMesh(WEntity& Entity)
+	{
+		WStaticMeshComponent* const Component = Entity.FindComponent<WStaticMeshComponent>();
+		REQUIRE(Component != nullptr);
+		return *Component;
+	}
+
+	/** Adds an entity with a sky light, which is visible and as bright as it is by default unless the test says. */
+	WSkyLightComponent& AddSkyLight(FEditor& Editor, const char* Name)
+	{
+		WEntity* const Entity = Editor.GetScene().CreateEntity(Name);
+		REQUIRE(Entity != nullptr);
+		WSkyLightComponent* const Light = Entity->AddComponent<WSkyLightComponent>();
+		REQUIRE(Light != nullptr);
+		return *Light;
+	}
+
+	/** Loads an environment of the project, which the test holds until it ends. */
+	WEnvironmentMap* LoadEnvironment(std::string_view AssetPath)
+	{
+		std::string Error;
+		WEnvironmentMap* const Environment = FAssetManager::Load<WEnvironmentMap>(AssetPath, Error);
+		INFO("Error: ", Error);
+		REQUIRE(Environment != nullptr);
+		return Environment;
+	}
+
+	void CheckNear(const FVector& Actual, const FVector& Expected)
+	{
+		CHECK(Actual.x == doctest::Approx(Expected.x));
+		CHECK(Actual.y == doctest::Approx(Expected.y));
+		CHECK(Actual.z == doctest::Approx(Expected.z));
+	}
+
+	void CheckNear(const FVector3f& Actual, const FVector3f& Expected)
+	{
+		CHECK(Actual.x == doctest::Approx(Expected.x));
+		CHECK(Actual.y == doctest::Approx(Expected.y));
+		CHECK(Actual.z == doctest::Approx(Expected.z));
+	}
+}
+
+TEST_SUITE("FViewportDrop")
+{
+	TEST_CASE("A shape let go of where a mesh is seen goes onto that point of the mesh, facing as the mesh faces there")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		LookFromFront(Editor);
+		AddCube(Editor, "Box", FVector(0.0));
+
+		const FViewportDrop Drop =
+			FViewportDrop::Find(Editor, EContentKind::Mesh, "Engine/Shapes#Sphere", Middle, PictureSize);
+
+		CHECK(Drop.Action == EViewportDropAction::Place);
+		CHECK(Drop.Path == "Engine/Shapes#Sphere");
+		CHECK(Drop.EntityName == "Sphere");
+		// The side of the box that faces the camera is half a metre in front of its middle.
+		CHECK(Drop.Location == FVector(0.0, 0.0, 0.5));
+		REQUIRE(Drop.Normal.has_value());
+		CheckNear(*Drop.Normal, FVector3f(0.0f, 0.0f, 1.0f));
+		CHECK(Drop.Sentence == "Place Sphere on \"Box\"");
+	}
+
+	TEST_CASE("Of two meshes behind one another the nearer is taken, and one that is not visible is gone through")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		LookFromFront(Editor);
+		WEntity& Near = AddCube(Editor, "Near", FVector(0.0));
+		AddCube(Editor, "Far", FVector(0.0, 0.0, -5.0));
+
+		CHECK(FViewportDrop::Find(Editor, EContentKind::Mesh, "Engine/Shapes#Cube", Middle, PictureSize).Location ==
+			FVector(0.0, 0.0, 0.5));
+		GetMesh(Near).bVisible = false;
+		const FViewportDrop Drop =
+			FViewportDrop::Find(Editor, EContentKind::Mesh, "Engine/Shapes#Cube", Middle, PictureSize);
+		CHECK(Drop.Location == FVector(0.0, 0.0, -4.5));
+		CHECK(Drop.Sentence == "Place Cube on \"Far\"");
+	}
+
+	TEST_CASE(
+		"Where no mesh is seen and the ray comes down onto the ground within reach, the drop goes onto the ground")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		LookDownAtOrigin(Editor);
+
+		const FViewportDrop Drop =
+			FViewportDrop::Find(Editor, EContentKind::Mesh, "Engine/Shapes#Cube", Middle, PictureSize);
+
+		CHECK(Drop.Action == EViewportDropAction::Place);
+		CHECK(Drop.Location == FVector(0.0, 0.0, 0.0));
+		REQUIRE(Drop.Normal.has_value());
+		CHECK(*Drop.Normal == FVector3f(0.0f, 1.0f, 0.0f));
+		CHECK(Drop.Sentence == "Place Cube on the ground");
+	}
+
+	TEST_CASE("Ground farther away than its reach in focus distances is not taken, and the drop goes into the air")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		// A metre above the ground, looking down by a degree: the ground in the middle is some 57 metres away.
+		FViewportCamera Camera = Editor.GetViewportCamera();
+		Camera.Location = FVector(0.0, 1.0, 0.0);
+		Camera.Yaw = 0.0f;
+		Camera.Pitch = -1.0f;
+		SUBCASE("Within reach")
+		{
+			Camera.FocusDistance = 6.0;
+			Editor.SetViewportCamera(Camera);
+			const FViewportDrop Drop =
+				FViewportDrop::Find(Editor, EContentKind::Mesh, "Engine/Shapes#Cube", Middle, PictureSize);
+			CHECK(Drop.Normal.has_value());
+			CHECK(Drop.Location.y == 0.0);
+		}
+		SUBCASE("Beyond reach")
+		{
+			Camera.FocusDistance = 5.0;
+			Editor.SetViewportCamera(Camera);
+			const FViewportDrop Drop =
+				FViewportDrop::Find(Editor, EContentKind::Mesh, "Engine/Shapes#Cube", Middle, PictureSize);
+			CHECK_FALSE(Drop.Normal.has_value());
+			CHECK(Drop.Location == FViewportDrop::RoundToCentimetre(Camera.GetFocusPoint()));
+			CHECK(Drop.Sentence == "Place Cube in front of the camera");
+		}
+	}
+
+	TEST_CASE("From below the ground, a drop never goes onto the ground's underside")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		FViewportCamera Camera = Editor.GetViewportCamera();
+		Camera.Location = FVector(0.0, -5.0, 5.0);
+		Camera.Yaw = 0.0f;
+		SUBCASE("Looking up at it")
+		{
+			Camera.Pitch = 45.0f;
+		}
+		SUBCASE("Looking down, away from it")
+		{
+			Camera.Pitch = -45.0f;
+		}
+		Camera.FocusDistance = 5.0;
+		Editor.SetViewportCamera(Camera);
+
+		const FViewportDrop Drop =
+			FViewportDrop::Find(Editor, EContentKind::Mesh, "Engine/Shapes#Cube", Middle, PictureSize);
+
+		CHECK_FALSE(Drop.Normal.has_value());
+		CHECK(Drop.Location == FViewportDrop::RoundToCentimetre(Camera.GetFocusPoint()));
+	}
+
+	TEST_CASE(
+		"Above the horizon the drop goes into the air at the depth of the focus point, in the middle at the point")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		FViewportCamera Camera = Editor.GetViewportCamera();
+		Camera.Location = FVector(0.0, 2.0, 10.0);
+		Camera.Yaw = 30.0f;
+		Camera.Pitch = 10.0f;
+		Camera.FocusDistance = 10.0;
+		Editor.SetViewportCamera(Camera);
+
+		const FViewportDrop Drop =
+			FViewportDrop::Find(Editor, EContentKind::Mesh, "Engine/Shapes#Cube", Middle, PictureSize);
+
+		CHECK(Drop.Action == EViewportDropAction::Place);
+		CHECK_FALSE(Drop.Normal.has_value());
+		CHECK(Drop.Location == FViewportDrop::RoundToCentimetre(Camera.GetFocusPoint()));
+	}
+
+	TEST_CASE("At the edge of the picture, a drop into the air is as far along the view as the focus point")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		LookFromFront(Editor);
+
+		// Twice as wide as high, with sixty degrees from top to bottom: the right edge is at 2 tan 30 degrees across.
+		const FViewportDrop Drop = FViewportDrop::Find(
+			Editor, EContentKind::Mesh, "Engine/Shapes#Cube", FVector2f(200.0f, 50.0f), PictureSize);
+
+		CHECK(Drop.Location == FVector(11.55, 0.0, 0.0));
+	}
+
+	TEST_CASE("A camera whose focus point is nearer than its near plane still finds a place in the air")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		LookFromFront(Editor);
+		FViewportCamera Camera = Editor.GetViewportCamera();
+		Camera.FocusDistance = FViewportCamera::MinFocusDistance;
+		Editor.SetViewportCamera(Camera);
+
+		const FViewportDrop Drop =
+			FViewportDrop::Find(Editor, EContentKind::Mesh, "Engine/Shapes#Cube", Middle, PictureSize);
+
+		CHECK(Drop.Location == FVector(0.0, 0.0, 9.95));
+	}
+
+	TEST_CASE("A place is rounded to the centimetre, with no minus sign on zero, exactly however far it is")
+	{
+		CHECK(FViewportDrop::RoundToCentimetre(FVector(1.234, 2.0049, -7.996)) == FVector(1.23, 2.0, -8.0));
+		const FVector Zero = FViewportDrop::RoundToCentimetre(FVector(-0.004, 0.0, -0.0));
+		CHECK(Zero == FVector(0.0));
+		CHECK_FALSE(std::signbit(Zero.x));
+		CHECK_FALSE(std::signbit(Zero.z));
+		// A million kilometres out, a double still counts in steps of well below a millimetre.
+		CHECK(FViewportDrop::RoundToCentimetre(FVector(1.0e9 + 0.123, 0.0, -1.0e9 - 0.456)) ==
+			FVector(1.0e9 + 0.12, 0.0, -1.0e9 - 0.46));
+	}
+
+	TEST_CASE("A model, a mesh of a model and a shape are named as Asset.Place names what it places")
+	{
+		FAssetCommandTest Test;
+		LookFromFront(Test.Editor);
+
+		CHECK(
+			FViewportDrop::Find(Test.Editor, EContentKind::Model, "Models/Crate.glb", Middle, PictureSize).EntityName ==
+			"Crate");
+		CHECK(FViewportDrop::Find(
+				  Test.Editor, EContentKind::Mesh, "Models/Crate.glb#Meshes/0/Primitives/0", Middle, PictureSize)
+				  .EntityName == "Crate");
+		CHECK(FViewportDrop::Find(Test.Editor, EContentKind::Mesh, "Engine/Shapes#Plane", Middle, PictureSize)
+				  .EntityName == "Plane");
+	}
+
+	TEST_CASE("A material goes to the mesh component that is seen first at the point, and names its entity")
+	{
+		FAssetCommandTest Test;
+		LookFromFront(Test.Editor);
+		WEntity& Box = AddCube(Test.Editor, "Box", FVector(0.0));
+		AddCube(Test.Editor, "Behind", FVector(0.0, 0.0, -5.0));
+
+		const FViewportDrop Drop =
+			FViewportDrop::Find(Test.Editor, EContentKind::Material, "Red.wwmaterial", Middle, PictureSize);
+
+		CHECK(Drop.Action == EViewportDropAction::SetMaterial);
+		CHECK(Drop.ComponentId == GetMesh(Box).GetId());
+		CHECK(Drop.EntityName == "Box");
+		CHECK(Drop.Sentence == "Give \"Box\" this material");
+	}
+
+	TEST_CASE("A material where no mesh is seen, or on a mesh that has it already, goes nowhere and says why")
+	{
+		FAssetCommandTest Test;
+		LookFromFront(Test.Editor);
+		std::string ExpectedSentence;
+		SUBCASE("Where no mesh is seen")
+		{
+			ExpectedSentence = "A material is given to a mesh: let go of it where one is seen.";
+		}
+		SUBCASE("On a mesh that has it")
+		{
+			REQUIRE(Test.Execute("Asset.CreateMaterial", R"({"Path": "Red.wwmaterial"})").HasSucceeded());
+			WEntity& Box = AddCube(Test.Editor, "Box", FVector(0.0));
+			REQUIRE(Test.Execute("Object.SetProperty",
+							std::format(R"({{"Object": {}, "Property": "Material", "Value": "Red.wwmaterial"}})",
+								GetMesh(Box).GetId()))
+						.HasSucceeded());
+			ExpectedSentence = "\"Box\" has this material already.";
+		}
+
+		const FViewportDrop Drop =
+			FViewportDrop::Find(Test.Editor, EContentKind::Material, "Red.wwmaterial", Middle, PictureSize);
+
+		CHECK(Drop.Action == EViewportDropAction::None);
+		CHECK(Drop.Sentence == ExpectedSentence);
+	}
+
+	TEST_CASE(
+		"An environment goes to the sky light that lights the scene, else to the first that could, else into a new one")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteEnvironment("Evening.hdr")).HasSucceeded());
+		REQUIRE(Test.Import(Test.WriteEnvironment("Night.hdr")).HasSucceeded());
+		LookFromFront(Test.Editor);
+		const WSkyLightComponent* Expected = nullptr;
+		SUBCASE("A sky light without an environment")
+		{
+			Expected = &AddSkyLight(Test.Editor, "Sky");
+		}
+		SUBCASE("One that cannot light it before one that lights it")
+		{
+			AddSkyLight(Test.Editor, "Dark").Intensity = 0.0f;
+			AddSkyLight(Test.Editor, "Empty");
+			WSkyLightComponent& Lighting = AddSkyLight(Test.Editor, "Lighting");
+			Lighting.Environment = LoadEnvironment("Night.hdr");
+			Expected = &Lighting;
+		}
+		SUBCASE("One that is not visible before one that could light it")
+		{
+			AddSkyLight(Test.Editor, "Hidden").bVisible = false;
+			Expected = &AddSkyLight(Test.Editor, "Shown");
+		}
+		SUBCASE("One that gives no light before one that could light it")
+		{
+			AddSkyLight(Test.Editor, "Dark").Intensity = 0.0f;
+			Expected = &AddSkyLight(Test.Editor, "Bright");
+		}
+
+		const FViewportDrop Drop =
+			FViewportDrop::Find(Test.Editor, EContentKind::Environment, "Evening.hdr", Middle, PictureSize);
+
+		CHECK(Drop.Action == EViewportDropAction::SetEnvironment);
+		REQUIRE(Expected != nullptr);
+		CHECK(Drop.ComponentId == Expected->GetId());
+		CHECK(Drop.Sentence ==
+			std::format("Light the scene with it, through the sky light of \"{}\"", Expected->GetOwner()->GetName()));
+	}
+
+	TEST_CASE(
+		"An environment where no sky light could light the scene is placed as a new Sky Light where it is let go of")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteEnvironment("Evening.hdr")).HasSucceeded());
+		LookFromFront(Test.Editor);
+		SUBCASE("No sky light")
+		{
+		}
+		SUBCASE("Only one that is not visible")
+		{
+			AddSkyLight(Test.Editor, "Hidden").bVisible = false;
+		}
+		SUBCASE("Only one that gives no light")
+		{
+			AddSkyLight(Test.Editor, "Dark").Intensity = 0.0f;
+		}
+
+		const FViewportDrop Drop =
+			FViewportDrop::Find(Test.Editor, EContentKind::Environment, "Evening.hdr", Middle, PictureSize);
+
+		CHECK(Drop.Action == EViewportDropAction::Place);
+		CHECK(Drop.EntityName == "Sky Light");
+		CHECK(Drop.Location == FVector(0.0));
+		CHECK_FALSE(Drop.Normal.has_value());
+		CHECK(Drop.Sentence == "Place a Sky Light that lights the scene with it");
+	}
+
+	TEST_CASE("An environment that the sky light lights the scene with already goes nowhere and says so")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteEnvironment("Evening.hdr")).HasSucceeded());
+		LookFromFront(Test.Editor);
+		AddSkyLight(Test.Editor, "Sky").Environment = LoadEnvironment("Evening.hdr");
+
+		const FViewportDrop Drop =
+			FViewportDrop::Find(Test.Editor, EContentKind::Environment, "Evening.hdr", Middle, PictureSize);
+
+		CHECK(Drop.Action == EViewportDropAction::None);
+		CHECK(Drop.Sentence == "\"Sky\" lights the scene with this environment already.");
+	}
+
+	TEST_CASE("A picture and a scene go nowhere and say why, a scene also where its path is no asset path")
+	{
+		FAssetCommandTest Test;
+		LookFromFront(Test.Editor);
+		AddCube(Test.Editor, "Box", FVector(0.0));
+
+		const FViewportDrop Picture =
+			FViewportDrop::Find(Test.Editor, EContentKind::Picture, "Wood.png", Middle, PictureSize);
+		CHECK(Picture.Action == EViewportDropAction::None);
+		CHECK(Picture.Sentence == "A picture is not placed by itself: a material shows it, as one of its textures.");
+
+		for (const std::string Scene : {"Levels/Arena.wwscene", "Levels/Arena#One#Two.wwscene"})
+		{
+			const FViewportDrop Drop =
+				FViewportDrop::Find(Test.Editor, EContentKind::Scene, Scene, Middle, PictureSize);
+			CHECK(Drop.Action == EViewportDropAction::None);
+			CHECK(Drop.Sentence == "A scene is not placed in another: a double click on its tile opens it.");
+		}
+	}
+
+	TEST_CASE("Without a project, only what the engine has built in is placed")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		LookFromFront(Editor);
+
+		CHECK(FViewportDrop::Find(Editor, EContentKind::Mesh, "Engine/Shapes#Cube", Middle, PictureSize).Action ==
+			EViewportDropAction::Place);
+		const FViewportDrop Model = FViewportDrop::Find(Editor, EContentKind::Model, "Crate.glb", Middle, PictureSize);
+		CHECK(Model.Action == EViewportDropAction::None);
+		CHECK(Model.Sentence == "No project is open, and without one only what the engine has built in is placed.");
+	}
+
+	TEST_CASE("A path that is no asset path goes nowhere and says why")
+	{
+		FAssetCommandTest Test;
+
+		const FViewportDrop Drop =
+			FViewportDrop::Find(Test.Editor, EContentKind::Model, "../Crate.glb", Middle, PictureSize);
+
+		CHECK(Drop.Action == EViewportDropAction::None);
+		CHECK(Drop.Sentence == "\"../Crate.glb\" is not the path of an asset: it must not have the part \"..\".");
+	}
+
+	TEST_CASE("During a game, the drop is worked out in the game's copy")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		LookFromFront(Editor);
+		Editor.StartPlay();
+		REQUIRE(Editor.IsPlaying());
+		AddCube(Editor, "Played", FVector(0.0));
+
+		const FViewportDrop Drop =
+			FViewportDrop::Find(Editor, EContentKind::Mesh, "Engine/Shapes#Cube", Middle, PictureSize);
+
+		CHECK(Drop.Sentence == "Place Cube on \"Played\"");
+		Editor.StopPlay();
+		CHECK(FViewportDrop::Find(Editor, EContentKind::Mesh, "Engine/Shapes#Cube", Middle, PictureSize).Sentence ==
+			"Place Cube in front of the camera");
+	}
+
+	TEST_CASE("Working out a drop loads nothing")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteSquare("Square.gltf")).HasSucceeded());
+		REQUIRE(Test.Execute("Asset.CreateMaterial", R"({"Path": "Red.wwmaterial"})").HasSucceeded());
+		REQUIRE(Test.Import(Test.WriteEnvironment("Evening.hdr")).HasSucceeded());
+		CollectGarbage();
+		LookFromFront(Test.Editor);
+		AddCube(Test.Editor, "Box", FVector(0.0));
+
+		FViewportDrop::Find(Test.Editor, EContentKind::Model, "Square.gltf", Middle, PictureSize);
+		FViewportDrop::Find(Test.Editor, EContentKind::Mesh, "Square.gltf#Meshes/0/Primitives/0", Middle, PictureSize);
+		FViewportDrop::Find(Test.Editor, EContentKind::Material, "Red.wwmaterial", Middle, PictureSize);
+		FViewportDrop::Find(Test.Editor, EContentKind::Environment, "Evening.hdr", Middle, PictureSize);
+
+		CHECK(FAssetManager::FindLoadedPackage("Square.gltf") == nullptr);
+		CHECK(FAssetManager::FindLoadedPackage("Red.wwmaterial") == nullptr);
+		CHECK(FAssetManager::FindLoadedPackage("Evening.hdr") == nullptr);
+	}
+}

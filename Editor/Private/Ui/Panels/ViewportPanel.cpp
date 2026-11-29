@@ -14,12 +14,16 @@
 #include "Ui/ImGuiLibrary.h"
 #include "Ui/Panels/UiPanel.h"
 #include "Ui/UiCommands.h"
+#include "Ui/UiDraggedContent.h"
 #include "Ui/UiFrame.h"
 #include "Ui/UiItems.h"
+#include "Ui/UiRequests.h"
 #include "Ui/UiTextures.h"
 #include "Ui/UiTheme.h"
 #include "Ui/UiWorkspace.h"
 #include "Viewport/ViewportCamera.h"
+#include "Viewport/ViewportDrop.h"
+#include "Viewport/ViewportDropAction.h"
 #include "Viewport/ViewportPicture.h"
 
 #include <algorithm>
@@ -102,10 +106,15 @@ bool FViewportPanel::Draw(FUiFrame& Frame, FRenderDevice& Device, std::string& O
 			// letting go of it does not hand the keyboard to the row of tabs, as Alt by itself does elsewhere.
 			ImGui::SetItemKeyOwner(ImGuiMod_Alt);
 
-			// The gizmo comes first: a press that takes one of its handles neither steers the camera nor is a
-			// click on what is behind the gizmo.
+			// What a tile of the Content Browser that is let go of on the picture puts down is selected at once, so
+			// that the gizmo, laid out next, is on it in this frame. While a tile is held, the mouse is the tile's,
+			// and nothing below steers, selects or takes anything with it.
 			const FVector2f Corner(PictureCorner.x, PictureCorner.y);
 			const FVector2f Size(PictureSize.x, PictureSize.y);
+			TakeDraggedContent(Frame, Corner, Size);
+
+			// Of the rest, the gizmo comes first: a press that takes one of its handles neither steers the camera
+			// nor is a click on what is behind the gizmo.
 			Gizmo.Draw(Frame, Corner, Size);
 			if (!Gizmo.HadMouse())
 			{
@@ -232,12 +241,10 @@ void FViewportPanel::SelectClicked(
 		return;
 	}
 
-	// What is seen under the mouse is what the ray through that point of the picture meets first. The picture
-	// counts from its top left corner and downwards; the camera from the middle, and upwards.
-	const FVector2f FromCorner = (FVector2f(Io.MousePos.x, Io.MousePos.y) - PictureCorner) / PictureSize;
-	const FVector2f PicturePoint(FromCorner.x * 2.0f - 1.0f, 1.0f - FromCorner.y * 2.0f);
+	// What is seen under the mouse is what the ray through that point of the picture meets first.
 	FEditor& Editor = Frame.Editor;
-	const FRay Ray = Editor.GetViewportCamera().GetView().GetRay(PicturePoint, PictureSize.x / PictureSize.y);
+	const FRay Ray =
+		Editor.GetViewportCamera().GetPixelRay(FVector2f(Io.MousePos.x, Io.MousePos.y) - PictureCorner, PictureSize);
 	const std::optional<FSceneRayHit> Hit = FSceneRayCast::FindFirstHit(Editor.GetScene(), Ray);
 	const WEntity* const Entity = Hit.has_value() ? Hit->Component->GetOwner() : nullptr;
 
@@ -258,6 +265,51 @@ void FViewportPanel::SelectClicked(
 	{
 		FUiCommands::SetSelection(Editor, {});
 	}
+}
+
+void FViewportPanel::TakeDraggedContent(FUiFrame& Frame, const FVector2f& PictureCorner, const FVector2f& PictureSize)
+{
+	// The tile that is dragged is the item that holds the mouse, past which nothing is hovered that does not ask to
+	// be. The toolbar is a window of its own, over which the picture is not hovered at all, and neither is it while
+	// the mouse is outside the window.
+	const std::optional<FUiDraggedContent> Dragged = FUiDraggedContent::FindDragged();
+	const bool bIsOnPicture =
+		Dragged.has_value() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+	if (!bIsOnPicture)
+	{
+		return;
+	}
+
+	FEditor& Editor = Frame.Editor;
+	const ImVec2& Mouse = ImGui::GetIO().MousePos;
+	const FViewportDrop Drop = FViewportDrop::Find(
+		Editor, Dragged->Kind, Dragged->Path, FVector2f(Mouse.x, Mouse.y) - PictureCorner, PictureSize);
+	Frame.Requests.ContentDrop = Drop;
+
+	// The button that comes up on the picture lets go of the tile, also in the frame in which the mouse has come
+	// onto it: the library hands a drop over only to what took it in the frame before, and this one would be lost.
+	if (!ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+	{
+		return;
+	}
+	switch (Drop.Action)
+	{
+		case EViewportDropAction::Place:
+			FUiCommands::PlaceAsset(Editor, Drop.Path, Drop.EntityName, Drop.Location, Drop.Normal);
+			break;
+		case EViewportDropAction::SetMaterial:
+			FUiCommands::SetAssetReference(Editor, Drop.ComponentId, "Material", Drop.Path);
+			break;
+		case EViewportDropAction::SetEnvironment:
+			FUiCommands::SetAssetReference(Editor, Drop.ComponentId, "Environment", Drop.Path);
+			break;
+		case EViewportDropAction::None:
+		default:
+			return;
+	}
+	// The keyboard comes to what was put down. In the Content Browser, which had it since the tile was pressed,
+	// Delete would do nothing.
+	ImGui::SetWindowFocus();
 }
 
 bool FViewportPanel::RenderScene(FSceneRenderer& Renderer, const FEditor& Editor, std::string& OutError)

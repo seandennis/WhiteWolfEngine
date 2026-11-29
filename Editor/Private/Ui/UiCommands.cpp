@@ -15,8 +15,7 @@
 #include "Ui/UiNewEntity.h"
 #include "Ui/UiText.h"
 #include "Viewport/ViewportCamera.h"
-
-#include <glm/common.hpp>
+#include "Viewport/ViewportDrop.h"
 
 #include <algorithm>
 #include <format>
@@ -67,9 +66,6 @@ namespace
 	/** The properties that the user interface sets by name: where an entity is, and what a mesh component shows. */
 	constexpr std::string_view EntityTransformProperty = "RelativeTransform";
 	constexpr std::string_view MeshProperty = "Mesh";
-
-	/** The parts of a metre that the place of a new entity is rounded to. */
-	constexpr double PlacesPerMetre = 100.0;
 
 	/** Returns the arguments of Object.SetProperty. */
 	FJsonValue MakePropertyArguments(int64 ObjectId, std::string_view PropertyName, const FJsonValue& Value)
@@ -446,10 +442,8 @@ void FUiCommands::AddEntity(FEditor& Editor, const FUiNewEntity& NewEntity)
 
 	// What the user looks at is where the new thing goes: there it is in sight, wherever the camera has been
 	// flown to. To the centimetre, so that its place reads as a number someone might have typed.
-	// Rounding something just below zero leaves a zero with a minus sign, which adding zero takes away.
 	FTransform Transform;
-	Transform.Location =
-		glm::round(Editor.GetViewportCamera().GetFocusPoint() * PlacesPerMetre) / PlacesPerMetre + FVector(0.0);
+	Transform.Location = FViewportDrop::RoundToCentimetre(Editor.GetViewportCamera().GetFocusPoint());
 	Transform.Rotation = NewEntity.Rotation.ToQuat();
 	ExecuteOwnCommand(Editor,
 		"Object.SetProperty",
@@ -478,6 +472,37 @@ void FUiCommands::FocusSelection(FEditor& Editor)
 	{
 		Editor.ExecuteCommand("Viewport.Focus", FJsonValue());
 	}
+}
+
+void FUiCommands::PlaceAsset(FEditor& Editor,
+	const std::string& AssetPath,
+	const std::string& EntityName,
+	const FVector& Location,
+	const std::optional<FVector3f>& Normal)
+{
+	FJsonValue Arguments = FJsonValue::MakeObject();
+	Arguments.SetMember("Asset", AssetPath);
+	Arguments.SetMember("Location", TPropertyValueTraits<FVector>::ToJson(Location));
+	if (Normal.has_value())
+	{
+		Arguments.SetMember("Normal", TPropertyValueTraits<FVector3f>::ToJson(*Normal));
+	}
+
+	// The asset's file may be one that cannot be read, which only placing it finds: the editor logs why.
+	const FUserStep Step(Editor, std::format("Place {}", EntityName));
+	const FCommandResult Result = Editor.ExecuteCommand("Asset.Place", Arguments);
+	if (Result.HasSucceeded())
+	{
+		SetSelection(Editor, {Result.GetValue().FindMember("Id")->GetInteger()});
+	}
+}
+
+void FUiCommands::SetAssetReference(
+	FEditor& Editor, int64 ComponentId, std::string_view PropertyName, const std::string& AssetPath)
+{
+	const FUserStep Step(Editor, std::format("Set {}", FUiText::MakePropertyLabel(PropertyName)));
+	Editor.ExecuteCommand(
+		"Object.SetProperty", MakePropertyArguments(ComponentId, PropertyName, FJsonValue(AssetPath)));
 }
 
 void FUiCommands::AddComponent(FEditor& Editor, int64 EntityId, const std::string& ClassName)

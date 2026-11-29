@@ -162,9 +162,11 @@ struct FEditorUi::FImplementation
 	 */
 	bool LayOut(bool bForceContentRefresh, std::string& OutError)
 	{
-		// What the frame before asked for of the pictures of tiles, and of the packages of opened files, is kept.
+		// What the frame before asked for of the pictures of tiles, and of the packages of opened files, is kept. What
+		// letting go of a dragged tile would do is said anew in each frame.
 		Thumbnails.BeginFrame(Editor);
 		Content.BeginFrame();
+		Requests.ContentDrop.reset();
 
 		// One piece of work in each frame, before the content is read for the frame, which then has it, and before the
 		// status bar says how far the work has got: a file that was dropped on the Content Browser and waits to be
@@ -220,7 +222,8 @@ struct FEditorUi::FImplementation
 		Outliner.Draw(Frame);
 		const bool bViewportSucceeded = Viewport.Draw(Frame, Device, OutError);
 		// The Content Browser, in which nothing is typed for the scene, comes after the log, whose tab it is in
-		// front of in the default layout.
+		// front of in the default layout, and after the viewport, which says in the same frame what letting go of a
+		// tile that is dragged from it would do there (FUiRequests::ContentDrop).
 		OutputLog.Draw(Frame);
 		ContentBrowser.Draw(Frame);
 

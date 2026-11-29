@@ -3,9 +3,11 @@
 #include "CoreMinimal.h"
 
 #include "Commands/CommandResult.h"
+#include "Math/Vector.h"
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 class FEditor;
@@ -201,6 +203,26 @@ public:
 	 * cannot be added or a mesh that does not exist is a mistake there, and a fatal error.
 	 */
 	static void AddEntity(FEditor& Editor, const FUiNewEntity& NewEntity);
+
+	/**
+	 * Asset.Place: puts an asset down where a tile of the Content Browser was let go of on the viewport, resting on
+	 * the surface there where there is one, and selects what was placed. One step, named "Place" and what the entity
+	 * is called. A command that fails, as for a model that cannot be read, the editor logs, and what is selected stays.
+	 *
+	 * @param Normal Which way the surface faces, a unit long; nothing in the air.
+	 */
+	static void PlaceAsset(FEditor& Editor,
+		const std::string& AssetPath,
+		const std::string& EntityName,
+		const FVector& Location,
+		const std::optional<FVector3f>& Normal);
+
+	/**
+	 * Object.SetProperty: gives a component an asset, as letting go of a tile on what shows it does. One step, named
+	 * "Set" and the property's label, as the Details panel names the same change. What is selected stays.
+	 */
+	static void SetAssetReference(
+		FEditor& Editor, int64 ComponentId, std::string_view PropertyName, const std::string& AssetPath);
 
 	/** Viewport.Focus: brings the viewport's camera to where it sees the selected entities whole, if any are. */
 	static void FocusSelection(FEditor& Editor);

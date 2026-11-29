@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Ui/UiPlayAction.h"
+#include "Viewport/ViewportDrop.h"
 
 #include <optional>
 #include <string>
@@ -78,4 +79,11 @@ struct FUiRequests
 	 * another folder, and the user may be doing something else by then. It is taken away in the frame it is made in.
 	 */
 	std::optional<std::string> ImportedToSelect;
+
+	/**
+	 * What letting go of the tile that is dragged would do where the mouse is on the viewport's picture, for the
+	 * drag's tooltip: the viewport, which is laid out before the Content Browser, says it in every frame in which the
+	 * tile is over the picture. Forgotten at the start of every frame.
+	 */
+	std::optional<FViewportDrop> ContentDrop;
 };

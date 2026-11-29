@@ -32,6 +32,10 @@ struct FUiFrame;
  * has an orange line around it in the picture, and the gizmo on it (FViewportGizmo), whose handles the left button
  * drags to move, turn and size it.
  *
+ * A tile of the Content Browser that is let go of on the picture puts down what it is there (FViewportDrop, D-102):
+ * a model, a mesh or an environment is placed where the mouse is, resting on what is seen there, and selected, and a
+ * material is given to the mesh that is seen there. While a tile is held, the mouse steers, selects and drags nothing.
+ *
  * Over the top of the picture lies a toolbar (FViewportToolbar) that sets what the gizmo does, how fast the camera
  * flies and how the scene is shaded.
  */
@@ -103,6 +107,17 @@ private:
 	 */
 	void SelectClicked(
 		FUiFrame& Frame, const FVector2f& PictureCorner, const FVector2f& PictureSize, ENavigation Continued);
+
+	/**
+	 * Takes a tile of the Content Browser that is dragged over the picture, which is the item that was laid out last:
+	 * says what letting go of it where the mouse is would do, for the tooltip of the drag (FUiRequests::ContentDrop),
+	 * and does it if the left button has just come up there. Over the toolbar, which is a window of its own, nothing
+	 * is taken.
+	 *
+	 * @param PictureCorner Where the top left corner of the picture is on the surface, in pixels.
+	 * @param PictureSize The width and the height of the picture, in pixels.
+	 */
+	void TakeDraggedContent(FUiFrame& Frame, const FVector2f& PictureCorner, const FVector2f& PictureSize);
 
 	/** How the camera is being steered, as of the frame that was laid out last. */
 	ENavigation Navigation = ENavigation::None;

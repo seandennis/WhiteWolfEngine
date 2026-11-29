@@ -13,6 +13,7 @@
 #include "Viewport/GizmoMode.h"
 #include "Viewport/GizmoSettings.h"
 #include "Viewport/GizmoSpace.h"
+#include "Viewport/TestViewportCamera.h"
 #include "Viewport/ViewportCamera.h"
 
 #include <doctest/doctest.h>
@@ -43,16 +44,6 @@ namespace
 
 	/** How far a drag may be from what the numbers say and still be right, as a part of the whole. */
 	constexpr double DragTolerance = 0.01;
-
-	void LookFromFront(FEditorUiTest& Test)
-	{
-		FViewportCamera Camera = Test.Editor.GetViewportCamera();
-		Camera.Location = FVector(0.0, 0.0, 10.0);
-		Camera.Yaw = 0.0f;
-		Camera.Pitch = 0.0f;
-		Camera.FocusDistance = 10.0;
-		Test.Editor.SetViewportCamera(Camera);
-	}
 
 	/**
 	 * Returns how many metres a pixel of the viewport's picture is at what the camera looks at. The height of the
@@ -241,7 +232,7 @@ TEST_SUITE("FViewportGizmo")
 		CHECK(FindHandles(Test) == ToSize);
 
 		// From straight in front, the handles along Z cannot be used: Z points at the camera.
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		Test.Editor.GetScene().FindEntityById(Crate)->SetWorldLocation(FVector(0.0));
 		SetGizmo(Test, EGizmoMode::Translate);
 		const std::vector<std::string> FromFront = {"X", "Y", "XY"};
@@ -251,7 +242,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("The handles have the colours of their axes, and the one under the mouse is yellow")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Crate});
 		Test.DrawFrame();
@@ -279,7 +270,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("Dragging an arrow moves what is selected along the arrow's axis, as one step")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Crate});
 		Test.DrawFrame();
@@ -326,7 +317,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("Dragging a square moves what is selected in the square's plane")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Crate});
 		Test.DrawFrame();
@@ -345,7 +336,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("Dragging a ring turns what is selected around the ring's axis")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Crate});
 		SetGizmo(Test, EGizmoMode::Rotate);
@@ -377,7 +368,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("Dragging a box changes the size of what is selected along the box's axis, or along all three")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Crate});
 		SetGizmo(Test, EGizmoMode::Scale);
@@ -411,7 +402,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("The gizmo moves and turns things along the axes of the world, or along their own")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		// A quarter turn around Z: the crate's own X points up.
 		FTransform Upright;
@@ -445,7 +436,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("A ring turns a thing around the thing's own axis when the gizmo is set to its own axes")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		// A quarter turn around X: the crate's own Y points at the camera, where the world's Z does.
 		FTransform Tipped;
@@ -480,7 +471,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("Sizes are changed along a thing's own axes, whichever axes the gizmo is set to")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		FTransform Upright;
 		Upright.Rotation = glm::angleAxis(glm::radians(90.0f), AxisZ);
@@ -507,7 +498,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("What is below a turned and sized entity is moved in the world as the mouse says")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		WEntity* const Cart = Test.Editor.GetScene().CreateEntity("Cart");
 		REQUIRE(Cart != nullptr);
 		FTransform CartTransform;
@@ -552,7 +543,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("What is below a turned entity is turned around the axis of the world, as the mouse says")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		WEntity* const Cart = Test.Editor.GetScene().CreateEntity("Cart");
 		REQUIRE(Cart != nullptr);
 		// A quarter turn around X: a turn around Z after it is another turn than before it, so that the order in which
@@ -588,7 +579,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("Below an entity that is flat along an axis, a drag leaves where a thing is along that axis")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		WEntity* const Floor = Test.Editor.GetScene().CreateEntity("Floor");
 		REQUIRE(Floor != nullptr);
 		FTransform FloorTransform;
@@ -631,7 +622,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("Everything that is selected is dragged, and what is below something selected only with it")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Cart = AddEntity(Test, "Cart", FVector(-2.0, 1.0, 0.0));
 		const int64 Wheel =
 			AddEntity(Test, "Wheel", FVector(-2.0, 0.0, 0.0), Test.Editor.GetScene().FindEntityById(Cart));
@@ -661,7 +652,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("Things are turned around the place of the gizmo, in steps if the gizmo is set to steps")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Moon = AddEntity(Test, "Moon", FVector(-2.0, 0.0, 0.0));
 		const int64 Planet = AddEntity(Test, "Planet", FVector(0.0));
 		Test.Editor.SetSelection({Moon, Planet});
@@ -688,7 +679,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("Things are moved and sized in steps if the gizmo is set to steps")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Crate});
 		FGizmoSettings Settings;
@@ -721,7 +712,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("A press on a handle without a drag changes nothing, and is no click on what is behind the handle")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Crate});
 		Test.DrawFrame();
@@ -758,7 +749,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("A drag ends where the mouse is when the button comes up, also if it came there in that very frame")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Crate});
 		Test.DrawFrame();
@@ -780,7 +771,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("While it is not known where the mouse is, a drag stays what it was")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Crate});
 		SetGizmo(Test, EGizmoMode::Rotate);
@@ -810,7 +801,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("While a handle is dragged, the mouse steers no camera and stays a mouse")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Crate});
 		Test.DrawFrame();
@@ -836,7 +827,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("The buttons that steer the camera steer it on a handle too")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Crate});
 		Test.DrawFrame();
@@ -879,7 +870,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("With Alt held, a drag makes a copy of what is selected and moves the copy")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Crate});
 		Test.DrawFrame();
@@ -925,7 +916,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("Whether a drag is of copies is settled when the mouse takes hold, whatever Alt does after")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Crate});
 		Test.DrawFrame();
@@ -969,7 +960,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("A press with Alt that drags nowhere makes no copy")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Crate});
 		FGizmoSettings Settings;
@@ -998,7 +989,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("With Alt held, everything that is selected is copied, with what is below it")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Cart = AddEntity(Test, "Cart", FVector(-2.0, 1.0, 0.0));
 		const int64 Wheel =
 			AddEntity(Test, "Wheel", FVector(-2.0, 0.0, 0.0), Test.Editor.GetScene().FindEntityById(Cart));
@@ -1037,7 +1028,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("With Alt held, a ring turns a copy and a box sizes one")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Crate});
 		SetGizmo(Test, EGizmoMode::Rotate);
@@ -1069,7 +1060,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("Undoing in the middle of a drag of copies takes the copies away and ends the drag")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Crate});
 		Test.DrawFrame();
@@ -1098,7 +1089,7 @@ TEST_SUITE("FViewportGizmo")
 		"Undoing after a press with Alt, before anything is copied, ends the drag, and nothing is copied after it")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Crate});
 		Test.DrawFrame();
@@ -1138,7 +1129,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("Undoing in the middle of a drag ends the drag")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Crate});
 		Test.DrawFrame();
@@ -1169,7 +1160,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("Undoing in the middle of the first drag of a scene undoes what the drag has done")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 
 		// A scene as one that was opened is: with a crate in it, and nothing in its history to undo yet.
 		WScene* const Opened = NewObject<WScene>();
@@ -1202,7 +1193,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("Redoing in the middle of a drag does nothing, and the drag goes on")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Crate});
 		Test.DrawFrame();
@@ -1233,7 +1224,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("Undoing while a handle is held that has not moved, with nothing to undo, does nothing")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		WScene* const Opened = NewObject<WScene>();
 		WEntity* const CrateEntity = Opened->CreateEntity("Crate");
 		REQUIRE(CrateEntity != nullptr);
@@ -1256,7 +1247,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("A drag ends when what is selected is no longer what it was")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Barrel = AddEntity(Test, "Barrel", FVector(-2.0, 1.0, 0.0));
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		const FTransform BarrelBefore = GetTransform(Test, Barrel);
@@ -1302,7 +1293,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("A drag ends when one of the things that it moves is gone")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Barrel = AddEntity(Test, "Barrel", FVector(-2.0, 1.0, 0.0));
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Barrel, Crate});
@@ -1333,7 +1324,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("A drag ends when one of the things that it moves is given another parent")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		WEntity* const CartEntity = Test.Editor.GetScene().CreateEntity("Cart");
 		REQUIRE(CartEntity != nullptr);
 		FTransform CartTransform;
@@ -1376,7 +1367,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("A name that is typed in the outliner is given before a drag of the gizmo begins")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Crate});
 		Test.DrawFrame();
@@ -1407,7 +1398,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("A name that is typed in the outliner is given before a drag with Alt makes a copy")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Crate});
 		Test.DrawFrame();
@@ -1433,7 +1424,7 @@ TEST_SUITE("FViewportGizmo")
 	TEST_CASE("What is typed in the Details panel is a step of its own before a drag of the gizmo begins")
 	{
 		FEditorUiTest Test;
-		LookFromFront(Test);
+		LookFromFront(Test.Editor);
 		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
 		Test.Editor.SetSelection({Crate});
 		Test.DrawFrame();

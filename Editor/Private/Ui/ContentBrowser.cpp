@@ -16,6 +16,7 @@
 #include "Ui/ImportQueue.h"
 #include "Ui/UiAsset.h"
 #include "Ui/UiContent.h"
+#include "Ui/UiDraggedContent.h"
 #include "Ui/UiDroppedFiles.h"
 #include "Ui/UiFrame.h"
 #include "Ui/UiItems.h"
@@ -26,6 +27,8 @@
 #include "Ui/UiTextures.h"
 #include "Ui/UiTheme.h"
 #include "Ui/UiThumbnails.h"
+#include "Viewport/ViewportDrop.h"
+#include "Viewport/ViewportDropAction.h"
 
 #include <algorithm>
 #include <cmath>
@@ -880,6 +883,7 @@ void FContentBrowser::DrawTile(FUiFrame& Frame, const FTile& Tile)
 		}
 	}
 	Frame.Items.NameLastItem(ItemName);
+	const bool bIsDragged = DragTile(Frame, Tile);
 	// Only a tile in sight asks for its picture: the others would have pictures made that nobody sees.
 	FUiThumbnails::FFound Picture;
 	if (HasPicture(Tile.Kind) && ImGui::IsItemVisible())
@@ -896,7 +900,8 @@ void FContentBrowser::DrawTile(FUiFrame& Frame, const FTile& Tile)
 		TakeDropOnItem(Frame, Tile.Path);
 	}
 
-	if (ImGui::BeginItemTooltip())
+	// A tile that is dragged has the tooltip of the drag by the mouse instead of its own.
+	if (!bIsDragged && ImGui::BeginItemTooltip())
 	{
 		ImGui::TextUnformatted(Tile.WholeName.c_str());
 		Frame.Items.NameLastItem(ItemName + "/Tooltip");
@@ -983,6 +988,44 @@ void FContentBrowser::DrawTile(FUiFrame& Frame, const FTile& Tile)
 		Frame.Items.NamePart(ItemName + "/Unsaved", Mark);
 	}
 	ImGui::PopID();
+}
+
+bool FContentBrowser::DragTile(FUiFrame& Frame, const FTile& Tile)
+{
+	// The library drags only the item that holds the mouse, and takes every key for it from the moment it is asked to:
+	// asked before the mouse has gone the distance of a drag, it would take the key of a shortcut that a click on a
+	// tile ends with (D-070).
+	const bool bMayBeDragged = Tile.Kind.has_value() && ImGui::IsMouseDragging(ImGuiMouseButton_Left);
+	if (!bMayBeDragged ||
+		!ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoHoldToOpenOthers | ImGuiDragDropFlags_PayloadAutoExpire))
+	{
+		return false;
+	}
+	SelectedPath = Tile.Path;
+	FUiDraggedContent{*Tile.Kind, Tile.Path}.SetAsPayload();
+
+	ImGui::TextUnformatted(Tile.WholeName.c_str());
+	Frame.Items.NameLastItem(ItemPrefix + "/Drag");
+	ImGui::TextDisabled("%s", GetKindWord(Tile.Kind));
+	if (Frame.Requests.ContentDrop.has_value())
+	{
+		const FViewportDrop& Drop = *Frame.Requests.ContentDrop;
+		const bool bIsRefused = Drop.Action == EViewportDropAction::None;
+		ImGui::PushTextWrapPos(ImGui::GetFontSize() * TooltipWidth);
+		if (bIsRefused)
+		{
+			ImGui::PushStyleColor(ImGuiCol_Text, ToImColor(FUiTheme::GetWarningColor()));
+		}
+		ImGui::TextUnformatted(Drop.Sentence.c_str());
+		Frame.Items.NameLastItem(ItemPrefix + (bIsRefused ? "/Drag/Refused" : "/Drag/Drop"));
+		if (bIsRefused)
+		{
+			ImGui::PopStyleColor();
+		}
+		ImGui::PopTextWrapPos();
+	}
+	ImGui::EndDragDropSource();
+	return true;
 }
 
 void FContentBrowser::CarryOut(FUiFrame& Frame)

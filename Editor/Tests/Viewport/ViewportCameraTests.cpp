@@ -1,5 +1,9 @@
 #include "Viewport/ViewportCamera.h"
 
+#include "Math/Ray.h"
+#include "Math/Vector.h"
+#include "TestSupport/ScopedLogCapture.h"
+
 #include <doctest/doctest.h>
 #include <glm/geometric.hpp>
 #include <glm/trigonometric.hpp>
@@ -491,5 +495,50 @@ TEST_SUITE("FViewportCamera")
 		CHECK_FALSE(Camera.IsValid());
 		Camera.FlySpeed = FViewportCamera::MaxFlySpeed;
 		CHECK(Camera.IsValid());
+	}
+
+	TEST_CASE("The ray through the middle of a picture goes the way the camera looks, from its near plane")
+	{
+		FViewportCamera Camera;
+
+		const FRay Ray = Camera.GetPixelRay(FVector2f(100.0f, 50.0f), FVector2f(200.0f, 100.0f));
+
+		CHECK(IsSameDirection(Ray.Direction, Camera.GetForward()));
+		const FVector NearPlane = Camera.Location + FVector(Camera.GetForward()) * 0.1;
+		CHECK(IsSamePosition(Ray.Origin, NearPlane));
+	}
+
+	TEST_CASE(
+		"The ray through a corner of a picture is that of the corner of the view, whatever the size of the picture")
+	{
+		const FViewportCamera Camera = MakeLevelCamera();
+		// Sixty degrees from top to bottom, and twice as wide as high: the corners are tan 30 degrees up or down and
+		// twice that to the side, a metre ahead.
+		const float Up = std::tan(glm::radians(30.0f));
+		const FVector3f TopLeft = glm::normalize(FVector3f(-2.0f * Up, Up, -1.0f));
+		const FVector3f BottomRight = glm::normalize(FVector3f(2.0f * Up, -Up, -1.0f));
+
+		for (const float Scale : {1.0f, 2.0f, 0.5f})
+		{
+			const FVector2f PictureSize(200.0f * Scale, 100.0f * Scale);
+			CHECK(IsSameDirection(Camera.GetPixelRay(FVector2f(0.0f), PictureSize).Direction, TopLeft));
+			CHECK(IsSameDirection(Camera.GetPixelRay(PictureSize, PictureSize).Direction, BottomRight));
+		}
+	}
+
+	TEST_CASE("A ray through a picture that is not at least a pixel either way is a fatal error")
+	{
+		const FScopedLogCapture Capture;
+		const FViewportCamera Camera;
+
+		for (const FVector2f PictureSize : {FVector2f(200.0f, 0.0f),
+				 FVector2f(0.0f, 100.0f),
+				 FVector2f(-200.0f, 100.0f),
+				 FVector2f(200.0f, std::numeric_limits<float>::quiet_NaN())})
+		{
+			CAPTURE(PictureSize.x);
+			CAPTURE(PictureSize.y);
+			CHECK_THROWS_AS(Camera.GetPixelRay(FVector2f(0.0f), PictureSize), FFatalErrorException);
+		}
 	}
 }

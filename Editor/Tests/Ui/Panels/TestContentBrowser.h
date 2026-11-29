@@ -9,6 +9,7 @@
 #include "Logging/LogMessage.h"
 #include "Math/Color.h"
 #include "Math/LinearColor.h"
+#include "Math/Vector.h"
 #include "Rendering/HdrImage.h"
 #include "Rendering/Image.h"
 #include "Rendering/ImageFile.h"
@@ -22,6 +23,7 @@
 #include <doctest/doctest.h>
 
 #include <filesystem>
+#include <format>
 #include <ostream>
 #include <string>
 #include <string_view>
@@ -58,6 +60,25 @@ inline FJsonValue RunCommand(FEditorUiTest& Test, std::string_view Name, std::st
 	INFO("Command ", std::string(Name), ": ", Result.GetError());
 	REQUIRE(Result.HasSucceeded());
 	return Result.GetValue();
+}
+
+/** Has the browser show the shapes that the engine has built in as its tiles: "ContentBrowser/Tile/Engine/Shapes#Cube".
+ */
+inline void ShowShapes(FEditorUiTest& Test)
+{
+	Test.Click("ContentBrowser/Tree/Engine");
+	Test.DoubleClick("ContentBrowser/Tile/Engine/Shapes");
+}
+
+/**
+ * Returns a place inside a docked panel of the default layout, a way below its tab, where the panel shows nothing that
+ * the few entities of a test would put there: somewhere to let go of a tile that is not the viewport.
+ */
+inline FVector2D FindEmptyPlaceIn(const FEditorUiTest& Test, std::string_view Title)
+{
+	constexpr double BelowTab = 150.0;
+	const FUiRectangle Tab = Test.RequireItem(std::format("Tab/{}", Title));
+	return FVector2D(Tab.GetCenter().x, static_cast<double>(Tab.Bottom) + BelowTab);
 }
 
 /** An editor with its user interface and a project, into whose content the test writes the files it needs. */
