@@ -148,6 +148,26 @@ TEST_SUITE("FSceneRayCast")
 		CHECK(Hit->Distance == doctest::Approx(29.0));
 	}
 
+	TEST_CASE("What a ray meets says which way the surface faces there: towards where the ray comes from")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		AddCube(*Scene.Get(), "Crate", FVector(0.0, 0.0, -20.0));
+
+		// From in front, the side of the crate that faces +Z; from its right, the one that faces +X.
+		const std::optional<FSceneRayHit> FromFront =
+			FSceneRayCast::FindFirstHit(*Scene.Get(), MakeRayAhead(FVector(0.5, 0.5, 10.0)));
+		FRay FromRight;
+		FromRight.Origin = FVector(10.0, 0.5, -20.5);
+		FromRight.Direction = FVector3f(-1.0f, 0.0f, 0.0f);
+		const std::optional<FSceneRayHit> FromSide = FSceneRayCast::FindFirstHit(*Scene.Get(), FromRight);
+
+		REQUIRE(FromFront.has_value());
+		CHECK(FromFront->Normal == FVector3f(0.0f, 0.0f, 1.0f));
+		REQUIRE(FromSide.has_value());
+		CHECK(FromSide->Normal == FVector3f(1.0f, 0.0f, 0.0f));
+	}
+
 	TEST_CASE("An entity with several meshes is met at the nearest of them")
 	{
 		const FScopedSceneTest SceneTest;

@@ -1,6 +1,9 @@
 #include "Rendering/StaticMesh.h"
 
 #include "Math/Intersection.h"
+#include "Math/Vector.h"
+
+#include <glm/geometric.hpp>
 
 #include <cmath>
 #include <cstddef>
@@ -108,7 +111,8 @@ const FBox3f& WStaticMesh::GetBounds() const
 	return Bounds;
 }
 
-std::optional<float> WStaticMesh::IntersectRay(const FVector3f& Origin, const FVector3f& Direction) const
+std::optional<float> WStaticMesh::IntersectRay(
+	const FVector3f& Origin, const FVector3f& Direction, FVector3f* OutNormal) const
 {
 	std::optional<float> Nearest;
 	// Most rays miss most meshes, which the box of a mesh says without a look at its triangles.
@@ -117,6 +121,7 @@ std::optional<float> WStaticMesh::IntersectRay(const FVector3f& Origin, const FV
 		return Nearest;
 	}
 
+	std::size_t NearestCorner = 0;
 	for (std::size_t Corner = 0; Corner + 2 < Indices.size(); Corner += 3)
 	{
 		const std::optional<float> Distance = FIntersection::RayTriangle(Origin,
@@ -127,7 +132,22 @@ std::optional<float> WStaticMesh::IntersectRay(const FVector3f& Origin, const FV
 		if (Distance.has_value() && (!Nearest.has_value() || *Distance < *Nearest))
 		{
 			Nearest = Distance;
+			NearestCorner = Corner;
 		}
+	}
+
+	if (Nearest.has_value() && OutNormal != nullptr)
+	{
+		// The corners of a front run counter-clockwise as it is seen, so that the cross product of two of its sides
+		// points at whoever sees it. In double precision the products of the corners' coordinates are exact, so the
+		// cross product is nothing only for corners that are exactly in a line: a triangle without an area, which the
+		// rounding of a test in single precision can still let a ray meet, faces no way, and is taken to face the ray.
+		const glm::dvec3 First(Vertices[Indices[NearestCorner]].Position);
+		const glm::dvec3 Second(Vertices[Indices[NearestCorner + 1]].Position);
+		const glm::dvec3 Third(Vertices[Indices[NearestCorner + 2]].Position);
+		const glm::dvec3 Across = glm::cross(Second - First, Third - First);
+		const double Length = glm::length(Across);
+		*OutNormal = Length > 0.0 ? FVector3f(Across / Length) : glm::normalize(-Direction);
 	}
 	return Nearest;
 }

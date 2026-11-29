@@ -46,6 +46,19 @@ struct FTransform
 	ENGINE_API FVector3f InverseTransformVector(const FVector3f& Vector) const;
 
 	/**
+	 * Maps which way a surface faces, its normal, from local space to parent space, at unit length. It is turned as a
+	 * position is and divided by the scale, as the face of something stretched along an axis leans away from that
+	 * axis: the inverse transpose of what the transform does. A scale below zero along an axis mirrors the normal with
+	 * the surface, so that it still faces the side the surface's front is on.
+	 *
+	 * Calling it on a transform that is not invertible (IsInvertible) is a fatal error: such a transform flattens a
+	 * surface, which then faces no way.
+	 *
+	 * @param Normal The normal in local space, of any length but zero.
+	 */
+	ENGINE_API FVector3f TransformNormal(const FVector3f& Normal) const;
+
+	/**
 	 * Returns true if what this transform does can be undone: no component of its scale is zero, or so close to
 	 * zero that it cannot be divided by. InverseTransformPosition and InverseTransformVector then give back what
 	 * went into the transform, and otherwise flatten it.

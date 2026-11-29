@@ -67,10 +67,13 @@ public:
 	 *
 	 * @param Origin Where the ray begins.
 	 * @param Direction Which way it goes; any length but zero.
+	 * @param OutNormal If not null, receives which way the front of the triangle that the ray meets first faces, in
+	 * the mesh's own space and of unit length: towards where the ray comes from. Unchanged if it meets none.
 	 * @return The multiple of Direction that leads from Origin to the nearest point where the ray meets the mesh,
 	 * or nothing if it meets none of its triangles (FIntersection::RayTriangle).
 	 */
-	std::optional<float> IntersectRay(const FVector3f& Origin, const FVector3f& Direction) const;
+	std::optional<float> IntersectRay(
+		const FVector3f& Origin, const FVector3f& Direction, FVector3f* OutNormal = nullptr) const;
 
 	/**
 	 * Returns a number that identifies the geometry the mesh has now. It changes every time SetGeometry succeeds

@@ -1,5 +1,9 @@
 #include "Math/Transform.h"
 
+#include "Core/Assert.h"
+
+#include <glm/geometric.hpp>
+
 #include <cmath>
 
 namespace
@@ -36,6 +40,17 @@ FVector FTransform::InverseTransformPosition(const FVector& Position) const
 FVector3f FTransform::InverseTransformVector(const FVector3f& Vector) const
 {
 	return GetSafeScaleReciprocal(Scale) * (glm::conjugate(Rotation) * Vector);
+}
+
+FVector3f FTransform::TransformNormal(const FVector3f& Normal) const
+{
+	WW_CHECKF(IsInvertible(),
+		"A transform that flattens space along an axis turns no normal: its scale is ({}, {}, {})",
+		Scale.x,
+		Scale.y,
+		Scale.z);
+	// The inverse transpose of a rotation is the rotation itself, and that of a scale its reciprocal.
+	return glm::normalize(Rotation * (Normal / Scale));
 }
 
 bool FTransform::IsInvertible() const

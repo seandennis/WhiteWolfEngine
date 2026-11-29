@@ -255,6 +255,47 @@ TEST_SUITE("WStaticMeshComponent")
 		CHECK(*Distance == doctest::Approx(5.0));
 	}
 
+	TEST_CASE("A ray says which way the mesh faces where it meets it, as the entity turns and mirrors it")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		WEntity* const Entity = Scene->CreateEntity("Ramp");
+		WStaticMeshComponent* const Component = Entity->AddComponent<WStaticMeshComponent>();
+		// A floor of a metre, which faces up.
+		Component->Mesh = FMeshShapes::CreatePlane(1.0f, 1.0f);
+		const FVector3f Down(0.0f, -1.0f, 0.0f);
+		FVector3f Normal(0.0f);
+		REQUIRE(Component->IntersectRay(MakeRay(FVector(0.0, 5.0, 0.0), Down), &Normal).has_value());
+		CHECK(Normal.x == doctest::Approx(0.0f));
+		CHECK(Normal.y == doctest::Approx(1.0f));
+		CHECK(Normal.z == doctest::Approx(0.0f));
+
+		// Tilted by an eighth of a turn around Z, it faces up and towards -X.
+		FTransform Transform;
+		Transform.Rotation = glm::angleAxis(glm::radians(45.0f), FVector3f(0.0f, 0.0f, 1.0f));
+		Entity->SetRelativeTransform(Transform);
+		REQUIRE(Component->IntersectRay(MakeRay(FVector(0.0, 5.0, 0.0), Down), &Normal).has_value());
+		CHECK(Normal.x == doctest::Approx(-0.70710678f));
+		CHECK(Normal.y == doctest::Approx(0.70710678f));
+		CHECK(Normal.z == doctest::Approx(0.0f));
+
+		// Mirrored from top to bottom, it is met from below, and faces down.
+		Transform = FTransform();
+		Transform.Scale = FVector3f(1.0f, -1.0f, 1.0f);
+		Entity->SetRelativeTransform(Transform);
+		REQUIRE(Component->IntersectRay(MakeRay(FVector(0.0, -5.0, 0.0), FVector3f(0.0f, 1.0f, 0.0f)), &Normal)
+					.has_value());
+		CHECK(Normal.x == doctest::Approx(0.0f));
+		CHECK(Normal.y == doctest::Approx(-1.0f));
+		CHECK(Normal.z == doctest::Approx(0.0f));
+
+		// What is missed leaves the normal alone.
+		Normal = FVector3f(7.0f);
+		CHECK_FALSE(Component->IntersectRay(MakeRay(FVector(5.0, -5.0, 0.0), FVector3f(0.0f, 1.0f, 0.0f)), &Normal)
+						.has_value());
+		CHECK(Normal == FVector3f(7.0f));
+	}
+
 	TEST_CASE("A component that shows nothing is met by nothing")
 	{
 		const FScopedSceneTest SceneTest;

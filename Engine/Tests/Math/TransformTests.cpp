@@ -1,6 +1,9 @@
 #include "Math/Transform.h"
 
+#include "TestSupport/ScopedLogCapture.h"
+
 #include <doctest/doctest.h>
+#include <glm/geometric.hpp>
 
 #include <cmath>
 #include <initializer_list>
@@ -352,5 +355,63 @@ TEST_SUITE("FTransform")
 		// So close to zero that dividing by it would give nothing of use.
 		Transform.Scale = FVector3f(1.0f, 1.0e-9f, 1.0f);
 		CHECK_FALSE(Transform.IsInvertible());
+	}
+
+	TEST_CASE("A normal is turned with the transform, leans as its surface is stretched, and is a unit long")
+	{
+		FTransform Transform;
+		CheckNearlyEqual(
+			Transform.TransformNormal(FVector3f(0.0f, 0.0f, 5.0f)), FVector3f(0.0f, 0.0f, 1.0f), RotationTolerance);
+
+		// A quarter turn around the up axis takes the front of something to its right.
+		Transform.Rotation = MakeRotation(90.0f, FVector3f(0.0f, 1.0f, 0.0f));
+		CheckNearlyEqual(
+			Transform.TransformNormal(FVector3f(0.0f, 0.0f, 1.0f)), FVector3f(1.0f, 0.0f, 0.0f), RotationTolerance);
+
+		// A slope of 45 degrees, x + y = 0, stretched to twice its width along X is x / 2 + y = 0: gentler, with a
+		// normal that leans towards up.
+		Transform = FTransform();
+		Transform.Scale = FVector3f(2.0f, 1.0f, 1.0f);
+		CheckNearlyEqual(Transform.TransformNormal(FVector3f(1.0f, 1.0f, 0.0f)),
+			glm::normalize(FVector3f(0.5f, 1.0f, 0.0f)),
+			RotationTolerance);
+	}
+
+	TEST_CASE("A normal stays square to its surface through every transform, and is mirrored with it")
+	{
+		// Two directions along a surface, and the normal that is square to both.
+		const FVector3f Along(1.0f, 2.0f, -1.0f);
+		const FVector3f Across(0.0f, 1.0f, 2.0f);
+		const FVector3f Normal = glm::cross(Along, Across);
+		FTransform Mirrored = MakeNonUniformTransform();
+		Mirrored.Scale.y = -Mirrored.Scale.y;
+		for (const FTransform& Transform : {MakeUniformTransform(), MakeNonUniformTransform(), Mirrored})
+		{
+			const FVector Origin = Transform.TransformPosition(FVector(0.0));
+			const FVector3f TransformedAlong = FVector3f(Transform.TransformPosition(FVector(Along)) - Origin);
+			const FVector3f TransformedAcross = FVector3f(Transform.TransformPosition(FVector(Across)) - Origin);
+			const FVector3f TransformedNormal = Transform.TransformNormal(Normal);
+
+			CHECK(glm::length(TransformedNormal) == doctest::Approx(1.0f));
+			CHECK(
+				glm::dot(TransformedNormal, glm::normalize(TransformedAlong)) == doctest::Approx(0.0f).epsilon(1.0e-5));
+			CHECK(glm::dot(TransformedNormal, glm::normalize(TransformedAcross)) ==
+				doctest::Approx(0.0f).epsilon(1.0e-5));
+			// The front stays on the side that it was on: the normal is on the side of the cross product of the two
+			// directions in their order, which a mirror turns around, as it turns the winding of a front.
+			const FVector3f Side = glm::cross(TransformedAlong, TransformedAcross);
+			const bool bIsMirrored = Transform.Scale.x * Transform.Scale.y * Transform.Scale.z < 0.0f;
+			CHECK((glm::dot(TransformedNormal, Side) < 0.0f) == bIsMirrored);
+		}
+	}
+
+	TEST_CASE("Turning a normal with a transform that flattens space is a fatal error")
+	{
+		const FScopedLogCapture Capture;
+		FTransform Transform;
+		Transform.Scale = FVector3f(1.0f, 0.0f, 1.0f);
+
+		CHECK_THROWS_AS(
+			static_cast<void>(Transform.TransformNormal(FVector3f(0.0f, 1.0f, 0.0f))), FFatalErrorException);
 	}
 }

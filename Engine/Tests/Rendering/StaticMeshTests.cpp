@@ -5,6 +5,7 @@
 #include "Rendering/MeshShapes.h"
 
 #include <doctest/doctest.h>
+#include <glm/geometric.hpp>
 
 #include <initializer_list>
 #include <limits>
@@ -239,6 +240,60 @@ TEST_SUITE("WStaticMesh")
 			Box->IntersectRay(FVector3f(0.3f, -0.2f, 5.0f), FVector3f(0.0f, 0.0f, -1.0f));
 		REQUIRE(Distance.has_value());
 		CHECK(*Distance == doctest::Approx(4.0f));
+	}
+
+	TEST_CASE("A ray says which way the front that it meets first faces, and leaves that alone if it meets none")
+	{
+		const FScopedObjectTest ObjectTest;
+		const FVector3f Normal(0.0f, 0.0f, 1.0f);
+		// A sheet at the height 0 that faces +Z, and above it a slope that faces up and towards +Y, the slope last.
+		std::vector<FStaticMeshVertex> Vertices = MakeTriangleVertices();
+		Vertices.push_back({FVector3f(0.0f, 0.0f, 2.0f), Normal});
+		Vertices.push_back({FVector3f(1.0f, 0.0f, 2.0f), Normal});
+		Vertices.push_back({FVector3f(0.0f, 1.0f, 1.0f), Normal});
+		WStaticMesh* const Mesh = NewObject<WStaticMesh>();
+		std::string Error;
+		REQUIRE(Mesh->SetGeometry(Vertices, {0, 1, 2, 3, 4, 5}, Error));
+		FVector3f Faced(0.0f);
+
+		// Straight down, the slope is met first, where it faces between up and +Y.
+		REQUIRE(Mesh->IntersectRay(FVector3f(0.25f, 0.25f, 5.0f), FVector3f(0.0f, 0.0f, -1.0f), &Faced).has_value());
+		CHECK(Faced.x == doctest::Approx(0.0f));
+		CHECK(Faced.y == doctest::Approx(0.70710678f));
+		CHECK(Faced.z == doctest::Approx(0.70710678f));
+
+		// Beside the slope, the sheet is met, which faces up whichever way the ray comes at it.
+		REQUIRE(Mesh->IntersectRay(FVector3f(0.25f, -1.0f, 5.0f), FVector3f(0.0f, 1.25f, -5.0f), &Faced).has_value());
+		CHECK(Faced == Normal);
+
+		// Through the box around the mesh, and beside both triangles.
+		Faced = FVector3f(7.0f);
+		CHECK_FALSE(Mesh->IntersectRay(FVector3f(0.9f, 0.9f, 5.0f), FVector3f(0.0f, 0.0f, -1.0f), &Faced).has_value());
+		CHECK(Faced == FVector3f(7.0f));
+	}
+
+	TEST_CASE("A triangle without an area that rounding lets a ray meet is taken to face the ray")
+	{
+		const FScopedObjectTest ObjectTest;
+		// The corners are exactly in a line, the third twice as far from the first as the second. In single precision
+		// FIntersection::RayTriangle lets this ray meet them all the same, as rounding puts its determinant just above
+		// nothing. The numbers were found by trying, and are the same wherever floats are those of IEEE 754.
+		const FVector3f Normal(0.0f, 0.0f, 1.0f);
+		const FVector3f Second(0x1.99999ap-4f, 0x1.333334p-2f, 0x1.1eb852p-3f);
+		WStaticMesh* const Mesh = NewObject<WStaticMesh>();
+		std::string Error;
+		REQUIRE(Mesh->SetGeometry(
+			{{FVector3f(0.0f), Normal}, {Second, Normal}, {Second + Second, Normal}}, {0, 1, 2}, Error));
+		const FVector3f Direction(0x1.0a3d7p-2f, -0x1.ae147ap-2f, -1.0f);
+		const FVector3f Origin(-0x1.266666p+0f, 0x1.466666p+1f, 0x1.4d70a4p+2f);
+		FVector3f Faced(0.0f);
+
+		REQUIRE(Mesh->IntersectRay(Origin, Direction, &Faced).has_value());
+
+		const FVector3f Backwards = glm::normalize(-Direction);
+		CHECK(Faced.x == doctest::Approx(Backwards.x));
+		CHECK(Faced.y == doctest::Approx(Backwards.y));
+		CHECK(Faced.z == doctest::Approx(Backwards.z));
 	}
 
 	TEST_CASE("A mesh without geometry is met by nothing")

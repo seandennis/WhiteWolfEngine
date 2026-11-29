@@ -35,7 +35,7 @@ FBox WStaticMeshComponent::GetWorldBounds() const
 	return WorldBounds;
 }
 
-std::optional<double> WStaticMeshComponent::IntersectRay(const FRay& Ray) const
+std::optional<double> WStaticMeshComponent::IntersectRay(const FRay& Ray, FVector3f* OutNormal) const
 {
 	// A mesh that has been destroyed is no longer drawn, though it is there until it is collected.
 	const WStaticMesh* const ShownMesh = Mesh.Get();
@@ -58,10 +58,17 @@ std::optional<double> WStaticMeshComponent::IntersectRay(const FRay& Ray) const
 	// of the mesh is that many metres along the ray.
 	const FVector3f LocalOrigin = FVector3f(WorldTransform.InverseTransformPosition(Ray.Origin));
 	const FVector3f LocalDirection = WorldTransform.InverseTransformVector(Ray.Direction);
-	const std::optional<float> Distance = ShownMesh->IntersectRay(LocalOrigin, LocalDirection);
+	FVector3f LocalNormal(0.0f);
+	const std::optional<float> Distance =
+		ShownMesh->IntersectRay(LocalOrigin, LocalDirection, OutNormal != nullptr ? &LocalNormal : nullptr);
 	if (!Distance.has_value())
 	{
 		return std::nullopt;
+	}
+	// The way back from the mesh's space to the world, for which way the surface faces.
+	if (OutNormal != nullptr)
+	{
+		*OutNormal = WorldTransform.TransformNormal(LocalNormal);
 	}
 	return static_cast<double>(*Distance);
 }
