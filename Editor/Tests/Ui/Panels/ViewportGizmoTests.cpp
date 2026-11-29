@@ -549,6 +549,42 @@ TEST_SUITE("FViewportGizmo")
 		CHECK(GetTransform(Test, CartId) == CartTransform);
 	}
 
+	TEST_CASE("What is below a turned entity is turned around the axis of the world, as the mouse says")
+	{
+		FEditorUiTest Test;
+		LookFromFront(Test);
+		WEntity* const Cart = Test.Editor.GetScene().CreateEntity("Cart");
+		REQUIRE(Cart != nullptr);
+		// A quarter turn around X: a turn around Z after it is another turn than before it, so that the order in which
+		// the turns are put together shows.
+		FTransform CartTransform;
+		CartTransform.Rotation = glm::angleAxis(glm::radians(90.0f), FVector3f(1.0f, 0.0f, 0.0f));
+		Cart->SetRelativeTransform(CartTransform);
+		const int64 CartId = Cart->GetId();
+		WEntity* const WheelEntity = Test.Editor.GetScene().CreateEntity("Wheel", Cart);
+		REQUIRE(WheelEntity != nullptr);
+		FTransform WheelTransform;
+		WheelTransform.Rotation = glm::angleAxis(glm::radians(30.0f), AxisZ);
+		WheelEntity->SetRelativeTransform(WheelTransform);
+		const int64 Wheel = WheelEntity->GetId();
+		Test.Editor.SetSelection({Wheel});
+		SetGizmo(Test, EGizmoMode::Rotate, EGizmoSpace::World);
+		const double AxisLength = GetAxisLength(Test);
+		const FQuat WorldBefore = GetEntity(Test, Wheel).GetWorldTransform().Rotation;
+
+		// The ring around the world's Z is seen squarely, and dragged counter-clockwise from its upper right.
+		Test.DragBy(Handle("Z"), FVector2D(-30.0, -30.0));
+
+		const float Turn = static_cast<float>(std::sqrt(1800.0) / AxisLength);
+		const FQuat Expected = glm::angleAxis(Turn, AxisZ) * WorldBefore;
+		const FQuat WorldAfter = GetEntity(Test, Wheel).GetWorldTransform().Rotation;
+		CHECK(std::abs(glm::dot(WorldAfter, Expected)) > 0.9999f);
+		// The wheel turns where it is, and the cart not at all.
+		CHECK(glm::length(GetEntity(Test, Wheel).GetWorldLocation()) < 1.0e-9);
+		CHECK(GetTransform(Test, CartId) == CartTransform);
+		CHECK(GetLastStepName(Test) == "Rotate");
+	}
+
 	TEST_CASE("Below an entity that is flat along an axis, a drag leaves where a thing is along that axis")
 	{
 		FEditorUiTest Test;
@@ -883,6 +919,50 @@ TEST_SUITE("FViewportGizmo")
 		Test.PressKey(EKey::Y, {EKey::LeftControl});
 		REQUIRE(Test.Editor.GetScene().GetAllEntities().size() == 2);
 		CHECK(GetTransform(Test, Copy) == CopyTransform);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("Whether a drag is of copies is settled when the mouse takes hold, whatever Alt does after")
+	{
+		FEditorUiTest Test;
+		LookFromFront(Test);
+		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
+		Test.Editor.SetSelection({Crate});
+		Test.DrawFrame();
+
+		SUBCASE("Alt down when the mouse takes hold, and let go of before it moves: a copy is dragged")
+		{
+			Test.SetKeyDown(EKey::LeftAlt, true);
+			PressAt(Test, Test.RequireItem(Handle("X")).GetCenter(), EMouseButton::Left);
+			Test.SetKeyDown(EKey::LeftAlt, false);
+			MoveBy(Test, FVector2D(60.0, 0.0));
+			Release(Test, EMouseButton::Left);
+			Test.DrawFrames(3);
+
+			REQUIRE(Test.Editor.GetScene().GetAllEntities().size() == 2);
+			CHECK(GetTransform(Test, Crate) == FTransform());
+			const std::vector<int64> Selection = Test.Editor.GetSelection();
+			REQUIRE(Selection.size() == 1);
+			CHECK(Selection[0] != Crate);
+			CHECK(GetTransform(Test, Selection[0]).Location.x > 0.1);
+			CHECK(GetLastStepName(Test) == "Duplicate");
+		}
+		SUBCASE("Alt down only after the mouse has taken hold: the thing itself is dragged")
+		{
+			PressAt(Test, Test.RequireItem(Handle("X")).GetCenter(), EMouseButton::Left);
+			Test.SetKeyDown(EKey::LeftAlt, true);
+			MoveBy(Test, FVector2D(60.0, 0.0));
+			Release(Test, EMouseButton::Left);
+			Test.SetKeyDown(EKey::LeftAlt, false);
+			Test.DrawFrames(3);
+
+			CHECK(Test.Editor.GetScene().GetAllEntities().size() == 1);
+			CHECK(GetTransform(Test, Crate).Location.x > 0.1);
+			CHECK(Test.Editor.GetSelection() == std::vector<int64>{Crate});
+			CHECK(GetLastStepName(Test) == "Move");
+			CHECK(CountSteps(Test, "Duplicate") == 0);
+		}
+		CHECK_FALSE(Test.Editor.IsStepOpen());
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
