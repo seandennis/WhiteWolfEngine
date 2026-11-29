@@ -54,8 +54,9 @@ public:
 	 * @param Arguments A JSON object with one member per argument, named after the parameter. JSON null stands for
 	 * no arguments.
 	 * @return What the command returned. A failure, with nothing done, if there is no command of that name or the
-	 * arguments do not fit its parameters: one is missing, has the wrong type, has no parameter, or is a string that
-	 * is not UTF-8, which code can give without JSON (D-099).
+	 * arguments do not fit its parameters: one is missing, has the wrong type, has no parameter, or is the argument of
+	 * a String parameter and not UTF-8, which code can give without JSON (D-099). The strings inside the argument of a
+	 * Json parameter are not looked at.
 	 */
 	EDITOR_API FCommandResult Execute(FEditor& Editor, std::string_view Name, const FJsonValue& Arguments) const;
 

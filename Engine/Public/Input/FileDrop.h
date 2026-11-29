@@ -11,7 +11,11 @@
 /** Files that were dropped on a window together, from another program, and where. */
 struct FFileDrop
 {
-	/** The files and folders, each its whole path in UTF-8, in the order the system gave them; never none. */
+	/**
+	 * The files and folders, each its whole path in UTF-8, in the order the system gave them; never none. A name that
+	 * no text can hold, with half of a surrogate pair in it on Windows, comes already mended by the window system, with
+	 * U+FFFD in the place of the half, and so names another file (D-099).
+	 */
 	std::vector<std::string> Paths;
 
 	/**
