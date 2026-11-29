@@ -1,0 +1,509 @@
+#include "Assets/AssetManager.h"
+#include "Commands/CommandResult.h"
+#include "Commands/TestAssetCommands.h"
+#include "Editor.h"
+#include "History/UndoHistory.h"
+#include "Json/JsonValue.h"
+#include "Math/Transform.h"
+#include "Math/Vector.h"
+#include "Object/ObjectGlobals.h"
+#include "Rendering/EnvironmentMap.h"
+#include "Rendering/Material.h"
+#include "Rendering/SkyLightComponent.h"
+#include "Rendering/StaticMesh.h"
+#include "Rendering/StaticMeshComponent.h"
+#include "Rendering/TestGltfFiles.h"
+#include "Rendering/Texture.h"
+#include "Scene/Entity.h"
+#include "Scene/Scene.h"
+#include "TestEditorObjects.h"
+
+#include <doctest/doctest.h>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/trigonometric.hpp>
+
+#include <format>
+#include <optional>
+#include <ostream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace
+{
+	/** Gives Asset.Place, which the test expects to succeed, and returns the entity that it made. */
+	const WEntity& Place(FAssetCommandTest& Test, std::string_view ArgumentText)
+	{
+		const FCommandResult Result = Test.Execute("Asset.Place", ArgumentText);
+		INFO("Arguments: ", std::string(ArgumentText));
+		INFO("Error: ", Result.GetError());
+		REQUIRE(Result.HasSucceeded());
+		const FJsonValue* const Id = Result.GetValue().FindMember("Id");
+		REQUIRE(Id != nullptr);
+		const WEntity* const Entity = Test.Editor.GetScene().FindEntityById(Id->GetInteger());
+		REQUIRE(Entity != nullptr);
+		return *Entity;
+	}
+
+	/** Checks that two places are the same to well within a millimetre. */
+	void CheckNear(const FVector& Actual, const FVector& Expected)
+	{
+		CHECK(Actual.x == doctest::Approx(Expected.x).epsilon(1.0e-9));
+		CHECK(Actual.y == doctest::Approx(Expected.y).epsilon(1.0e-9));
+		CHECK(Actual.z == doctest::Approx(Expected.z).epsilon(1.0e-9));
+	}
+
+	/** Returns the only static mesh component of an entity. */
+	const WStaticMeshComponent& GetMeshComponent(const WEntity& Entity)
+	{
+		const WStaticMeshComponent* const Component = Entity.FindComponent<WStaticMeshComponent>();
+		REQUIRE(Component != nullptr);
+		return *Component;
+	}
+
+	/** Writes a model of the test square whose node is lifted along Y, which puts its box above its origin. */
+	std::filesystem::path WriteLiftedSquare(const FAssetCommandTest& Test, const std::string& Name)
+	{
+		FTestGltf Gltf;
+		Gltf.Nodes = R"([{"name": "Square", "mesh": 0, "translation": [0, 0.5, 0]}])";
+		return Test.WriteText(Name, Gltf.BuildWithEmbeddedBuffer(MakeTestSquareBuffer()));
+	}
+
+	/** Writes a model of a lamp alone, which shows nothing. */
+	std::filesystem::path WriteLamp(const FAssetCommandTest& Test, const std::string& Name)
+	{
+		FTestGltf Gltf;
+		Gltf.Nodes = R"([{"name": "Lamp", "extensions": {"KHR_lights_punctual": {"light": 0}}}])";
+		Gltf.More = R"("extensionsUsed": ["KHR_lights_punctual"],
+			"extensions": {"KHR_lights_punctual": {"lights": [{"type": "point", "intensity": 800}]}}, )";
+		return Test.WriteText(Name, Gltf.BuildWithEmbeddedBuffer(MakeTestSquareBuffer()));
+	}
+}
+
+TEST_SUITE("Asset commands for placing")
+{
+	TEST_CASE("Asset.Place puts a model into the scene, with its meshes and materials")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteSquare("Square.gltf"), "Models").HasSucceeded());
+
+		const FCommandResult Result = Test.Execute("Asset.Place", R"({"Asset": "Models/Square.gltf"})");
+
+		INFO("Error: ", Result.GetError());
+		REQUIRE(Result.HasSucceeded());
+		CHECK(WriteTestJson(Result.GetValue()) == R"({"Id":1,"Warnings":[]})");
+		const WEntity* const Root = Test.Editor.GetScene().FindEntityById(1);
+		REQUIRE(Root != nullptr);
+		CHECK(Root->GetName() == "Square");
+		CHECK(Root->GetParent() == nullptr);
+		const std::vector<WStaticMeshComponent*> Components =
+			Test.Editor.GetScene().GetComponents<WStaticMeshComponent>();
+		REQUIRE(Components.size() == 1);
+		REQUIRE(Components[0]->Mesh != nullptr);
+		CHECK(Components[0]->Mesh->GetAssetPath() == "Models/Square.gltf#Meshes/0/Primitives/0");
+		REQUIRE(Components[0]->Material != nullptr);
+		CHECK(Components[0]->Material->GetAssetPath() == "Models/Square.gltf#Materials/0");
+	}
+
+	TEST_CASE("Asset.Place attaches the model to the given entity, and can be undone")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteSquare("Square.gltf")).HasSucceeded());
+		REQUIRE(Test.Execute("Entity.Create", R"({"Name": "Room"})").HasSucceeded());
+
+		const FCommandResult Result = Test.Execute("Asset.Place", R"({"Asset": "Square.gltf", "Parent": 1})");
+
+		INFO("Error: ", Result.GetError());
+		REQUIRE(Result.HasSucceeded());
+		const WEntity* const Room = Test.Editor.GetScene().FindEntityById(1);
+		REQUIRE(Room != nullptr);
+		REQUIRE(Room->GetChildren().size() == 1);
+		CHECK(Room->GetChildren()[0]->GetName() == "Square");
+
+		const std::optional<std::string> Undone = Test.Editor.Undo();
+		REQUIRE(Undone.has_value());
+		CHECK(*Undone == "Asset.Place");
+		CHECK(Test.Editor.GetScene().GetAllEntities().size() == 1);
+		CHECK(Test.Editor.GetScene().GetComponents<WStaticMeshComponent>().empty());
+	}
+
+	TEST_CASE("A scene with a placed model is saved and opened again with the model")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteSquareWithExternalFiles("Square.gltf"), "Models").HasSucceeded());
+		REQUIRE(Test.Execute("Asset.Place", R"({"Asset": "Models/Square.gltf"})").HasSucceeded());
+		REQUIRE(Test.Execute("Scene.Save", R"({"Path": "Scenes/Level.json"})").HasSucceeded());
+		REQUIRE(Test.Execute("Scene.New").HasSucceeded());
+
+		const FCommandResult Opened = Test.Execute("Scene.Open", R"({"Path": "Scenes/Level.json"})");
+
+		INFO("Error: ", Opened.GetError());
+		REQUIRE(Opened.HasSucceeded());
+		CHECK(WriteTestJson(Opened.GetValue()) == R"({"Warnings":[]})");
+		const std::vector<WStaticMeshComponent*> Components =
+			Test.Editor.GetScene().GetComponents<WStaticMeshComponent>();
+		REQUIRE(Components.size() == 1);
+		REQUIRE(Components[0]->Mesh != nullptr);
+		CHECK(Components[0]->Mesh->GetTriangleCount() == 2);
+		REQUIRE(Components[0]->Material != nullptr);
+		REQUIRE(Components[0]->Material->BaseColorTexture != nullptr);
+		CHECK(Components[0]->Material->BaseColorTexture->GetAssetPath() == "Models/Square.gltf#Textures/0/Srgb");
+	}
+
+	TEST_CASE(
+		"Asset.Place puts a mesh of a model into the scene as one entity named after the model, without a material")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteSquare("Square.gltf"), "Models").HasSucceeded());
+
+		const WEntity& Placed = Place(Test, R"({"Asset": "Models/Square.gltf#Meshes/0/Primitives/0"})");
+
+		CHECK(Placed.GetName() == "Square");
+		CHECK(Placed.GetParent() == nullptr);
+		CHECK(Placed.GetChildren().empty());
+		REQUIRE(Placed.GetComponents().size() == 1);
+		const WStaticMeshComponent& Component = GetMeshComponent(Placed);
+		REQUIRE(Component.Mesh != nullptr);
+		CHECK(Component.Mesh->GetAssetPath() == "Models/Square.gltf#Meshes/0/Primitives/0");
+		CHECK(Component.Material == nullptr);
+	}
+
+	TEST_CASE("Asset.Place puts a shape that the engine has built in into the scene, also without a project")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+
+		const FCommandResult Result =
+			Editor.ExecuteCommand("Asset.Place", ParseTestJson(R"({"Asset": "Engine/Shapes#Cube"})"));
+
+		INFO("Error: ", Result.GetError());
+		REQUIRE(Result.HasSucceeded());
+		CHECK(WriteTestJson(Result.GetValue()) == R"({"Id":1,"Warnings":[]})");
+		const WEntity* const Placed = Editor.GetScene().FindEntityById(1);
+		REQUIRE(Placed != nullptr);
+		CHECK(Placed->GetName() == "Cube");
+		const WStaticMeshComponent* const Component = Placed->FindComponent<WStaticMeshComponent>();
+		REQUIRE(Component != nullptr);
+		REQUIRE(Component->Mesh != nullptr);
+		CHECK(Component->Mesh->GetAssetPath() == "Engine/Shapes#Cube");
+	}
+
+	TEST_CASE("Asset.Place puts an environment into the scene as a Sky Light that lights the scene with it")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteEnvironment("Evening.hdr"), "Skies").HasSucceeded());
+
+		const WEntity& Placed = Place(Test, R"({"Asset": "Skies/Evening.hdr"})");
+
+		CHECK(Placed.GetName() == "Sky Light");
+		REQUIRE(Placed.GetComponents().size() == 1);
+		const WSkyLightComponent* const Light = Placed.FindComponent<WSkyLightComponent>();
+		REQUIRE(Light != nullptr);
+		REQUIRE(Light->Environment != nullptr);
+		CHECK(Light->Environment->GetAssetPath() == "Skies/Evening.hdr");
+	}
+
+	TEST_CASE("Asset.Place puts the origin of what it places at Location, unturned and at its own size")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteSquare("Square.gltf")).HasSucceeded());
+		REQUIRE(Test.Import(Test.WriteEnvironment("Evening.hdr")).HasSucceeded());
+
+		for (const std::string_view Asset : {"Engine/Shapes#Cube", "Square.gltf", "Evening.hdr"})
+		{
+			const WEntity& Placed = Place(Test, std::format(R"({{"Asset": "{}", "Location": [1, -2, 3.5]}})", Asset));
+			const FTransform& Transform = Placed.GetRelativeTransform();
+			CHECK(Transform.Location == FVector(1.0, -2.0, 3.5));
+			CHECK(Transform.Rotation == FQuat(1.0f, 0.0f, 0.0f, 0.0f));
+			CHECK(Transform.Scale == FVector3f(1.0f));
+		}
+	}
+
+	TEST_CASE("Asset.Place with Normal rests a box on the surface at Location")
+	{
+		FAssetCommandTest Test;
+		std::string Surface;
+		FVector Expected(0.0);
+		SUBCASE("On a floor")
+		{
+			Surface = R"("Location": [0, 0, 0], "Normal": [0, 1, 0])";
+			Expected = FVector(0.0, 0.5, 0.0);
+		}
+		SUBCASE("Below a ceiling")
+		{
+			Surface = R"("Location": [0, 3, 0], "Normal": [0, -1, 0])";
+			Expected = FVector(0.0, 2.5, 0.0);
+		}
+		SUBCASE("Against a wall")
+		{
+			Surface = R"("Location": [1, 0, 0], "Normal": [1, 0, 0])";
+			Expected = FVector(1.5, 0.0, 0.0);
+		}
+		SUBCASE("On a slope, touching it with an edge")
+		{
+			Surface = R"("Location": [0, 0, 0], "Normal": [0.6, 0.8, 0])";
+			Expected = FVector(0.42, 0.56, 0.0);
+		}
+		SUBCASE("On a slope given by a normal of another length")
+		{
+			Surface = R"("Location": [0, 0, 0], "Normal": [3, 4, 0])";
+			Expected = FVector(0.42, 0.56, 0.0);
+		}
+
+		// The cube of a metre that the engine has built in, whose box reaches half a metre from its origin each way.
+		const WEntity& Placed = Place(Test, std::format(R"({{"Asset": "Engine/Shapes#Cube", {}}})", Surface));
+
+		CheckNear(Placed.GetRelativeTransform().Location, Expected);
+		CHECK(Placed.GetRelativeTransform().Rotation == FQuat(1.0f, 0.0f, 0.0f, 0.0f));
+	}
+
+	TEST_CASE(
+		"Asset.Place with Normal rests a model by the box of all its meshes, with the middle of the box over Location")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteSquare("Square.gltf")).HasSucceeded());
+		REQUIRE(Test.Import(WriteLiftedSquare(Test, "Lifted.gltf")).HasSucceeded());
+		std::string Arguments;
+		FVector Expected(0.0);
+		SUBCASE("A square that stands across the floor, half of it above its origin")
+		{
+			Arguments = R"({"Asset": "Square.gltf", "Location": [2, 0, 3], "Normal": [0, 1, 0]})";
+			Expected = FVector(2.0, 0.5, 3.0);
+		}
+		SUBCASE("A square flat against a wall that it faces along")
+		{
+			Arguments = R"({"Asset": "Square.gltf", "Location": [2, 0, 3], "Normal": [0, 0, 1]})";
+			Expected = FVector(2.0, 0.0, 3.0);
+		}
+		SUBCASE("A square whose node lifts it so that it stands on its origin")
+		{
+			Arguments = R"({"Asset": "Lifted.gltf", "Location": [2, 0, 3], "Normal": [0, 1, 0]})";
+			Expected = FVector(2.0, 0.0, 3.0);
+		}
+
+		const WEntity& Placed = Place(Test, Arguments);
+
+		CheckNear(Placed.GetRelativeTransform().Location, Expected);
+	}
+
+	TEST_CASE("Asset.Place with Normal leaves what shows nothing with its origin at Location")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteEnvironment("Evening.hdr")).HasSucceeded());
+		REQUIRE(Test.Import(WriteLamp(Test, "Lamp.gltf")).HasSucceeded());
+
+		for (const std::string_view Asset : {"Evening.hdr", "Lamp.gltf"})
+		{
+			const WEntity& Placed =
+				Place(Test, std::format(R"({{"Asset": "{}", "Location": [1, 2, 3], "Normal": [0, 1, 0]}})", Asset));
+			CHECK(Placed.GetRelativeTransform().Location == FVector(1.0, 2.0, 3.0));
+		}
+	}
+
+	TEST_CASE("Asset.Place below a parent takes Location and Normal in the parent's space")
+	{
+		FAssetCommandTest Test;
+		WEntity* const Room = Test.Editor.GetScene().CreateEntity("Room");
+		REQUIRE(Room != nullptr);
+		FTransform RoomTransform;
+		RoomTransform.Location = FVector(10.0, 0.0, 0.0);
+		RoomTransform.Rotation = glm::angleAxis(glm::radians(90.0f), FVector3f(0.0f, 1.0f, 0.0f));
+		RoomTransform.Scale = FVector3f(2.0f);
+		Room->SetRelativeTransform(RoomTransform);
+
+		const WEntity& Placed = Place(Test,
+			std::format(
+				R"({{"Asset": "Engine/Shapes#Cube", "Parent": {}, "Location": [0, 0, 0], "Normal": [0, 1, 0]}})",
+				Room->GetId()));
+
+		CHECK(Placed.GetParent() == Test.Editor.GetScene().FindEntityById(Room->GetId()));
+		const FTransform& Transform = Placed.GetRelativeTransform();
+		CheckNear(Transform.Location, FVector(0.0, 0.5, 0.0));
+		CHECK(Transform.Rotation == FQuat(1.0f, 0.0f, 0.0f, 0.0f));
+		CHECK(Transform.Scale == FVector3f(1.0f));
+		// In the world, the room makes the cube twice as large, and so a metre above the room's floor.
+		CheckNear(Placed.GetWorldLocation(), FVector(10.0, 1.0, 0.0));
+	}
+
+	TEST_CASE("Asset.Place far from the origin of the world puts things exactly where it is told")
+	{
+		FAssetCommandTest Test;
+
+		const WEntity& Placed =
+			Place(Test, R"({"Asset": "Engine/Shapes#Cube", "Location": [1e10, 0, -1e10], "Normal": [0, 1, 0]})");
+
+		CHECK(Placed.GetRelativeTransform().Location == FVector(1.0e10, 0.5, -1.0e10));
+	}
+
+	TEST_CASE("Asset.Place is one step, which one undo takes back, for a model, a mesh and an environment alike")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteSquare("Square.gltf")).HasSucceeded());
+		REQUIRE(Test.Import(Test.WriteEnvironment("Evening.hdr")).HasSucceeded());
+		std::string Asset;
+		SUBCASE("A model")
+		{
+			Asset = "Square.gltf";
+		}
+		SUBCASE("A mesh")
+		{
+			Asset = "Engine/Shapes#Sphere";
+		}
+		SUBCASE("An environment")
+		{
+			Asset = "Evening.hdr";
+		}
+
+		Place(Test, std::format(R"({{"Asset": "{}", "Location": [0, 1, 0], "Normal": [0, 1, 0]}})", Asset));
+		REQUIRE_FALSE(Test.Editor.GetScene().GetAllEntities().empty());
+
+		const std::optional<std::string> Undone = Test.Editor.Undo();
+		REQUIRE(Undone.has_value());
+		CHECK(*Undone == "Asset.Place");
+		CHECK(Test.Editor.GetScene().GetAllEntities().empty());
+		CHECK_FALSE(Test.Editor.GetHistory().CanUndo());
+	}
+
+	TEST_CASE("During a game, Asset.Place puts what it places into the game's copy, and is no step")
+	{
+		FAssetCommandTest Test;
+		Test.Editor.StartPlay();
+		REQUIRE(Test.Editor.IsPlaying());
+
+		const WEntity& Placed = Place(Test, R"({"Asset": "Engine/Shapes#Cube", "Location": [0, 2, 0]})");
+
+		CHECK(Placed.GetName() == "Cube");
+		CHECK_FALSE(Test.Editor.GetHistory().CanUndo());
+		Test.Editor.StopPlay();
+		CHECK(Test.Editor.GetScene().GetAllEntities().empty());
+	}
+
+	TEST_CASE("Asset.Place says why it cannot place an asset, and places nothing")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteSquareWithExternalFiles("Square.gltf")).HasSucceeded());
+		REQUIRE(Test.Import(Test.WritePicture("Wood.png")).HasSucceeded());
+		REQUIRE(Test.Import(Test.WriteMaterial("Red.wwmaterial")).HasSucceeded());
+		std::string ArgumentText;
+		std::string ExpectedError;
+		// Of a failure to read a file, the sentence is known as far as the reason, which is the importer's own.
+		bool bIsWholeSentence = true;
+
+		SUBCASE("A picture")
+		{
+			ArgumentText = R"({"Asset": "Wood.png"})";
+			ExpectedError =
+				"\"Wood.png\" is a picture, which is not placed: a material shows it, as one of its textures.";
+		}
+		SUBCASE("A picture as data")
+		{
+			ArgumentText = R"({"Asset": "Wood.png#Linear"})";
+			ExpectedError =
+				"\"Wood.png#Linear\" is a picture, which is not placed: a material shows it, as one of its textures.";
+		}
+		SUBCASE("A material file")
+		{
+			ArgumentText = R"({"Asset": "Red.wwmaterial"})";
+			ExpectedError = "\"Red.wwmaterial\" is a material, which is not placed: it is the Material of a "
+							"WStaticMeshComponent, which Object.SetProperty sets.";
+		}
+		SUBCASE("A material of a model")
+		{
+			ArgumentText = R"({"Asset": "Square.gltf#Materials/0"})";
+			ExpectedError = "\"Square.gltf#Materials/0\" is a material, which is not placed: it is the Material of a "
+							"WStaticMeshComponent, which Object.SetProperty sets.";
+		}
+		SUBCASE("A texture of a model")
+		{
+			ArgumentText = R"({"Asset": "Square.gltf#Textures/0/Srgb"})";
+			ExpectedError = "\"Square.gltf#Textures/0/Srgb\" is a picture, which is not placed: a material shows it, "
+							"as one of its textures.";
+		}
+		SUBCASE("A scene")
+		{
+			REQUIRE(Test.Execute("Scene.Save", R"({"Path": "Levels/Arena.wwscene"})").HasSucceeded());
+			ArgumentText = R"({"Asset": "Levels/Arena.wwscene"})";
+			ExpectedError = "\"Levels/Arena.wwscene\" is a scene, which is not placed in another: Scene.Open opens it.";
+		}
+		SUBCASE("A file of the engine's that holds several assets")
+		{
+			ArgumentText = R"({"Asset": "Engine/Shapes"})";
+			ExpectedError = "\"Engine/Shapes\" holds several assets, and one of them is placed: give its path, as "
+							"Asset.Describe lists them.";
+		}
+		SUBCASE("A mesh that the model does not have")
+		{
+			ArgumentText = R"({"Asset": "Square.gltf#Meshes/7/Primitives/0"})";
+			ExpectedError = "The asset could not be loaded: ";
+			bIsWholeSentence = false;
+		}
+		SUBCASE("A model that the project does not have")
+		{
+			ArgumentText = R"({"Asset": "Gone.gltf"})";
+			ExpectedError = "The file was not placed: the content directory has no file \"Gone.gltf\".";
+		}
+		SUBCASE("A model that cannot be read")
+		{
+			WriteTestGltfFile(Test.GetContentDirectory() / "Broken.gltf", "not a model");
+			ArgumentText = R"({"Asset": "Broken.gltf"})";
+			ExpectedError = "The file was not placed: ";
+			bIsWholeSentence = false;
+		}
+		SUBCASE("Text that is no asset path")
+		{
+			ArgumentText = R"({"Asset": "../Square.gltf"})";
+			ExpectedError = "The asset cannot be placed: \"../Square.gltf\" is not the path of an asset: it must not "
+							"have the part \"..\".";
+		}
+		SUBCASE("A parent that does not exist")
+		{
+			ArgumentText = R"({"Asset": "Square.gltf", "Parent": 99})";
+			ExpectedError = "There is no entity with the identifier 99.";
+		}
+		SUBCASE("Normal without Location")
+		{
+			ArgumentText = R"({"Asset": "Square.gltf", "Normal": [0, 1, 0]})";
+			ExpectedError = "Normal says which way the surface at Location faces, and is given only with Location.";
+		}
+		SUBCASE("A Location of two numbers")
+		{
+			ArgumentText = R"({"Asset": "Square.gltf", "Location": [1, 2]})";
+			ExpectedError = "Location must be a position: three finite numbers, as [x, y, z].";
+		}
+		SUBCASE("A Location that is a word")
+		{
+			ArgumentText = R"({"Asset": "Square.gltf", "Location": "here"})";
+			ExpectedError = "Location must be a position: three finite numbers, as [x, y, z].";
+		}
+		SUBCASE("A Normal of no length")
+		{
+			ArgumentText = R"({"Asset": "Square.gltf", "Location": [0, 0, 0], "Normal": [0, 0, 0]})";
+			ExpectedError = "Normal must be a direction: three finite numbers that are not all zero, as [x, y, z].";
+		}
+		SUBCASE("A Normal that is a word")
+		{
+			ArgumentText = R"({"Asset": "Square.gltf", "Location": [0, 0, 0], "Normal": "up"})";
+			ExpectedError = "Normal must be a direction: three finite numbers that are not all zero, as [x, y, z].";
+		}
+		SUBCASE("A Normal so long that its length is no number")
+		{
+			ArgumentText = R"({"Asset": "Square.gltf", "Location": [0, 0, 0], "Normal": [1e308, 1e308, 0]})";
+			ExpectedError = "Normal must be a direction: three finite numbers that are not all zero, as [x, y, z].";
+		}
+		// What the imports loaded to say which assets the files are is let go of.
+		CollectGarbage();
+		const int64 EntityCount = static_cast<int64>(Test.Editor.GetScene().GetAllEntities().size());
+		const bool bCouldUndo = Test.Editor.GetHistory().CanUndo();
+
+		const FCommandResult Result = Test.Execute("Asset.Place", ArgumentText);
+
+		CHECK_FALSE(Result.HasSucceeded());
+		INFO("Error: ", Result.GetError());
+		CHECK((bIsWholeSentence ? Result.GetError() == ExpectedError : Result.GetError().starts_with(ExpectedError)));
+		CHECK(static_cast<int64>(Test.Editor.GetScene().GetAllEntities().size()) == EntityCount);
+		CHECK(Test.Editor.GetHistory().CanUndo() == bCouldUndo);
+		// A picture, a material file and a scene are known by the names of their files, and not loaded to be refused.
+		CHECK(FAssetManager::FindLoadedPackage("Wood.png") == nullptr);
+		CHECK(FAssetManager::FindLoadedPackage("Red.wwmaterial") == nullptr);
+	}
+}

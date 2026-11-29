@@ -46,7 +46,7 @@ TEST_SUITE("Asset commands")
 		for (const FCommandResult& Result : {
 				 Editor.ExecuteCommand("Asset.Import", ParseTestJson(R"({"Source": "Wood.png"})")),
 				 Editor.ExecuteCommand("Asset.Describe", ParseTestJson(R"({"File": "Wood.png"})")),
-				 Editor.ExecuteCommand("Asset.Place", ParseTestJson(R"({"File": "Crate.glb"})")),
+				 Editor.ExecuteCommand("Asset.Place", ParseTestJson(R"({"Asset": "Crate.glb"})")),
 				 Editor.ExecuteCommand("Asset.CreateMaterial", ParseTestJson(R"({"Path": "Brick.wwmaterial"})")),
 				 Editor.ExecuteCommand("Asset.GetProperties", ParseTestJson(R"({"Asset": "Brick.wwmaterial"})")),
 				 Editor.ExecuteCommand("Asset.SetProperty",
@@ -88,10 +88,13 @@ TEST_SUITE("Asset commands")
 		REQUIRE(Component->Mesh != nullptr);
 		CHECK(Component->Mesh->GetAssetPath() == "Engine/Shapes#Sphere");
 
-		// A model of the engine's cannot be placed like a model of the project: it is one mesh, not a scene.
+		// The file of the engine's holds several meshes, and is not placed whole as a model is: one of them is placed.
 		const FCommandResult Placed =
-			Editor.ExecuteCommand("Asset.Place", ParseTestJson(R"({"File": "Engine/Shapes"})"));
+			Editor.ExecuteCommand("Asset.Place", ParseTestJson(R"({"Asset": "Engine/Shapes"})"));
 		CHECK_FALSE(Placed.HasSucceeded());
+		CHECK(Placed.GetError() ==
+			"\"Engine/Shapes\" holds several assets, and one of them is placed: give its path, as Asset.Describe lists "
+			"them.");
 	}
 
 	TEST_CASE("Asset.Import copies a picture into a folder of the project and says which assets it is")
@@ -626,126 +629,5 @@ TEST_SUITE("Asset commands")
 		CHECK_FALSE(Missing.HasSucceeded());
 		CHECK(Missing.GetError() ==
 			"The file cannot be described: the content directory has no file \"Models/Gone.gltf\".");
-	}
-
-	TEST_CASE("Asset.Place puts a model into the scene, with its meshes and materials")
-	{
-		FAssetCommandTest Test;
-		REQUIRE(Test.Import(Test.WriteSquare("Square.gltf"), "Models").HasSucceeded());
-
-		const FCommandResult Result = Test.Execute("Asset.Place", R"({"File": "Models/Square.gltf"})");
-
-		INFO("Error: ", Result.GetError());
-		REQUIRE(Result.HasSucceeded());
-		CHECK(WriteTestJson(Result.GetValue()) == R"({"Id":1,"Warnings":[]})");
-		const WEntity* const Root = Test.Editor.GetScene().FindEntityById(1);
-		REQUIRE(Root != nullptr);
-		CHECK(Root->GetName() == "Square");
-		CHECK(Root->GetParent() == nullptr);
-		const std::vector<WStaticMeshComponent*> Components =
-			Test.Editor.GetScene().GetComponents<WStaticMeshComponent>();
-		REQUIRE(Components.size() == 1);
-		REQUIRE(Components[0]->Mesh != nullptr);
-		CHECK(Components[0]->Mesh->GetAssetPath() == "Models/Square.gltf#Meshes/0/Primitives/0");
-		REQUIRE(Components[0]->Material != nullptr);
-		CHECK(Components[0]->Material->GetAssetPath() == "Models/Square.gltf#Materials/0");
-	}
-
-	TEST_CASE("Asset.Place attaches the model to the given entity, and can be undone")
-	{
-		FAssetCommandTest Test;
-		REQUIRE(Test.Import(Test.WriteSquare("Square.gltf")).HasSucceeded());
-		REQUIRE(Test.Execute("Entity.Create", R"({"Name": "Room"})").HasSucceeded());
-
-		const FCommandResult Result = Test.Execute("Asset.Place", R"({"File": "Square.gltf", "Parent": 1})");
-
-		INFO("Error: ", Result.GetError());
-		REQUIRE(Result.HasSucceeded());
-		const WEntity* const Room = Test.Editor.GetScene().FindEntityById(1);
-		REQUIRE(Room != nullptr);
-		REQUIRE(Room->GetChildren().size() == 1);
-		CHECK(Room->GetChildren()[0]->GetName() == "Square");
-
-		const std::optional<std::string> Undone = Test.Editor.Undo();
-		REQUIRE(Undone.has_value());
-		CHECK(*Undone == "Asset.Place");
-		CHECK(Test.Editor.GetScene().GetAllEntities().size() == 1);
-		CHECK(Test.Editor.GetScene().GetComponents<WStaticMeshComponent>().empty());
-	}
-
-	TEST_CASE("A scene with a placed model is saved and opened again with the model")
-	{
-		FAssetCommandTest Test;
-		REQUIRE(Test.Import(Test.WriteSquareWithExternalFiles("Square.gltf"), "Models").HasSucceeded());
-		REQUIRE(Test.Execute("Asset.Place", R"({"File": "Models/Square.gltf"})").HasSucceeded());
-		REQUIRE(Test.Execute("Scene.Save", R"({"Path": "Scenes/Level.json"})").HasSucceeded());
-		REQUIRE(Test.Execute("Scene.New").HasSucceeded());
-
-		const FCommandResult Opened = Test.Execute("Scene.Open", R"({"Path": "Scenes/Level.json"})");
-
-		INFO("Error: ", Opened.GetError());
-		REQUIRE(Opened.HasSucceeded());
-		CHECK(WriteTestJson(Opened.GetValue()) == R"({"Warnings":[]})");
-		const std::vector<WStaticMeshComponent*> Components =
-			Test.Editor.GetScene().GetComponents<WStaticMeshComponent>();
-		REQUIRE(Components.size() == 1);
-		REQUIRE(Components[0]->Mesh != nullptr);
-		CHECK(Components[0]->Mesh->GetTriangleCount() == 2);
-		REQUIRE(Components[0]->Material != nullptr);
-		REQUIRE(Components[0]->Material->BaseColorTexture != nullptr);
-		CHECK(Components[0]->Material->BaseColorTexture->GetAssetPath() == "Models/Square.gltf#Textures/0/Srgb");
-	}
-
-	TEST_CASE("Asset.Place says why it cannot place a file, and places nothing")
-	{
-		FAssetCommandTest Test;
-		REQUIRE(Test.Import(Test.WriteSquare("Square.gltf")).HasSucceeded());
-		REQUIRE(Test.Import(Test.WritePicture("Wood.png")).HasSucceeded());
-		std::string ArgumentText;
-		std::string ExpectedError;
-
-		SUBCASE("A picture")
-		{
-			ArgumentText = R"({"File": "Wood.png"})";
-			ExpectedError = "\"Wood.png\" cannot be placed: only a whole model, a .gltf or .glb file, is placed in a "
-							"scene. Single assets are used through the properties of components.";
-		}
-		SUBCASE("A material file")
-		{
-			REQUIRE(Test.Import(Test.WriteMaterial("Red.wwmaterial")).HasSucceeded());
-			ArgumentText = R"({"File": "Red.wwmaterial"})";
-			ExpectedError = "\"Red.wwmaterial\" cannot be placed: only a whole model, a .gltf or .glb file, is placed "
-							"in a scene. Single assets are used through the properties of components.";
-		}
-		SUBCASE("One asset of a model")
-		{
-			ArgumentText = R"({"File": "Square.gltf#Meshes/0/Primitives/0"})";
-			ExpectedError = "\"Square.gltf#Meshes/0/Primitives/0\" cannot be placed: only a whole model, a .gltf or "
-							".glb file, is placed in a scene. Single assets are used through the properties of "
-							"components.";
-		}
-		SUBCASE("A model the project does not have")
-		{
-			ArgumentText = R"({"File": "Gone.gltf"})";
-			ExpectedError = "The file was not placed: the content directory has no file \"Gone.gltf\".";
-		}
-		SUBCASE("Text that is not the name of a file")
-		{
-			ArgumentText = R"({"File": "../Square.gltf"})";
-			ExpectedError = "The file cannot be placed: \"../Square.gltf\" is not the path of an asset: it must not "
-							"have the part \"..\".";
-		}
-		SUBCASE("A parent that does not exist")
-		{
-			ArgumentText = R"({"File": "Square.gltf", "Parent": 99})";
-			ExpectedError = "There is no entity with the identifier 99.";
-		}
-
-		const FCommandResult Result = Test.Execute("Asset.Place", ArgumentText);
-
-		CHECK_FALSE(Result.HasSucceeded());
-		CHECK(Result.GetError() == ExpectedError);
-		CHECK(Test.Editor.GetScene().GetAllEntities().empty());
-		CHECK_FALSE(Test.Editor.GetHistory().CanUndo());
 	}
 }

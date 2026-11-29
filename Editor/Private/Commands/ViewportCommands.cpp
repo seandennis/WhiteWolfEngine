@@ -4,6 +4,7 @@
 #include "Commands/CommandPicture.h"
 #include "Commands/CommandRegistry.h"
 #include "Commands/CommandTargets.h"
+#include "Commands/CommandVectors.h"
 #include "Editor.h"
 #include "EditorGraphics.h"
 #include "Json/JsonValue.h"
@@ -83,25 +84,6 @@ namespace
 			}
 		}
 		return std::nullopt;
-	}
-
-	/**
-	 * Reads an argument that is a position.
-	 *
-	 * @return False, with the reason in OutError, if the argument is not three finite numbers.
-	 */
-	bool ReadPosition(
-		const FCommandArguments& Arguments, std::string_view Name, FVector& OutPosition, std::string& OutError)
-	{
-		std::string Reason;
-		const bool bIsVector = TPropertyValueTraits<FVector>::FromJson(Arguments.GetJson(Name), OutPosition, Reason);
-		const bool bIsPosition =
-			bIsVector && std::isfinite(OutPosition.x) && std::isfinite(OutPosition.y) && std::isfinite(OutPosition.z);
-		if (!bIsPosition)
-		{
-			OutError = std::format("{} must be a position: three finite numbers, as [x, y, z].", Name);
-		}
-		return bIsPosition;
 	}
 
 	/**
@@ -200,7 +182,7 @@ namespace
 		FViewportCamera Camera = Editor.GetViewportCamera();
 		std::string Error;
 
-		if (Arguments.Has("Location") && !ReadPosition(Arguments, "Location", Camera.Location, Error))
+		if (Arguments.Has("Location") && !FCommandVectors::ReadPosition(Arguments, "Location", Camera.Location, Error))
 		{
 			return FCommandResult::Failure(std::move(Error));
 		}
@@ -234,7 +216,7 @@ namespace
 			}
 
 			FVector Target(0.0);
-			if (!ReadPosition(Arguments, "LookAt", Target, Error))
+			if (!FCommandVectors::ReadPosition(Arguments, "LookAt", Target, Error))
 			{
 				return FCommandResult::Failure(std::move(Error));
 			}

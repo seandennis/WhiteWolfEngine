@@ -7,30 +7,41 @@
 #include "Assets/AssetPictures.h"
 #include "Assets/AssetReferenceContext.h"
 #include "Assets/ContentIndex.h"
+#include "Assets/ContentKind.h"
 #include "Assets/EditedAssets.h"
+#include "Commands/AssetPlacement.h"
 #include "Commands/CommandEffect.h"
 #include "Commands/CommandPicture.h"
 #include "Commands/CommandRegistry.h"
 #include "Commands/CommandTargets.h"
+#include "Commands/CommandVectors.h"
 #include "Commands/CommandWhilePlaying.h"
 #include "Commands/SavedProperties.h"
 #include "Core/FileHelper.h"
 #include "Editor.h"
 #include "Json/JsonValue.h"
+#include "Math/Box.h"
+#include "Math/Transform.h"
+#include "Math/Vector.h"
 #include "Object/Class.h"
 #include "Object/GarbageCollector.h"
 #include "Object/ObjectGlobals.h"
 #include "Project/Project.h"
 #include "Reflection/ObjectProperties.h"
+#include "Rendering/EnvironmentMap.h"
 #include "Rendering/GltfImporter.h"
 #include "Rendering/Image.h"
 #include "Rendering/Material.h"
 #include "Rendering/MaterialSerializer.h"
+#include "Rendering/SkyLightComponent.h"
+#include "Rendering/StaticMesh.h"
+#include "Rendering/StaticMeshComponent.h"
 #include "Rendering/Texture.h"
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
 #include "Scene/TransformRule.h"
+#include "Viewport/EntityMeshBounds.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -39,6 +50,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -752,28 +764,137 @@ namespace
 		return FCommandResult::Success(std::move(Value));
 	}
 
+	/** The sentence of Asset.Place for a picture, which is not placed. */
+	std::string DescribePictureNotPlaced(std::string_view AssetPath)
+	{
+		return std::format(
+			"\"{}\" is a picture, which is not placed: a material shows it, as one of its textures.", AssetPath);
+	}
+
+	/** The sentence of Asset.Place for a material, which is not placed. */
+	std::string DescribeMaterialNotPlaced(std::string_view AssetPath)
+	{
+		return std::format("\"{}\" is a material, which is not placed: it is the Material of a WStaticMeshComponent, "
+						   "which Object.SetProperty sets.",
+			AssetPath);
+	}
+
+	/** What Asset.Place puts into a scene for an asset. */
+	struct FPlaceable
+	{
+		/** A whole model, a mesh or an environment. */
+		EContentKind Kind = EContentKind::Model;
+
+		/** The mesh or the environment, loaded; null for a model, which is imported. */
+		WAsset* Asset = nullptr;
+	};
+
+	/**
+	 * Finds what Asset.Place puts into a scene for an asset: by the name of its file where that says, without loading
+	 * anything, and otherwise by loading the asset.
+	 *
+	 * @return Nothing, with the command's failure in OutError, for an asset that is not placed or cannot be loaded.
+	 */
+	std::optional<FPlaceable> FindPlaceable(
+		const FEditor& Editor, const std::string& AssetPath, const FAssetPath& Path, std::string& OutError)
+	{
+		const std::optional<EContentKind> FileKind = FContentIndex::FindKindOfFile(Path.File);
+		if (FileKind == EContentKind::Scene)
+		{
+			OutError =
+				std::format("\"{}\" is a scene, which is not placed in another: Scene.Open opens it.", Path.File);
+			return std::nullopt;
+		}
+		if (FileKind == EContentKind::Picture)
+		{
+			OutError = DescribePictureNotPlaced(AssetPath);
+			return std::nullopt;
+		}
+		if (FileKind == EContentKind::Material)
+		{
+			OutError = DescribeMaterialNotPlaced(AssetPath);
+			return std::nullopt;
+		}
+		if (Path.Key.empty() && FileKind == EContentKind::Model)
+		{
+			return FPlaceable{EContentKind::Model, nullptr};
+		}
+		if (Path.Key.empty() && !FAssetManager::IsOneAsset(Path.File))
+		{
+			OutError = std::format(
+				"\"{}\" holds several assets, and one of them is placed: give its path, as Asset.Describe lists them.",
+				Path.File);
+			return std::nullopt;
+		}
+
+		// An asset of a model, one that the engine has built in or an environment says what it is once it is loaded.
+		WAsset* const Asset = FindAsset(Editor, AssetPath, OutError);
+		if (Asset == nullptr)
+		{
+			return std::nullopt;
+		}
+		if (Cast<WStaticMesh>(Asset) != nullptr)
+		{
+			return FPlaceable{EContentKind::Mesh, Asset};
+		}
+		if (Cast<WEnvironmentMap>(Asset) != nullptr)
+		{
+			return FPlaceable{EContentKind::Environment, Asset};
+		}
+		if (Cast<WTexture>(Asset) != nullptr)
+		{
+			OutError = DescribePictureNotPlaced(AssetPath);
+		}
+		else if (Cast<WMaterial>(Asset) != nullptr)
+		{
+			OutError = DescribeMaterialNotPlaced(AssetPath);
+		}
+		else
+		{
+			// The asset manager loads no other class of asset today; one that it learns to load is refused here until
+			// Asset.Place knows what to make of it.
+			OutError = std::format(
+				"\"{}\" cannot be placed: a model, a mesh or an environment is what is placed in a scene.", AssetPath);
+		}
+		return std::nullopt;
+	}
+
 	FCommandResult PlaceAsset(FEditor& Editor, const FCommandArguments& Arguments)
 	{
-		if (Editor.GetProject() == nullptr)
+		const std::string& AssetPath = Arguments.GetString("Asset");
+		std::string Error;
+		const std::optional<FAssetPath> Path = FAssetPath::Parse(AssetPath, Error);
+		if (!Path.has_value())
+		{
+			return FCommandResult::Failure(std::format("The asset cannot be placed: {}.", Error));
+		}
+		if (Editor.GetProject() == nullptr && !FAssetManager::IsBuiltInFile(Path->File))
 		{
 			return FCommandResult::Failure(std::string(NoProjectError));
 		}
 
-		const std::string& File = Arguments.GetString("File");
-		std::string Error;
-		const std::optional<FAssetPath> Path = FAssetPath::Parse(File, Error);
-		if (!Path.has_value())
-		{
-			return FCommandResult::Failure(std::format("The file cannot be placed: {}.", Error));
-		}
-		if (!Path->Key.empty() || !FGltfImporter::IsGltfFile(FFileHelper::PathFromUtf8(Path->File)))
+		// Everything is checked before anything is made.
+		const bool bHasNormal = Arguments.Has("Normal");
+		if (bHasNormal && !Arguments.Has("Location"))
 		{
 			return FCommandResult::Failure(
-				std::format("\"{}\" cannot be placed: only a whole model, a .gltf or .glb file, is placed in a scene. "
-							"Single assets are used through the properties of components.",
-					File));
+				"Normal says which way the surface at Location faces, and is given only with Location.");
 		}
-
+		FVector Location(0.0);
+		if (Arguments.Has("Location") && !FCommandVectors::ReadPosition(Arguments, "Location", Location, Error))
+		{
+			return FCommandResult::Failure(std::move(Error));
+		}
+		std::optional<FVector> Normal;
+		if (bHasNormal)
+		{
+			FVector Direction(0.0);
+			if (!FCommandVectors::ReadDirection(Arguments, "Normal", Direction, Error))
+			{
+				return FCommandResult::Failure(std::move(Error));
+			}
+			Normal = Direction;
+		}
 		WEntity* Parent = nullptr;
 		if (Arguments.Has("Parent"))
 		{
@@ -783,21 +904,63 @@ namespace
 				return FCommandResult::Failure(std::move(Error));
 			}
 		}
-
-		std::vector<std::string> Warnings;
-		WEntity* const Root =
-			FGltfImporter::Import(FAssetManager::GetPathOfAssetFile(Path->File), Editor.GetScene(), Error, &Warnings);
-		if (Root == nullptr)
+		const std::optional<FPlaceable> Placeable = FindPlaceable(Editor, AssetPath, *Path, Error);
+		if (!Placeable.has_value())
 		{
-			return FCommandResult::Failure(std::format("The file was not placed: {}.", Error));
+			return FCommandResult::Failure(std::move(Error));
 		}
-		if (Parent != nullptr && !Root->SetParent(Parent, ETransformRule::KeepRelative))
+
+		// What is placed is made at the root of the scene, unturned and at its own size, where the room that its meshes
+		// take up in the world is their box in its own space, and the box of a mesh is its own.
+		WScene& Scene = Editor.GetScene();
+		std::vector<std::string> Warnings;
+		WEntity* Placed = nullptr;
+		FBox Bounds;
+		if (Placeable->Kind == EContentKind::Model)
 		{
-			return FCommandResult::Failure("The scene refused to give the model that parent; the log says why.");
+			Placed = FGltfImporter::Import(FAssetManager::GetPathOfAssetFile(Path->File), Scene, Error, &Warnings);
+			if (Placed == nullptr)
+			{
+				return FCommandResult::Failure(std::format("The file was not placed: {}.", Error));
+			}
+			FEntityMeshBounds::Add(*Placed, Bounds);
+		}
+		else
+		{
+			Placed = Scene.CreateEntity(FAssetPlacement::GetEntityName(*Path, Placeable->Kind));
+			WW_CHECKF(Placed != nullptr, "A scene refused an entity at its root: '{}'", AssetPath);
+			if (WStaticMesh* const Mesh = Cast<WStaticMesh>(Placeable->Asset))
+			{
+				WStaticMeshComponent* const Component = Placed->AddComponent<WStaticMeshComponent>();
+				WW_CHECKF(Component != nullptr, "An entity refused a static mesh component: '{}'", AssetPath);
+				Component->Mesh = Mesh;
+				const FBox3f& MeshBounds = Mesh->GetBounds();
+				if (!MeshBounds.bIsEmpty)
+				{
+					Bounds.Add(FVector(MeshBounds.Min));
+					Bounds.Add(FVector(MeshBounds.Max));
+				}
+			}
+			else
+			{
+				WSkyLightComponent* const Component = Placed->AddComponent<WSkyLightComponent>();
+				WW_CHECKF(Component != nullptr, "An entity refused a sky light component: '{}'", AssetPath);
+				Component->Environment = Cast<WEnvironmentMap>(Placeable->Asset);
+			}
+		}
+
+		FTransform Transform = Placed->GetRelativeTransform();
+		Transform.Location = FAssetPlacement::FindRestingLocation(Bounds, Location, Normal);
+		Placed->SetRelativeTransform(Transform);
+		// The parent is of this scene, and the new entity is the ancestor of nothing.
+		if (Parent != nullptr)
+		{
+			const bool bIsAttached = Placed->SetParent(Parent, ETransformRule::KeepRelative);
+			WW_CHECKF(bIsAttached, "A new entity was refused the parent {}: '{}'", Parent->GetId(), AssetPath);
 		}
 
 		FJsonValue Value = FJsonValue::MakeObject();
-		Value.SetMember("Id", Root->GetId());
+		Value.SetMember("Id", Placed->GetId());
 		Value.SetMember("Warnings", MakeStringList(Warnings));
 		return FCommandResult::Success(std::move(Value));
 	}
@@ -972,15 +1135,35 @@ void FAssetCommands::Register(FCommandRegistry& Registry)
 
 	Registry.Register(
 		{"Asset.Place",
-			"Puts a model of the project into the scene: one entity named after the file, with the model's nodes as "
-			"its descendants and its meshes and materials on their components. Returns the identifier of that entity "
-			"and what was left out.",
-			{FCommandParameter::Required("File",
+			"Puts an asset into the scene, or during a game into the game's copy, as one new entity, unturned and at "
+			"its own size, and returns the entity's identifier and what was left out. A model, a .gltf or .glb file, "
+			"is an entity named after the file, with the model's nodes as its descendants and its meshes and "
+			"materials on their components; a mesh, of a model or one that the engine has built in, is an entity with "
+			"a WStaticMeshComponent that shows it, named after the model's file or after the shape; an environment, "
+			"an .hdr file, is an entity called \"Sky Light\" with a WSkyLightComponent that lights the scene with it. "
+			"The entity's origin goes to Location. With Normal as well, the entity rests on the surface there instead: "
+			"it is moved along Normal until the box of what it shows touches the surface at Location, with the middle "
+			"of the box over Location, as a thing put down on a floor, against a wall or below a ceiling is. Pictures, "
+			"materials and scenes are not placed.",
+			{FCommandParameter::Required("Asset",
 				 ECommandArgumentType::String,
-				 "The model's name in the project, for example \"Models/Crate.glb\"."),
+				 "The asset's path, as Asset.List and Asset.Describe give it: \"Models/Crate.glb\" for a whole model, "
+				 "\"Models/Crate.glb#Meshes/0/Primitives/0\" or \"Engine/Shapes#Cube\" for a mesh, "
+				 "\"Skies/Evening.hdr\" for an environment. Without a project, only what the engine has built in."),
 				FCommandParameter::Optional("Parent",
 					ECommandArgumentType::Integer,
-					"The identifier of the entity to attach the model to. At the root of the scene if left out.")}},
+					"The identifier of the entity to attach the new entity to; Location and Normal are then in that "
+					"entity's space. At the root of the scene if left out."),
+				FCommandParameter::Optional("Location",
+					ECommandArgumentType::Json,
+					"Where to put it, as [x, y, z] in metres, in the world or in the space of Parent: the new "
+					"entity's origin, or with Normal the point of the surface that it rests on. The origin if left "
+					"out."),
+				FCommandParameter::Optional("Normal",
+					ECommandArgumentType::Json,
+					"Which way the surface at Location faces, as [x, y, z] of any length but zero: [0, 1, 0] for a "
+					"floor, [0, -1, 0] for a ceiling, [1, 0, 0] for a wall that faces along X. Only with Location. "
+					"What shows nothing, as a sky light, keeps its origin at Location.")}},
 		PlaceAsset);
 
 	Registry.Register(

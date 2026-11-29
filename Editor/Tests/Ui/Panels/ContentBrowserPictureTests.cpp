@@ -792,7 +792,7 @@ TEST_SUITE("FContentBrowserPanel pictures")
 		}
 		SUBCASE("The scene uses the model: it stays as the editor has it, and so do its tiles")
 		{
-			RunCommand(Test, "Asset.Place", R"({"File": "Models/Crate.gltf"})");
+			RunCommand(Test, "Asset.Place", R"({"Asset": "Models/Crate.gltf"})");
 			WriteModel(BluePaintAndMore);
 			std::filesystem::last_write_time(File, Before + std::chrono::seconds(2));
 			Test.ReturnFromAnotherProgram();
@@ -833,7 +833,7 @@ TEST_SUITE("FContentBrowserPanel pictures")
 		Test.DoubleClick(Model);
 		DrawUntilPicturesAreDrawn(Test);
 		const int64 Placed =
-			RunCommand(Test, "Asset.Place", R"({"File": "Models/Crate.gltf"})").FindMember("Id")->GetInteger();
+			RunCommand(Test, "Asset.Place", R"({"Asset": "Models/Crate.gltf"})").FindMember("Id")->GetInteger();
 
 		// Another program writes the model while the view shows it, and the view shows what the scene uses of it.
 		const std::filesystem::path File = Test.Content / "Models" / "Crate.gltf";
