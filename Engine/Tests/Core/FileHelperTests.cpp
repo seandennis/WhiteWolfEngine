@@ -103,7 +103,27 @@ TEST_SUITE("FFileHelper")
 
 		CHECK(Error.find("Folder") != std::string::npos);
 		CHECK(std::filesystem::is_directory(Path));
-		CHECK_FALSE(std::filesystem::exists(Directory.GetPath() / "Folder.tmp"));
+		CHECK_FALSE(
+			std::filesystem::exists(Directory.GetPath() / ("Folder" + std::string(FFileHelper::TemporaryFileSuffix))));
+	}
+
+	TEST_CASE("Saving is not kept from its temporary file by what has the name that a virus scanner gives its copies")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path Path = Directory.GetPath() / "Text.txt";
+		std::string Error;
+		REQUIRE(FFileHelper::SaveStringToFile("first", Path, Error));
+		// A scanner may keep a copy of a file that a program changes under the file's name with ".tmp", which cannot be
+		// opened for a moment (D-100): a folder of that name cannot be opened as a file either.
+		std::filesystem::create_directory(Directory.GetPath() / "Text.txt.tmp");
+
+		CHECK(FFileHelper::SaveStringToFile("second", Path, Error));
+
+		std::string Loaded;
+		REQUIRE(FFileHelper::LoadFileToString(Path, Loaded, Error));
+		CHECK(Loaded == "second");
+		CHECK_FALSE(std::filesystem::exists(
+			Directory.GetPath() / ("Text.txt" + std::string(FFileHelper::TemporaryFileSuffix))));
 	}
 
 	TEST_CASE("A save that fails takes away the folders that it made for the file, and only those")

@@ -857,7 +857,8 @@ TEST_SUITE("Asset commands for materials")
 		CHECK(WriteTestJson(Saved.GetValue()) == R"({"Path":"Materials/NUL.wwmaterial","Written":true})");
 		CHECK_FALSE(IsUnsaved(Test, "Materials/NUL.wwmaterial"));
 		CHECK(ReadContentFile(Test, "Materials/NUL.wwmaterial").find("\"Metallic\": 1.0") != std::string::npos);
-		CHECK_FALSE(std::filesystem::exists(File.parent_path() / "NUL.wwmaterial.tmp", ErrorCode));
+		CHECK_FALSE(std::filesystem::exists(
+			File.parent_path() / ("NUL.wwmaterial" + std::string(FFileHelper::TemporaryFileSuffix)), ErrorCode));
 	}
 
 	TEST_CASE("An agent makes a red metal, gives it to a cube, saves both, and another editor finds them so")

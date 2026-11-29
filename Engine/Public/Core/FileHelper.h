@@ -22,11 +22,15 @@ public:
 	ENGINE_API static bool LoadFileToString(
 		const std::filesystem::path& Path, std::string& OutText, std::string& OutError);
 
+	/** What the name of the temporary file through which SaveStringToFile writes a file ends in, after the file's. */
+	static constexpr std::string_view TemporaryFileSuffix = ".saving";
+
 	/**
 	 * Writes a string to a file, byte for byte, creating the file's directory if needed.
 	 *
-	 * The text is written to a temporary file beside the target, which then replaces the target in one step. A
-	 * failure, or a crash part-way through, therefore leaves an existing file as it was instead of half-written. A
+	 * The text is written to a temporary file beside the target, named as the target with TemporaryFileSuffix, which
+	 * then replaces the target in one step. A failure, or a crash part-way through, therefore leaves an existing file
+	 * as it was instead of half-written. A
 	 * failure also takes away the folders that the call made for the file. Nothing is written, and no folder made,
 	 * where the file or a folder that would be made has a name that Windows takes for a device
 	 * (IsFreeOfDeviceNames), on every system.

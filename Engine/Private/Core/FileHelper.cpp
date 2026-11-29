@@ -118,8 +118,11 @@ bool FFileHelper::SaveStringToFile(std::string_view Text, const std::filesystem:
 		}
 	}
 
+	// Not "<name>.tmp": a virus scanner may keep a copy of a file that a program changes or deletes under the name of
+	// the file with ".tmp" (D-100), which where capitals are not told apart is that name, and which cannot be opened
+	// for a moment, so that the save would fail.
 	std::filesystem::path TemporaryPath = Path;
-	TemporaryPath += ".tmp";
+	TemporaryPath += TemporaryFileSuffix;
 
 	bool bWritten = false;
 	{
