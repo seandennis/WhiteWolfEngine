@@ -28,11 +28,11 @@ namespace
 	/**
 	 * Lays out a square button without a sign and says how to draw one on it.
 	 *
+	 * @param Size How wide and high the button is, in pixels.
 	 * @return True if the button was clicked.
 	 */
-	bool SignButton(const char* Id, FSignCanvas& OutCanvas)
+	bool SignButton(const char* Id, float Size, FSignCanvas& OutCanvas)
 	{
-		const float Size = ImGui::GetFrameHeight();
 		const bool bWasClicked = ImGui::InvisibleButton(Id, ImVec2(Size, Size));
 		const bool bIsHovered = ImGui::IsItemHovered();
 		const ImVec2 Min = ImGui::GetItemRectMin();
@@ -56,12 +56,28 @@ namespace
 	{
 		return ImVec2(Center.x + std::cos(Angle) * Radius, Center.y + std::sin(Angle) * Radius);
 	}
+
+	/** Draws an eye: an almond of two lids that meet at its corners, with the pupil in the middle. */
+	void DrawEye(const FSignCanvas& Canvas)
+	{
+		const ImVec2& Center = Canvas.Center;
+		const float HalfWidth = Canvas.Reach * 1.5f;
+		const ImVec2 Left(Center.x - HalfWidth, Center.y);
+		const ImVec2 Right(Center.x + HalfWidth, Center.y);
+		// A curve of three points reaches half way to the middle one: the lids open as far as the reach.
+		const float LidControl = Canvas.Reach * 2.0f;
+		Canvas.DrawList->AddBezierQuadratic(
+			Left, ImVec2(Center.x, Center.y - LidControl), Right, Canvas.Color, Canvas.Thickness);
+		Canvas.DrawList->AddBezierQuadratic(
+			Left, ImVec2(Center.x, Center.y + LidControl), Right, Canvas.Color, Canvas.Thickness);
+		Canvas.DrawList->AddCircleFilled(Center, Canvas.Reach * 0.45f, Canvas.Color);
+	}
 }
 
 bool FUiIcons::ResetButton(const char* Id)
 {
 	FSignCanvas Canvas;
-	const bool bWasClicked = SignButton(Id, Canvas);
+	const bool bWasClicked = SignButton(Id, ImGui::GetFrameHeight(), Canvas);
 
 	// Three quarters of a circle, open at the top, with an arrowhead at its right end that points back across the
 	// opening: an arrow that goes around against the clock, as the sign for taking something back does. Angles
@@ -87,7 +103,7 @@ bool FUiIcons::ResetButton(const char* Id)
 bool FUiIcons::RemoveButton(const char* Id)
 {
 	FSignCanvas Canvas;
-	const bool bWasClicked = SignButton(Id, Canvas);
+	const bool bWasClicked = SignButton(Id, ImGui::GetFrameHeight(), Canvas);
 
 	const float Reach = Canvas.Reach;
 	const ImVec2& Center = Canvas.Center;
@@ -105,7 +121,7 @@ bool FUiIcons::RemoveButton(const char* Id)
 bool FUiIcons::AddButton(const char* Id)
 {
 	FSignCanvas Canvas;
-	const bool bWasClicked = SignButton(Id, Canvas);
+	const bool bWasClicked = SignButton(Id, ImGui::GetFrameHeight(), Canvas);
 
 	const float Reach = Canvas.Reach * 1.2f;
 	const ImVec2& Center = Canvas.Center;
@@ -116,6 +132,29 @@ bool FUiIcons::AddButton(const char* Id)
 	return bWasClicked;
 }
 
+bool FUiIcons::ShownButton(const char* Id, float Size)
+{
+	FSignCanvas Canvas;
+	const bool bWasClicked = SignButton(Id, Size, Canvas);
+	DrawEye(Canvas);
+	return bWasClicked;
+}
+
+bool FUiIcons::HiddenButton(const char* Id, float Size)
+{
+	FSignCanvas Canvas;
+	const bool bWasClicked = SignButton(Id, Size, Canvas);
+	DrawEye(Canvas);
+
+	// Struck through from its top left to its bottom right.
+	const float Reach = Canvas.Reach * 1.5f;
+	const ImVec2& Center = Canvas.Center;
+	Canvas.DrawList->AddLine(ImVec2(Center.x - Reach, Center.y - Reach),
+		ImVec2(Center.x + Reach, Center.y + Reach),
+		Canvas.Color,
+		Canvas.Thickness);
+	return bWasClicked;
+}
 float FUiIcons::GetButtonSize()
 {
 	return ImGui::GetFrameHeight();

@@ -324,6 +324,34 @@ void FUiCommands::ToggleSelection(FEditor& Editor, int64 EntityId)
 	SetSelection(Editor, Selection);
 }
 
+void FUiCommands::SetHidden(FEditor& Editor, const std::vector<int64>& EntityIds)
+{
+	FJsonValue Entities = FJsonValue::MakeArray();
+	for (const int64 EntityId : EntityIds)
+	{
+		Entities.AddElement(EntityId);
+	}
+
+	FJsonValue Arguments = FJsonValue::MakeObject();
+	Arguments.SetMember("Entities", std::move(Entities));
+	Editor.ExecuteCommand("Viewport.SetHidden", Arguments);
+}
+
+void FUiCommands::ToggleHidden(FEditor& Editor, int64 EntityId)
+{
+	std::vector<int64> Hidden = Editor.GetHiddenEntities();
+	const auto Found = std::ranges::find(Hidden, EntityId);
+	if (Found == Hidden.end())
+	{
+		Hidden.push_back(EntityId);
+	}
+	else
+	{
+		Hidden.erase(Found);
+	}
+	SetHidden(Editor, Hidden);
+}
+
 std::optional<int64> FUiCommands::CreateEntity(FEditor& Editor, const std::string& Name, std::optional<int64> ParentId)
 {
 	FJsonValue Arguments = FJsonValue::MakeObject();

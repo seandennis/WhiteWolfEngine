@@ -8,6 +8,7 @@
 #include "Ui/Panels/UiPanel.h"
 #include "Ui/UiCommands.h"
 #include "Ui/UiFrame.h"
+#include "Ui/UiIcons.h"
 #include "Ui/UiItems.h"
 #include "Ui/UiRequests.h"
 #include "Ui/UiText.h"
@@ -44,6 +45,19 @@ namespace
 		const bool bWasChosen = ImGui::MenuItem(Label, Shortcut);
 		Frame.Items.NameLastItem(std::format("Outliner/Menu/{}", Label));
 		return bWasChosen;
+	}
+
+	/** Returns true if the viewport leaves an entity out: it is hidden, or an entity above it is. */
+	bool IsLeftOutOfViewport(const FEditor& Editor, const WEntity& Entity)
+	{
+		for (const WEntity* Current = &Entity; Current != nullptr; Current = Current->GetParent())
+		{
+			if (Editor.IsHidden(Current->GetId()))
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 }
 
@@ -139,16 +153,27 @@ bool FOutlinerPanel::DrawRow(FUiFrame& Frame, const WEntity& Entity, bool bHasCh
 	{
 		Flags |= ImGuiTreeNodeFlags_Selected;
 	}
-	if (bIsBeingRenamed)
-	{
-		// The text field lies on the row, where the name was.
-		Flags |= ImGuiTreeNodeFlags_AllowOverlap;
-	}
 
-	// Dear ImGui tells rows apart by the identifier, so two entities may have the same name.
+	// What the viewport leaves out has its name in the colour of what cannot be used.
+	const float RowRight = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+	const bool bIsLeftOut = IsLeftOutOfViewport(Frame.Editor, Entity);
+	if (bIsLeftOut)
+	{
+		ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetColorU32(ImGuiCol_TextDisabled));
+	}
+	// Dear ImGui tells rows apart by the identifier, so two entities may have the same name. The text field and the
+	// eye lie on the row, where the name was and at its end: what the mouse is on there is theirs, and no click on the
+	// row, which the library then takes the row not to be under the mouse for.
 	const void* const RowId = reinterpret_cast<const void*>(static_cast<std::intptr_t>(EntityId));
+	ImGui::SetNextItemAllowOverlap();
 	const bool bIsOpen = ImGui::TreeNodeEx(RowId, Flags, "%s", bIsBeingRenamed ? "" : Entity.GetName().c_str());
+	if (bIsLeftOut)
+	{
+		ImGui::PopStyleColor();
+	}
 	Frame.Items.NameLastItem(std::format("Outliner/{}", EntityId));
+	const ImVec2 RowMin = ImGui::GetItemRectMin();
+	const float RowHeight = ImGui::GetItemRectSize().y;
 
 	// A click on the arrow opens or closes the row and selects nothing. Pressing the button on a row that is
 	// selected with others may be the start of dragging them all, so it selects that row alone only once the
@@ -186,11 +211,35 @@ bool FOutlinerPanel::DrawRow(FUiFrame& Frame, const WEntity& Entity, bool bHasCh
 	AcceptDroppedEntities(Frame, EntityId);
 
 	DrawRowMenu(Frame, Entity);
+
+	// A game shows everything, and nothing is hidden in it: there are no eyes while one plays.
+	const bool bHasEye = !Frame.Editor.IsPlaying();
 	if (bIsBeingRenamed)
 	{
-		DrawRenameField(Frame);
+		DrawRenameField(Frame, bHasEye ? RowHeight + ImGui::GetStyle().ItemSpacing.x : 0.0f);
+	}
+	if (bHasEye)
+	{
+		DrawEye(Frame, Entity, FVector2f(RowRight - RowHeight, RowMin.y), RowHeight);
 	}
 	return bIsOpen && bHasChildRows;
+}
+
+void FOutlinerPanel::DrawEye(FUiFrame& Frame, const WEntity& Entity, const FVector2f& Corner, float Size)
+{
+	const int64 EntityId = Entity.GetId();
+	ImGui::SameLine();
+	ImGui::SetCursorScreenPos(ImVec2(Corner.x, Corner.y));
+	ImGui::PushID(reinterpret_cast<const void*>(static_cast<std::intptr_t>(EntityId)));
+	const bool bIsHidden = Frame.Editor.IsHidden(EntityId);
+	const bool bWasClicked = bIsHidden ? FUiIcons::HiddenButton("##Eye", Size) : FUiIcons::ShownButton("##Eye", Size);
+	ImGui::PopID();
+	Frame.Items.NameLastItem(std::format("Outliner/{}/Eye", EntityId));
+	ImGui::SetItemTooltip("%s", bIsHidden ? "Show in the viewport" : "Hide in the viewport");
+	if (bWasClicked)
+	{
+		Pending.EyeClickedEntityId = EntityId;
+	}
 }
 
 void FOutlinerPanel::DrawRowMenu(FUiFrame& Frame, const WEntity& Entity)
@@ -227,7 +276,7 @@ void FOutlinerPanel::DrawRowMenu(FUiFrame& Frame, const WEntity& Entity)
 	}
 }
 
-void FOutlinerPanel::DrawRenameField(FUiFrame& Frame)
+void FOutlinerPanel::DrawRenameField(FUiFrame& Frame, float RightMargin)
 {
 	ImGui::SameLine();
 	if (bFocusRenameField)
@@ -235,7 +284,7 @@ void FOutlinerPanel::DrawRenameField(FUiFrame& Frame)
 		ImGui::SetKeyboardFocusHere();
 		bFocusRenameField = false;
 	}
-	ImGui::SetNextItemWidth(-1.0f);
+	ImGui::SetNextItemWidth(-std::max(RightMargin, 1.0f));
 	const bool bWasEntered = ImGui::InputText(
 		"##Rename", &RenameText, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
 	Frame.Items.NameLastItem("Outliner/Rename");
@@ -351,5 +400,9 @@ void FOutlinerPanel::CarryOut(FUiFrame& Frame)
 	if (!Pending.DroppedEntityIds.empty())
 	{
 		FUiCommands::AttachEntities(Editor, Pending.DroppedEntityIds, Pending.DropParentId);
+	}
+	if (Pending.EyeClickedEntityId.has_value())
+	{
+		FUiCommands::ToggleHidden(Editor, *Pending.EyeClickedEntityId);
 	}
 }

@@ -241,11 +241,13 @@ void FViewportPanel::SelectClicked(
 		return;
 	}
 
-	// What is seen under the mouse is what the ray through that point of the picture meets first.
+	// What is seen under the mouse is what the ray through that point of the picture meets first, past what the
+	// picture leaves out.
 	FEditor& Editor = Frame.Editor;
 	const FRay Ray =
 		Editor.GetViewportCamera().GetPixelRay(FVector2f(Io.MousePos.x, Io.MousePos.y) - PictureCorner, PictureSize);
-	const std::optional<FSceneRayHit> Hit = FSceneRayCast::FindFirstHit(Editor.GetScene(), Ray);
+	const std::optional<FSceneRayHit> Hit =
+		FSceneRayCast::FindFirstHit(Editor.GetScene(), Ray, Editor.GetHiddenEntities());
 	const WEntity* const Entity = Hit.has_value() ? Hit->Component->GetOwner() : nullptr;
 
 	// With Ctrl held, a click adds an entity to what is selected or takes it out, and a click on nothing changes
@@ -319,7 +321,7 @@ bool FViewportPanel::RenderScene(FSceneRenderer& Renderer, const FEditor& Editor
 		return true;
 	}
 
-	FViewportPicture::Configure(Renderer, Editor.GetViewMode());
+	FViewportPicture::Configure(Renderer, Editor.GetViewMode(), Editor.GetHiddenEntities());
 
 	// What is selected has a line around it, with everything below it.
 	Renderer.OutlinedEntities = Editor.GetSelection();

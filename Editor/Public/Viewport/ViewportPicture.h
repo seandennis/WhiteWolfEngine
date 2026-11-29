@@ -5,6 +5,8 @@
 #include "Math/LinearColor.h"
 #include "Rendering/SceneViewMode.h"
 
+#include <span>
+
 class FSceneRenderer;
 
 /**
@@ -22,8 +24,12 @@ public:
 	EDITOR_API static FLinearColor GetEmptySpaceColor(ESceneViewMode ViewMode);
 
 	/**
-	 * Sets a scene renderer up to draw the viewport's picture in a view mode: the view mode and what empty space
-	 * shows. The line around what is selected is the viewport panel's to add.
+	 * Sets a scene renderer up to draw the viewport's picture in a view mode: the view mode, what empty space shows,
+	 * and what the picture leaves out. The line around what is selected is the viewport panel's to add.
+	 *
+	 * @param HiddenEntities The entities that the picture leaves out, with everything below them, as the editor hides
+	 * them (FEditor::GetHiddenEntities).
 	 */
-	EDITOR_API static void Configure(FSceneRenderer& Renderer, ESceneViewMode ViewMode);
+	EDITOR_API static void Configure(
+		FSceneRenderer& Renderer, ESceneViewMode ViewMode, std::span<const int64> HiddenEntities);
 };

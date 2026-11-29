@@ -175,6 +175,23 @@ TEST_SUITE("Viewport commands capture")
 		CHECK(IsGrey(Picture.GetPixel(128, 72), 255));
 	}
 
+	TEST_CASE("Viewport.Capture leaves out what the viewport hides, but not while a game plays")
+	{
+		FCaptureTest Test;
+		ExecuteOrFail(Test.Editor, "Viewport.SetHidden", std::format(R"({{"Entities": [{}]}})", Test.CubeId));
+
+		CHECK(IsGrey(
+			ReadReturnedPicture(Test.Capture(R"({"Width": 64, "Height": 36})")).GetPixel(32, 18), GetEmptySpaceByte()));
+
+		// A game shows everything.
+		ExecuteOrFail(Test.Editor, "Play.Start");
+		CHECK(IsGrey(ReadReturnedPicture(Test.Capture(R"({"Width": 64, "Height": 36})")).GetPixel(32, 18), 255));
+		ExecuteOrFail(Test.Editor, "Play.Stop");
+		CHECK(IsGrey(
+			ReadReturnedPicture(Test.Capture(R"({"Width": 64, "Height": 36})")).GetPixel(32, 18), GetEmptySpaceByte()));
+		CHECK(CountLoggedErrors(Test.LogCapture) == 0);
+	}
+
 	TEST_CASE("During a game Viewport.Capture draws the game's copy, and says at which frame")
 	{
 		FCaptureTest Test;

@@ -5,6 +5,7 @@
 #include "Rendering/SceneViewMode.h"
 
 #include <memory>
+#include <span>
 #include <string>
 
 class FImage;
@@ -55,6 +56,7 @@ public:
 	 * memory.
 	 *
 	 * @param View Where the picture is seen from. Its proportions are those of the picture.
+	 * @param HiddenEntities The entities that the picture leaves out, with everything below them.
 	 * @param Width The width of the picture, from 1 to FRenderTarget::MaxDimension pixels.
 	 * @param Height The height of the picture, likewise.
 	 * @param OutPicture Receives the picture, its pixels sRGB-encoded. Unchanged on failure.
@@ -65,6 +67,7 @@ public:
 	EDITOR_API bool DrawPicture(const WScene& Scene,
 		const FCameraView& View,
 		ESceneViewMode ViewMode,
+		std::span<const int64> HiddenEntities,
 		int32 Width,
 		int32 Height,
 		FImage& OutPicture,

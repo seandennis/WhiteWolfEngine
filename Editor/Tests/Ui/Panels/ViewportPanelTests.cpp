@@ -1,5 +1,8 @@
 #include "Assets/TestAssets.h"
+#include "Math/Color.h"
 #include "Object/ObjectGlobals.h"
+#include "Rendering/Image.h"
+#include "Rendering/SceneViewMode.h"
 #include "Rendering/StaticMesh.h"
 #include "Rendering/StaticMeshComponent.h"
 #include "Scene/Entity.h"
@@ -571,6 +574,34 @@ TEST_SUITE("FViewportPanel")
 		Test.Click("Viewport");
 
 		CHECK(Test.Editor.GetSelection() == std::vector<int64>{Wheel});
+	}
+
+	TEST_CASE("What the viewport hides is not drawn, and a click goes through it to what is behind it")
+	{
+		FEditorUiTest Test;
+		Test.Editor.SetViewMode(ESceneViewMode::Unlit);
+		const FViewportCamera Camera = Test.Editor.GetViewportCamera();
+		const int64 Near = AddBox(Test, "Near", Camera.GetFocusPoint());
+		Test.DrawFrames(2);
+		const FVector2D Middle = Test.RequireItem("Viewport").GetCenter();
+		const auto ReadMiddle = [&Test, &Middle]()
+		{
+			return Test.ReadPicture().GetPixel(static_cast<int32>(Middle.x), static_cast<int32>(Middle.y));
+		};
+		// A box without a material is white, and the empty space around it a dark grey.
+		REQUIRE(ReadMiddle().R == 255);
+
+		Test.Editor.SetHiddenEntities({Near});
+		Test.DrawFrames(2);
+		CHECK(ReadMiddle().R < 100);
+		Test.Click("Viewport");
+		CHECK(Test.Editor.GetSelection().empty());
+
+		const int64 Far = AddBox(Test, "Far", Camera.GetFocusPoint() + FVector(Camera.GetForward()) * 3.0);
+		Test.DrawFrame();
+		Test.Click("Viewport");
+		CHECK(Test.Editor.GetSelection() == std::vector<int64>{Far});
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
 	TEST_CASE("With Ctrl held, a click adds an entity to what is selected or takes it out")

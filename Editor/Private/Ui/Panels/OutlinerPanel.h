@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 
+#include "Math/Vector.h"
+
 #include <optional>
 #include <string>
 #include <vector>
@@ -48,6 +50,9 @@ private:
 		/** The entities that were dropped, and the entity they were dropped on; on none if at the root. */
 		std::vector<int64> DroppedEntityIds;
 		std::optional<int64> DropParentId;
+
+		/** The entity whose eye was clicked, which is to be hidden in the viewport, or shown again. */
+		std::optional<int64> EyeClickedEntityId;
 	};
 
 	/** Starts the renaming that another part of the user interface, or this panel's own menu, asked for. */
@@ -67,8 +72,21 @@ private:
 	/** Lays out the menu that a right click on a row opens. */
 	void DrawRowMenu(FUiFrame& Frame, const WEntity& Entity);
 
-	/** Lays out the text field that stands in for the name of the entity being renamed. */
-	void DrawRenameField(FUiFrame& Frame);
+	/**
+	 * Lays out the text field that stands in for the name of the entity being renamed.
+	 *
+	 * @param RightMargin How much room the field leaves at the end of the row, in pixels: for the eye.
+	 */
+	void DrawRenameField(FUiFrame& Frame, float RightMargin);
+
+	/**
+	 * Lays out the eye at the end of the row of an entity, which hides the entity in the viewport, or shows it again:
+	 * an open eye while it is shown, one that is struck through while it is hidden.
+	 *
+	 * @param Corner Where its top left corner is on the surface.
+	 * @param Size How wide and high it is: as high as the row.
+	 */
+	void DrawEye(FUiFrame& Frame, const WEntity& Entity, const FVector2f& Corner, float Size);
 
 	/** Makes the last item a place where dragged entities can be dropped, to become children of the given entity. */
 	void AcceptDroppedEntities(FUiFrame& Frame, std::optional<int64> ParentId);

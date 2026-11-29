@@ -1,4 +1,6 @@
+#include "Commands/CommandResult.h"
 #include "Editor.h"
+#include "Json/JsonValue.h"
 #include "Rendering/MeshShapes.h"
 #include "Rendering/SceneViewMode.h"
 #include "Rendering/StaticMesh.h"
@@ -446,5 +448,74 @@ TEST_SUITE("Viewport commands")
 		CHECK_FALSE(Result.HasSucceeded());
 		CHECK(Result.GetError() == ExpectedError);
 		CHECK(Editor.GetViewportCamera() == Before);
+	}
+
+	TEST_CASE("Viewport.SetHidden hides entities, which Viewport.GetHidden names in the order they were hidden")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		const int64 Wall = Editor.GetScene().CreateEntity("Wall")->GetId();
+		const int64 Roof = Editor.GetScene().CreateEntity("Roof")->GetId();
+
+		const FCommandResult Hidden = Editor.ExecuteCommand(
+			"Viewport.SetHidden", ParseTestJson(std::format(R"({{"Entities": [{}, {}]}})", Roof, Wall)));
+
+		INFO("Error: ", Hidden.GetError());
+		REQUIRE(Hidden.HasSucceeded());
+		CHECK(Editor.GetHiddenEntities() == std::vector<int64>{Roof, Wall});
+		const FCommandResult Read = Editor.ExecuteCommand("Viewport.GetHidden", FJsonValue());
+		REQUIRE(Read.HasSucceeded());
+		CHECK(WriteTestJson(Read.GetValue()) == std::format(R"({{"Entities":[{},{}]}})", Roof, Wall));
+
+		// An empty list shows everything again, and none of it is a step of the history.
+		REQUIRE(Editor.ExecuteCommand("Viewport.SetHidden", ParseTestJson(R"({"Entities": []})")).HasSucceeded());
+		CHECK(Editor.GetHiddenEntities().empty());
+		CHECK_FALSE(Editor.GetHistory().CanUndo());
+	}
+
+	TEST_CASE("Viewport.SetHidden refuses what is not a list of entities, and leaves what is hidden as it was")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		const int64 Wall = Editor.GetScene().CreateEntity("Wall")->GetId();
+		Editor.SetHiddenEntities({Wall});
+		std::string ArgumentText;
+		std::string ExpectedError;
+		SUBCASE("Entities is not a list")
+		{
+			ArgumentText = std::format(R"({{"Entities": {}}})", Wall);
+			ExpectedError = "Entities must be an array of entity identifiers, but is a number.";
+		}
+		SUBCASE("An entity that does not exist")
+		{
+			ArgumentText = std::format(R"({{"Entities": [{}, 99]}})", Wall);
+			ExpectedError = "There is no entity with the identifier 99.";
+		}
+
+		const FCommandResult Result = Editor.ExecuteCommand("Viewport.SetHidden", ParseTestJson(ArgumentText));
+
+		CHECK_FALSE(Result.HasSucceeded());
+		CHECK(Result.GetError() == ExpectedError);
+		CHECK(Editor.GetHiddenEntities() == std::vector<int64>{Wall});
+	}
+
+	TEST_CASE("While a game plays, Viewport.SetHidden is refused, and Viewport.GetHidden names nothing")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		const int64 Wall = Editor.GetScene().CreateEntity("Wall")->GetId();
+		Editor.SetHiddenEntities({Wall});
+		Editor.StartPlay();
+
+		const FCommandResult Refused =
+			Editor.ExecuteCommand("Viewport.SetHidden", ParseTestJson(R"({"Entities": []})"));
+		const FCommandResult Read = Editor.ExecuteCommand("Viewport.GetHidden", FJsonValue());
+
+		CHECK_FALSE(Refused.HasSucceeded());
+		CHECK(Refused.GetError().starts_with("Viewport.SetHidden cannot be given while a game plays"));
+		REQUIRE(Read.HasSucceeded());
+		CHECK(WriteTestJson(Read.GetValue()) == R"({"Entities":[]})");
+		Editor.StopPlay();
+		CHECK(Editor.GetHiddenEntities() == std::vector<int64>{Wall});
 	}
 }

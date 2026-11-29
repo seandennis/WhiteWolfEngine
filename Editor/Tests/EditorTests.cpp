@@ -177,8 +177,10 @@ TEST_SUITE("FEditor")
 			"Viewport.Capture",
 			"Viewport.Focus",
 			"Viewport.GetCamera",
+			"Viewport.GetHidden",
 			"Viewport.GetViewMode",
 			"Viewport.SetCamera",
+			"Viewport.SetHidden",
 			"Viewport.SetViewMode",
 		};
 		CHECK(Names == ExpectedNames);
@@ -230,8 +232,10 @@ TEST_SUITE("FEditor")
 			"Viewport.Capture",
 			"Viewport.Focus",
 			"Viewport.GetCamera",
+			"Viewport.GetHidden",
 			"Viewport.GetViewMode",
 			"Viewport.SetCamera",
+			"Viewport.SetHidden",
 			"Viewport.SetViewMode",
 		};
 		CHECK(Names == ExpectedNames);
@@ -277,6 +281,7 @@ TEST_SUITE("FEditor")
 			"Scene.New",
 			"Scene.Open",
 			"Scene.Save",
+			"Viewport.SetHidden",
 		};
 		CHECK(Names == ExpectedNames);
 	}

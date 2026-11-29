@@ -5,6 +5,7 @@
 #include "Commands/CommandRegistry.h"
 #include "Commands/CommandTargets.h"
 #include "Commands/CommandVectors.h"
+#include "Commands/CommandWhilePlaying.h"
 #include "Editor.h"
 #include "EditorGraphics.h"
 #include "Json/JsonValue.h"
@@ -144,6 +145,7 @@ namespace
 		if (!Editor.GetGraphics().DrawPicture(Editor.GetScene(),
 				Editor.GetViewportCamera().GetView(),
 				Editor.GetViewMode(),
+				Editor.GetHiddenEntities(),
 				Width,
 				Height,
 				Picture,
@@ -282,6 +284,32 @@ namespace
 		return FCommandResult::Success();
 	}
 
+	FCommandResult SetHidden(FEditor& Editor, const FCommandArguments& Arguments)
+	{
+		std::vector<int64> EntityIds;
+		std::string Error;
+		if (!FCommandTargets::ReadEntityIds(Editor, Arguments.GetJson("Entities"), EntityIds, Error))
+		{
+			return FCommandResult::Failure(std::move(Error));
+		}
+
+		Editor.SetHiddenEntities(EntityIds);
+		return FCommandResult::Success();
+	}
+
+	FCommandResult GetHidden(FEditor& Editor, const FCommandArguments& /*Arguments*/)
+	{
+		FJsonValue Entities = FJsonValue::MakeArray();
+		for (const int64 EntityId : Editor.GetHiddenEntities())
+		{
+			Entities.AddElement(EntityId);
+		}
+
+		FJsonValue Value = FJsonValue::MakeObject();
+		Value.SetMember("Entities", std::move(Entities));
+		return FCommandResult::Success(std::move(Value));
+	}
+
 	/** Adds the place of an entity, and of everything below it in the tree, to a box. */
 	void AddLocations(const WEntity& Entity, FBox& Bounds)
 	{
@@ -401,6 +429,27 @@ void FViewportCommands::Register(FCommandRegistry& Registry)
 				"exactly its base colour; AmbientOcclusion for the ambient occlusion by itself, in shades of grey.")},
 			ECommandEffect::LeavesScene},
 		SetViewMode);
+
+	Registry.Register(
+		{"Viewport.SetHidden",
+			"Hides entities in the viewport, with everything below them, and shows every other entity, as the eyes of "
+			"the outliner do: the viewport's picture, Viewport.Capture and a click or a drop on the picture leave them "
+			"out, as if they were not there. It is a way of looking at the scene: nothing in the scene changes, a game "
+			"shows everything, and hiding cannot be undone and is not saved. An entity that is deleted is shown when "
+			"an undo brings it back after the scene has gone back to before it was made.",
+			{FCommandParameter::Required("Entities",
+				ECommandArgumentType::Json,
+				"An array of the identifiers of the entities to hide. An empty array shows everything.")},
+			ECommandEffect::LeavesScene,
+			ECommandWhilePlaying::Refused},
+		SetHidden);
+
+	Registry.Register({"Viewport.GetHidden",
+						  "Returns the identifiers of the entities that the viewport hides, in the order they were "
+						  "hidden: none while a game plays.",
+						  {},
+						  ECommandEffect::LeavesScene},
+		GetHidden);
 
 	Registry.Register(
 		{"Viewport.Capture",

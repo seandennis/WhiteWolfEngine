@@ -20,8 +20,10 @@ FLinearColor FViewportPicture::GetEmptySpaceColor(ESceneViewMode ViewMode)
 	return ViewMode == ESceneViewMode::Lit ? EmptySpaceLight : EmptySpaceColor;
 }
 
-void FViewportPicture::Configure(FSceneRenderer& Renderer, ESceneViewMode ViewMode)
+void FViewportPicture::Configure(
+	FSceneRenderer& Renderer, ESceneViewMode ViewMode, std::span<const int64> HiddenEntities)
 {
 	Renderer.ViewMode = ViewMode;
 	Renderer.BackgroundColor = GetEmptySpaceColor(ViewMode);
+	Renderer.HiddenEntities.assign(HiddenEntities.begin(), HiddenEntities.end());
 }

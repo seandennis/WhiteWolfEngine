@@ -553,9 +553,11 @@ bool FAssetPictures::DrawSubject(FEditorGraphics& Graphics,
 	{
 		const FVector Center = Bounds.GetCenter();
 		std::string Error;
+		// The stage hides nothing: it is never edited, so nothing is in the way on it.
 		bIsDrawn = Graphics.DrawPicture(GetStage(),
 			MakeStageView(Center, FindReach(Subject, Center)),
 			ESceneViewMode::Lit,
+			{},
 			Size,
 			Size,
 			OutPicture,

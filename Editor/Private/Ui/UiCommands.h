@@ -148,6 +148,15 @@ public:
 	 */
 	static void ToggleSelection(FEditor& Editor, int64 EntityId);
 
+	/** Viewport.SetHidden: hides the given entities in the viewport, with what is below them, and shows every other. */
+	static void SetHidden(FEditor& Editor, const std::vector<int64>& EntityIds);
+
+	/**
+	 * Viewport.SetHidden: hides an entity in the viewport that is shown there, or shows one that is hidden, as its eye
+	 * in the outliner does. Not while a game plays, in which nothing is hidden.
+	 */
+	static void ToggleHidden(FEditor& Editor, int64 EntityId);
+
 	/**
 	 * Entity.Create: creates an entity and selects it.
 	 *

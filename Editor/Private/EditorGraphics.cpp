@@ -27,6 +27,7 @@ FRenderDevice* FEditorGraphics::Open(const FRenderDeviceDescription& Description
 bool FEditorGraphics::DrawPicture(const WScene& Scene,
 	const FCameraView& View,
 	ESceneViewMode ViewMode,
+	std::span<const int64> HiddenEntities,
 	int32 Width,
 	int32 Height,
 	FImage& OutPicture,
@@ -52,7 +53,7 @@ bool FEditorGraphics::DrawPicture(const WScene& Scene,
 		return false;
 	}
 
-	FViewportPicture::Configure(*PictureRenderer, ViewMode);
+	FViewportPicture::Configure(*PictureRenderer, ViewMode, HiddenEntities);
 	FImage Picture;
 	if (!PictureRenderer->Render(Scene, View, *Target, OutError) || !Target->ReadPixels(Picture, OutError))
 	{

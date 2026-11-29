@@ -273,6 +273,29 @@ public:
 	 */
 	EDITOR_API void SetSelection(const std::vector<int64>& EntityIds);
 
+	/**
+	 * Returns the identifiers of the entities that the viewport leaves out of the scene being edited, with everything
+	 * below them, in the order they were hidden: what its picture, a picture that Viewport.Capture takes, a click and
+	 * a drop leave out (FSceneRenderer::HiddenEntities). None while a game plays, which shows everything. An entity
+	 * that no longer exists is not among them, and is hidden again if an undo or a redo brings it back, unless the
+	 * scene was taken back to a state from before the entity was made: the scene gives its identifier out again then.
+	 */
+	EDITOR_API std::vector<int64> GetHiddenEntities() const;
+
+	/** Returns true if the entity with the given identifier exists and is hidden itself, not only below a hidden one.
+	 */
+	EDITOR_API bool IsHidden(int64 EntityId) const;
+
+	/**
+	 * Hides the given entities and shows every other. What is hidden is not part of the scene: hiding is not a step of
+	 * the history, and a scene that replaces the one being edited (SetScene) starts with nothing hidden. A game cannot
+	 * be hidden in: calling this while a game plays is a fatal error.
+	 *
+	 * @param EntityIds The identifiers of the entities, in the order they count as hidden. An identifier that is given
+	 * more than once counts once, where it is given first, and one that no entity of the scene has is ignored.
+	 */
+	EDITOR_API void SetHiddenEntities(const std::vector<int64>& EntityIds);
+
 	/** Returns the point of view from which the viewport shows the scene. */
 	const FViewportCamera& GetViewportCamera() const
 	{
@@ -477,6 +500,9 @@ private:
 
 	/** The identifiers of the selected entities, some of which may no longer exist; see GetSelection. */
 	std::vector<int64> SelectedEntityIds;
+
+	/** The identifiers of the hidden entities, some of which may no longer exist; see GetHiddenEntities. */
+	std::vector<int64> HiddenEntityIds;
 
 	/**
 	 * The selected identifiers that the last undo or redo took from the scene, and that the scene will give out again:

@@ -242,6 +242,7 @@ TEST_SUITE("FAgentServer")
 			"Scene.New",
 			"Scene.Open",
 			"Scene.Save",
+			"Viewport.SetHidden",
 		};
 		CHECK(Refused == ExpectedRefused);
 	}

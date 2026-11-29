@@ -188,6 +188,7 @@ void FEditor::SetScene(WScene& NewScene, std::filesystem::path NewScenePath)
 	// The identifiers of the old scene's entities mean nothing in the new one, or other entities.
 	SelectedEntityIds.clear();
 	SelectedIdsToBeGivenOut.clear();
+	HiddenEntityIds.clear();
 }
 
 void FEditor::SetScenePath(std::filesystem::path NewScenePath)
@@ -396,6 +397,46 @@ void FEditor::SetSelection(const std::vector<int64>& EntityIds)
 	}
 }
 
+std::vector<int64> FEditor::GetHiddenEntities() const
+{
+	// A game shows everything: what is hidden is hidden in the scene being edited, which waits while it plays.
+	std::vector<int64> Hidden;
+	if (IsPlaying())
+	{
+		return Hidden;
+	}
+	const WScene& CurrentScene = GetScene();
+	for (const int64 EntityId : HiddenEntityIds)
+	{
+		if (CurrentScene.FindEntityById(EntityId) != nullptr)
+		{
+			Hidden.push_back(EntityId);
+		}
+	}
+	return Hidden;
+}
+
+bool FEditor::IsHidden(int64 EntityId) const
+{
+	const bool bIsAmongHidden = std::ranges::find(HiddenEntityIds, EntityId) != HiddenEntityIds.end();
+	return !IsPlaying() && bIsAmongHidden && GetScene().FindEntityById(EntityId) != nullptr;
+}
+
+void FEditor::SetHiddenEntities(const std::vector<int64>& EntityIds)
+{
+	WW_CHECKF(!IsPlaying(), "Entities of the scene being edited were hidden while a game played");
+	const WScene& CurrentScene = GetScene();
+	HiddenEntityIds.clear();
+	for (const int64 EntityId : EntityIds)
+	{
+		const bool bIsNew = std::ranges::find(HiddenEntityIds, EntityId) == HiddenEntityIds.end();
+		if (bIsNew && CurrentScene.FindEntityById(EntityId) != nullptr)
+		{
+			HiddenEntityIds.push_back(EntityId);
+		}
+	}
+}
+
 void FEditor::SetViewportCamera(const FViewportCamera& NewCamera)
 {
 	WW_CHECKF(NewCamera.IsValid(), "The camera of the viewport was given numbers that no picture can be drawn from");
@@ -554,6 +595,10 @@ void FEditor::RestoreState(const std::string& State)
 			SelectedIdsToBeGivenOut.push_back(EntityId);
 		}
 	}
+	// Of what is hidden, what the scene is still to give the identifier of out again is let go of at once, unlike what
+	// is selected: an entity that a redo brings back with such an identifier is shown again, and none that the scene
+	// makes next can be found hidden.
+	std::erase_if(HiddenEntityIds, [Restored](int64 EntityId) { return EntityId >= Restored->GetNextId(); });
 
 	// The history's current state has to be what the scene and the assets now write down as, or the next command
 	// would seem to have changed them. It is the same text unless something does not survive being saved and loaded

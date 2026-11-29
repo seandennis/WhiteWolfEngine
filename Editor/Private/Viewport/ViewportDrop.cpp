@@ -67,7 +67,9 @@ namespace
 	FDropPoint FindDropPoint(const FEditor& Editor, const FRay& Ray)
 	{
 		FDropPoint Point;
-		if (const std::optional<FSceneRayHit> Hit = FSceneRayCast::FindFirstHit(Editor.GetScene(), Ray))
+		// Past what the viewport leaves out: the user sees what is behind it.
+		if (const std::optional<FSceneRayHit> Hit =
+				FSceneRayCast::FindFirstHit(Editor.GetScene(), Ray, Editor.GetHiddenEntities()))
 		{
 			Point.Location = Ray.GetPoint(Hit->Distance);
 			Point.Normal = Hit->Normal;

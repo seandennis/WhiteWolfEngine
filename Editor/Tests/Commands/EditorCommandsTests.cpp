@@ -116,6 +116,7 @@ TEST_SUITE("Editor commands")
 			"Scene.New",
 			"Scene.Open",
 			"Scene.Save",
+			"Viewport.SetHidden",
 		};
 		CHECK(Refused == ExpectedRefused);
 	}

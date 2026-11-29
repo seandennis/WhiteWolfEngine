@@ -150,6 +150,26 @@ TEST_SUITE("FViewportDrop")
 		CHECK(Drop.Sentence == "Place Cube on the ground");
 	}
 
+	TEST_CASE("A drop goes through what the viewport hides, onto what is behind it, but not while a game plays")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		LookFromFront(Editor);
+		const int64 Near = AddCube(Editor, "Near", FVector(0.0)).GetId();
+		AddCube(Editor, "Far", FVector(0.0, 0.0, -5.0));
+		Editor.SetHiddenEntities({Near});
+
+		const FViewportDrop Drop =
+			FViewportDrop::Find(Editor, EContentKind::Mesh, "Engine/Shapes#Cube", Middle, PictureSize);
+
+		CHECK(Drop.Location == FVector(0.0, 0.0, -4.5));
+		CHECK(Drop.Sentence == "Place Cube on \"Far\"");
+		Editor.StartPlay();
+		CHECK(FViewportDrop::Find(Editor, EContentKind::Mesh, "Engine/Shapes#Cube", Middle, PictureSize).Location ==
+			FVector(0.0, 0.0, 0.5));
+		Editor.StopPlay();
+	}
+
 	TEST_CASE("A mesh is taken however far it is, also where the ray goes through the ground before it meets the mesh")
 	{
 		const FScopedEditorTest EditorTest;
