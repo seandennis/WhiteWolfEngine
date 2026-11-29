@@ -4,6 +4,7 @@
 
 #include "Input/InputEvent.h"
 #include "Input/Key.h"
+#include "Input/KeyboardEvent.h"
 #include "Input/MouseButton.h"
 
 #include <bitset>
@@ -24,14 +25,15 @@ class FInputState
 public:
 	/**
 	 * Starts a new frame: forgets which keys and buttons were pressed or released during the previous frame, what was
-	 * typed and what was dropped, and resets the mouse and scroll deltas. Keys that are held stay down. Call it once
-	 * per frame, before the frame's events are handled.
+	 * typed, what the keyboard did and what was dropped, and resets the mouse and scroll deltas. Keys that are held
+	 * stay down. Call it once per frame, before the frame's events are handled.
 	 */
 	ENGINE_API void BeginFrame();
 
 	/**
 	 * Records that a key went down or came up. Pressing a key that is already down, or releasing one that is up,
-	 * changes nothing. A key outside the range of EKey is ignored.
+	 * changes nothing. EKey::Unknown, which is no key and stands for a character among what the keyboard did
+	 * (FKeyboardEvent), and a key outside the range of EKey are ignored.
 	 */
 	ENGINE_API void HandleKeyEvent(EKey Key, EInputEvent Event);
 
@@ -118,6 +120,17 @@ public:
 	}
 
 	/**
+	 * Returns what the keyboard did during the current frame, in the order it came: the keys that went down or came
+	 * up, and the characters that were typed, where they were typed between them. A press of a key that is down
+	 * already, or a release of one that is up, is no event, and neither is a character that HandleTypedCharacter
+	 * ignores; letting go of everything (ReleaseAll) is a release of each key that was down.
+	 */
+	const std::vector<FKeyboardEvent>& GetKeyboardEvents() const
+	{
+		return KeyboardEvents;
+	}
+
+	/**
 	 * Returns the files that were dropped on the window during the current frame, in the order they came: whole paths
 	 * in UTF-8. Letting go of the keys and buttons, or losing the keyboard, keeps them: a drag from another program
 	 * ends while that program has the keyboard.
@@ -168,6 +181,7 @@ private:
 	std::bitset<MouseButtonCount> MouseButtonsReleased;
 
 	std::string TypedText;
+	std::vector<FKeyboardEvent> KeyboardEvents;
 	std::vector<std::string> DroppedFiles;
 
 	FVector2D MousePosition = FVector2D(0.0);

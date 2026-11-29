@@ -1,5 +1,9 @@
 #include "Input/InputState.h"
 
+#include "Input/InputEvent.h"
+#include "Input/Key.h"
+#include "Input/KeyboardEvent.h"
+
 #include <doctest/doctest.h>
 
 #include <ostream>
@@ -195,6 +199,60 @@ TEST_SUITE("FInputState")
 		CHECK_FALSE(Input.IsKeyDown(EKey::W));
 		CHECK_FALSE(Input.WasKeyPressed(EKey::W));
 		CHECK(Input.GetTypedText() == "w");
+	}
+
+	TEST_CASE("What the keyboard did is kept in the order it came, the characters between the keys")
+	{
+		FInputState Input;
+
+		Input.HandleTypedCharacter(U'd');
+		Input.HandleKeyEvent(EKey::Enter, EInputEvent::Pressed);
+		Input.HandleKeyEvent(EKey::Enter, EInputEvent::Released);
+		Input.HandleKeyEvent(EKey::Backspace, EInputEvent::Pressed);
+		Input.HandleTypedCharacter(U'\xE9');
+
+		CHECK(Input.GetKeyboardEvents() ==
+			std::vector<FKeyboardEvent>{{EKey::Unknown, EInputEvent::Pressed, U'd'},
+				{EKey::Enter, EInputEvent::Pressed, 0},
+				{EKey::Enter, EInputEvent::Released, 0},
+				{EKey::Backspace, EInputEvent::Pressed, 0},
+				{EKey::Unknown, EInputEvent::Pressed, U'\xE9'}});
+	}
+
+	TEST_CASE("What changes no key, and a character that is no text, is no event of the keyboard")
+	{
+		FInputState Input;
+		Input.HandleKeyEvent(EKey::A, EInputEvent::Pressed);
+		Input.BeginFrame();
+
+		Input.HandleKeyEvent(EKey::A, EInputEvent::Pressed);
+		Input.HandleKeyEvent(EKey::B, EInputEvent::Released);
+		Input.HandleKeyEvent(static_cast<EKey>(1000), EInputEvent::Pressed);
+		// Unknown is no key, and would read as a character among the events.
+		Input.HandleKeyEvent(EKey::Unknown, EInputEvent::Pressed);
+		Input.HandleTypedCharacter(U'\r');
+		Input.HandleTypedCharacter(static_cast<char32_t>(0xD800));
+
+		CHECK(Input.GetKeyboardEvents().empty());
+		CHECK_FALSE(Input.IsKeyDown(EKey::Unknown));
+		Input.HandleFocusLost();
+		CHECK(Input.GetKeyboardEvents() == std::vector<FKeyboardEvent>{{EKey::A, EInputEvent::Released, 0}});
+	}
+
+	TEST_CASE("Letting go of everything is a release of each key that was down, and a new frame forgets the events")
+	{
+		FInputState Input;
+		Input.HandleKeyEvent(EKey::LeftAlt, EInputEvent::Pressed);
+		Input.HandleKeyEvent(EKey::Tab, EInputEvent::Pressed);
+		Input.BeginFrame();
+
+		Input.HandleFocusLost();
+
+		CHECK(Input.GetKeyboardEvents() ==
+			std::vector<FKeyboardEvent>{
+				{EKey::Tab, EInputEvent::Released, 0}, {EKey::LeftAlt, EInputEvent::Released, 0}});
+		Input.BeginFrame();
+		CHECK(Input.GetKeyboardEvents().empty());
 	}
 
 	TEST_CASE("Mouse buttons follow the same rules as keys")

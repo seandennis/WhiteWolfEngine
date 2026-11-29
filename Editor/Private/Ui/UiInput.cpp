@@ -1,12 +1,20 @@
 #include "Ui/UiInput.h"
 
+#include "Core/Utf8.h"
+#include "Input/InputEvent.h"
 #include "Input/InputState.h"
 #include "Input/Key.h"
+#include "Input/KeyboardEvent.h"
 #include "Input/MouseButton.h"
 #include "Ui/ImGuiLibrary.h"
 
+#include <algorithm>
 #include <array>
 #include <cfloat>
+#include <cstddef>
+#include <initializer_list>
+#include <string>
+#include <vector>
 
 namespace
 {
@@ -134,6 +142,54 @@ namespace
 		FMouseButtonPair{EMouseButton::Extra2, 4},
 	};
 
+	/** A key that modifies others, and the modifier of Dear ImGui that it is one of the two keys of. */
+	struct FModifierKey
+	{
+		EKey Key;
+		ImGuiKey Modifier;
+	};
+
+	constexpr std::array ModifierKeys = {
+		FModifierKey{EKey::LeftControl, ImGuiMod_Ctrl},
+		FModifierKey{EKey::RightControl, ImGuiMod_Ctrl},
+		FModifierKey{EKey::LeftShift, ImGuiMod_Shift},
+		FModifierKey{EKey::RightShift, ImGuiMod_Shift},
+		FModifierKey{EKey::LeftAlt, ImGuiMod_Alt},
+		FModifierKey{EKey::RightAlt, ImGuiMod_Alt},
+		FModifierKey{EKey::LeftSuper, ImGuiMod_Super},
+		FModifierKey{EKey::RightSuper, ImGuiMod_Super},
+	};
+
+	/** Whether each of ModifierKeys is down, at the same places. */
+	using FModifierStates = std::array<bool, ModifierKeys.size()>;
+
+	/**
+	 * Returns true if a key was down when the frame began: the opposite of what it did first in the frame, or as it is
+	 * now if it did nothing.
+	 */
+	bool WasDownWhenFrameBegan(const FInputState& Input, const std::vector<FKeyboardEvent>& Events, EKey Key)
+	{
+		const auto First = std::ranges::find(Events, Key, &FKeyboardEvent::Key);
+		return First != Events.end() ? First->Event == EInputEvent::Released : Input.IsKeyDown(Key);
+	}
+
+	/**
+	 * Tells the library whether each modifier is down, which it is while either of its keys is. It ignores a report
+	 * that changes nothing.
+	 */
+	void ReportModifiers(const FModifierStates& States, ImGuiIO& Io)
+	{
+		for (const ImGuiKey Modifier : {ImGuiMod_Ctrl, ImGuiMod_Shift, ImGuiMod_Alt, ImGuiMod_Super})
+		{
+			bool bIsDown = false;
+			for (std::size_t Index = 0; Index < ModifierKeys.size(); ++Index)
+			{
+				bIsDown = bIsDown || (ModifierKeys[Index].Modifier == Modifier && States[Index]);
+			}
+			Io.AddKeyEvent(Modifier, bIsDown);
+		}
+	}
+
 	/**
 	 * Reports a key or button as down or up through Send. One that went both ways within the frame is first
 	 * reported in the state it passed through, which is the opposite of the one it ended in. Dear ImGui ignores a
@@ -178,22 +234,45 @@ void FUiInput::Feed(const FInputState& Input, ImGuiIO& Io)
 		Io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
 	}
 
-	// The modifiers come before the keys they modify, as they do from Dear ImGui's own platform code.
-	const bool bIsControlDown = Input.IsKeyDown(EKey::LeftControl) || Input.IsKeyDown(EKey::RightControl);
-	const bool bIsShiftDown = Input.IsKeyDown(EKey::LeftShift) || Input.IsKeyDown(EKey::RightShift);
-	const bool bIsAltDown = Input.IsKeyDown(EKey::LeftAlt) || Input.IsKeyDown(EKey::RightAlt);
-	const bool bIsSuperDown = Input.IsKeyDown(EKey::LeftSuper) || Input.IsKeyDown(EKey::RightSuper);
-	Io.AddKeyEvent(ImGuiMod_Ctrl, bIsControlDown);
-	Io.AddKeyEvent(ImGuiMod_Shift, bIsShiftDown);
-	Io.AddKeyEvent(ImGuiMod_Alt, bIsAltDown);
-	Io.AddKeyEvent(ImGuiMod_Super, bIsSuperDown);
-
+	// The keys and the typed characters, in the order they came: a text field takes a letter and the Enter after it
+	// in one frame, as they were typed, where Enter before the letter would leave the field without it. Each key
+	// that modifies others is told as a modifier before the keys it modifies, as Dear ImGui's own platform code does,
+	// beginning with how the modifiers were when the frame began.
+	const std::vector<FKeyboardEvent>& Events = Input.GetKeyboardEvents();
+	FModifierStates ModifierStates{};
+	for (std::size_t Index = 0; Index < ModifierKeys.size(); ++Index)
+	{
+		ModifierStates[Index] = WasDownWhenFrameBegan(Input, Events, ModifierKeys[Index].Key);
+	}
+	ReportModifiers(ModifierStates, Io);
+	// Every key is told as it was when the frame began, too. The library ignores a report that changes nothing, and
+	// one that changes something puts right a key whose change came in a frame that was not drawn, as while the window
+	// is minimised: the library would otherwise take a key that came up then for one that is still down.
 	for (const FKeyPair& Pair : KeyPairs)
 	{
-		ReportState(Input.IsKeyDown(Pair.Key),
-			Input.WasKeyPressed(Pair.Key),
-			Input.WasKeyReleased(Pair.Key),
-			[&Io, &Pair](bool bIsDown) { Io.AddKeyEvent(Pair.UiKey, bIsDown); });
+		Io.AddKeyEvent(Pair.UiKey, WasDownWhenFrameBegan(Input, Events, Pair.Key));
+	}
+	for (const FKeyboardEvent& Event : Events)
+	{
+		if (Event.Key == EKey::Unknown)
+		{
+			std::string Character;
+			FUtf8::AppendCharacter(Character, Event.Character);
+			Io.AddInputCharactersUTF8(Character.c_str());
+			continue;
+		}
+		const bool bIsDown = Event.Event == EInputEvent::Pressed;
+		const auto Modifier = std::ranges::find(ModifierKeys, Event.Key, &FModifierKey::Key);
+		if (Modifier != ModifierKeys.end())
+		{
+			ModifierStates[static_cast<std::size_t>(Modifier - ModifierKeys.begin())] = bIsDown;
+			ReportModifiers(ModifierStates, Io);
+		}
+		const auto Pair = std::ranges::find(KeyPairs, Event.Key, &FKeyPair::Key);
+		if (Pair != KeyPairs.end())
+		{
+			Io.AddKeyEvent(Pair->UiKey, bIsDown);
+		}
 	}
 
 	for (const FMouseButtonPair& Pair : MouseButtonPairs)
@@ -208,10 +287,5 @@ void FUiInput::Feed(const FInputState& Input, ImGuiIO& Io)
 	if (Scroll.x != 0.0 || Scroll.y != 0.0)
 	{
 		Io.AddMouseWheelEvent(static_cast<float>(Scroll.x), static_cast<float>(Scroll.y));
-	}
-
-	if (!Input.GetTypedText().empty())
-	{
-		Io.AddInputCharactersUTF8(Input.GetTypedText().c_str());
 	}
 }

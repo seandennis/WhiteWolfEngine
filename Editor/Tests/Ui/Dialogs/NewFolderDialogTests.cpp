@@ -1,4 +1,5 @@
 #include "Assets/TestAssets.h"
+#include "Input/InputEvent.h"
 #include "Input/Key.h"
 #include "Input/MouseButton.h"
 #include "Math/Vector.h"
@@ -89,6 +90,39 @@ TEST_SUITE("FNewFolderDialog")
 			Test.Click("ContentBrowser/Menu/New Folder...");
 			Test.PressKey(EKey::Enter);
 			CHECK(std::filesystem::is_directory(Test.Content / "Models" / "NewFolder"));
+		}
+		CHECK_FALSE(Test.HasItem("NewFolder/Path"));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("What is typed in one frame is taken in the order it was typed: a letter before Enter, Backspace first")
+	{
+		FContentBrowserTest Test;
+		Test.Refresh();
+		OpenNewFolderWindow(Test, "ContentBrowser/Tree/Content");
+		Test.Type("Gol");
+
+		SUBCASE("A letter and then Enter, as a slow frame gets them")
+		{
+			Test.Input.HandleTypedCharacter(U'd');
+			Test.Input.HandleKeyEvent(EKey::Enter, EInputEvent::Pressed);
+			Test.DrawFrame();
+			Test.Input.HandleKeyEvent(EKey::Enter, EInputEvent::Released);
+			Test.DrawFrames(3);
+
+			CHECK(std::filesystem::is_directory(Test.Content / "Gold"));
+			CHECK_FALSE(std::filesystem::exists(Test.Content / "Gol"));
+		}
+		SUBCASE("Backspace and then a letter")
+		{
+			Test.Input.HandleKeyEvent(EKey::Backspace, EInputEvent::Pressed);
+			Test.Input.HandleTypedCharacter(U'x');
+			Test.DrawFrame();
+			Test.Input.HandleKeyEvent(EKey::Backspace, EInputEvent::Released);
+			Test.DrawFrames(3);
+			Test.PressKey(EKey::Enter);
+
+			CHECK(std::filesystem::is_directory(Test.Content / "Gox"));
 		}
 		CHECK_FALSE(Test.HasItem("NewFolder/Path"));
 		CHECK(CountLoggedProblems(Test.Capture) == 0);

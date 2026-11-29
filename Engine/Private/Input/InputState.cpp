@@ -12,9 +12,11 @@ namespace
 	/**
 	 * Applies a press or release to the three sets that describe a group of keys or buttons. Index must be in
 	 * range.
+	 *
+	 * @return True if the key or button changed: it went down while it was up, or came up while it was down.
 	 */
 	template <std::size_t Count>
-	void ApplyEvent(std::bitset<Count>& Down,
+	bool ApplyEvent(std::bitset<Count>& Down,
 		std::bitset<Count>& Pressed,
 		std::bitset<Count>& Released,
 		std::size_t Index,
@@ -25,12 +27,15 @@ namespace
 		{
 			Down.set(Index);
 			Pressed.set(Index);
+			return true;
 		}
-		else if (Event == EInputEvent::Released && bIsDown)
+		if (Event == EInputEvent::Released && bIsDown)
 		{
 			Down.reset(Index);
 			Released.set(Index);
+			return true;
 		}
+		return false;
 	}
 }
 
@@ -41,6 +46,7 @@ void FInputState::BeginFrame()
 	MouseButtonsPressed.reset();
 	MouseButtonsReleased.reset();
 	TypedText.clear();
+	KeyboardEvents.clear();
 	DroppedFiles.clear();
 	MouseDelta = FVector2D(0.0);
 	ScrollDelta = FVector2D(0.0);
@@ -48,10 +54,11 @@ void FInputState::BeginFrame()
 
 void FInputState::HandleKeyEvent(EKey Key, EInputEvent Event)
 {
+	// Unknown is no key: among what the keyboard did, it marks a character that was typed.
 	const std::size_t Index = static_cast<std::size_t>(Key);
-	if (Index < KeyCount)
+	if (Key != EKey::Unknown && Index < KeyCount && ApplyEvent(KeysDown, KeysPressed, KeysReleased, Index, Event))
 	{
-		ApplyEvent(KeysDown, KeysPressed, KeysReleased, Index, Event);
+		KeyboardEvents.push_back({Key, Event, 0});
 	}
 }
 
@@ -63,6 +70,7 @@ void FInputState::HandleTypedCharacter(char32_t Character)
 	if (FUtf8::IsCharacter(Character) && !bIsControlCharacter)
 	{
 		FUtf8::AppendCharacter(TypedText, Character);
+		KeyboardEvents.push_back({EKey::Unknown, EInputEvent::Pressed, Character});
 	}
 }
 
@@ -98,6 +106,13 @@ void FInputState::HandleScroll(const FVector2D& Delta)
 
 void FInputState::ReleaseAll()
 {
+	for (std::size_t Index = 0; Index < KeyCount; ++Index)
+	{
+		if (KeysDown.test(Index))
+		{
+			KeyboardEvents.push_back({static_cast<EKey>(Index), EInputEvent::Released, 0});
+		}
+	}
 	KeysReleased |= KeysDown;
 	KeysDown.reset();
 	MouseButtonsReleased |= MouseButtonsDown;
