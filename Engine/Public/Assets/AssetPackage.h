@@ -43,8 +43,8 @@ public:
 	 * picture, whose package is made empty, before its first texture was read. Once the file was written from the
 	 * package's assets, the stamp of the file as it was then written (FAssetManager::NoteFileWritten). It tells whoever
 	 * shows the package's assets which state of the file they are: they are of that state or of a later one, never of
-	 * an earlier, as a picture's other texture is read when it is first asked for. Empty for what the engine has built
-	 * in.
+	 * an earlier. A picture's other texture is made of the pixels of the first, and so of the same state. Empty for
+	 * what the engine has built in.
 	 */
 	const FFileStamp& GetFileStamp() const;
 

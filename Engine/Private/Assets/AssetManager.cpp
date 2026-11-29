@@ -611,16 +611,24 @@ WAsset* FAssetManager::LoadTexture(WAssetPackage& Package, const std::string& Ke
 	}
 
 	// A picture's package is made before its file is read, which it is when a texture of it is first asked for, and
-	// another program may have written the file between. The stamp is taken again just before that first reading, so
-	// that it is of the state of the file that the package's textures are of, or of an earlier one.
+	// another program may have written the file between: the stamp is taken again just before that reading. The other
+	// texture is made of the same pixels, so that both are of the state of the file that the stamp says, which is not
+	// read again while the package is in use.
+	FImage Image;
 	if (Package.Assets.empty())
 	{
 		Package.FileStamp = FFileStamp::Read(GetPathOfAssetFile(Package.File));
+		if (!FImageFile::Load(GetPathOfAssetFile(Package.File), Image, OutError))
+		{
+			return nullptr;
+		}
 	}
-	FImage Image;
-	if (!FImageFile::Load(GetPathOfAssetFile(Package.File), Image, OutError))
+	else
 	{
-		return nullptr;
+		const WTexture* const Other = Cast<WTexture>(Package.Assets.front().Get());
+		WW_CHECKF(
+			Other != nullptr, "the package of the picture \"{}\" holds an asset that is no texture", Package.File);
+		Image = Other->GetImage();
 	}
 	WTexture* const Texture = NewObject<WTexture>();
 	const ETextureColorSpace ColorSpace = Key.empty() ? ETextureColorSpace::Srgb : ETextureColorSpace::Linear;

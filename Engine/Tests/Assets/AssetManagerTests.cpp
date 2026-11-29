@@ -583,7 +583,8 @@ TEST_SUITE("FAssetManager")
 		CHECK(Cube->GetPackage()->GetFileStamp() == FFileStamp());
 	}
 
-	TEST_CASE("A picture's package has the stamp that its file had when its first texture was read")
+	TEST_CASE("A picture's package has the stamp that its file had when its first texture was read, and its other "
+			  "texture the same pixels")
 	{
 		const FScopedObjectTest ObjectTest;
 		const FScopedContentDirectory Content;
@@ -607,9 +608,14 @@ TEST_SUITE("FAssetManager")
 		CHECK(Texture->GetImage().GetPixel(0, 0) == FColor(0, 0, 255, 255));
 		CHECK(Package->GetFileStamp() == Rewritten);
 
-		// The package holds a texture of that state from then on, and keeps the stamp when its other texture is read.
+		// The package holds a texture of that state from then on. Its other texture is made of the same pixels, and the
+		// file, which another program writes once more, is not read again while the package is in use.
+		Content.WritePicture("Wood.png", FColor(0, 255, 0, 255));
 		std::filesystem::last_write_time(File, Rewritten.WriteTime + std::chrono::seconds(2));
-		REQUIRE(FAssetManager::Load("Wood.png#Linear", Error) != nullptr);
+		const WTexture* const Data = Cast<WTexture>(FAssetManager::Load("Wood.png#Linear", Error));
+		REQUIRE(Data != nullptr);
+		CHECK(Data->GetImage().GetPixel(0, 0) == FColor(0, 0, 255, 255));
+		CHECK(Data->GetColorSpace() == ETextureColorSpace::Linear);
 		CHECK(Package->GetFileStamp() == Rewritten);
 	}
 
