@@ -1441,14 +1441,14 @@ A leak check finds memory by following pointers from what is loaded. Memory that
 **Decision.**
 
 - **A quaternion that is read is made of unit length** (`TPropertyValueTraits<FQuat>`): it is taken for the rotation that it turns as. That holds for every property of the type and for the rotation of a transform, in a scene file as in `Object.SetProperty`.
-- **One without a length is refused,** with the reason, as a value of the wrong kind is: a command fails and leaves the property as it was, and a scene file gets a warning for that value.
+- **One without a length is refused,** with the reason, as a value of the wrong kind is: a command fails and leaves the property as it was, and a scene file gets a warning for that value. That is one of four zeros, or one with a part that is not a finite number. Every other quaternion has a length, however large its parts, because the length is taken in double precision: in single precision the square of a part from about 1.8e19 is more than a float holds.
 - **One whose length is one to four digits is left exactly as it is written.** The engine writes a rotation to the last digit and has to read back what it wrote: undo and redo take any difference in the scene's text for a change (D-041). A rotation that a hand wrote to four digits is as good as it was meant.
 
 **Alternatives considered.** Refusing every quaternion that is not of unit length makes an agent do arithmetic that the engine can do, to say what it plainly means. Making a rotation of unit length where it is used, in the renderer, in `FTransform` and in each tool, is many places and one forgotten; the gizmo does it for its own axes all the same (D-069), because code can hand it anything. A check where an entity is given its transform is for code, which has `glm::normalize`, and would end the program for a mistake that data can make.
 
 **Limits.** Code can still give an entity a rotation that is none. `FTransform` says that it must not, and nothing checks it.
 
-**Testing.** The property: quaternions twice and three times too long, one written in whole numbers and one written to one digit, each read at unit length; one written to four digits and one that the engine wrote, each read back exactly; the rotation of a transform; one without a length, by itself and in a transform, refused with the old value kept. The command: a rotation in whole numbers given to an entity, which then faces as was meant; read back and given again, which is no further step of the history; and one without a length, refused with its reason.
+**Testing.** The property: quaternions twice and three times too long, one written in whole numbers and one written to one digit, each read at unit length; one written to four digits and one that the engine wrote, each read back exactly; one a little more than a ten-thousandth off unit length, and one of parts far beyond what a float can square, each read at unit length; the rotation of a transform; one without a length, by itself and in a transform, and one with an endless part, refused with the old value kept. The command: a rotation in whole numbers given to an entity, which then faces as was meant; read back and given again, which is no further step of the history; and one without a length, refused with its reason.
 
 ## D-078: A material can be a file of its own, written and read by reflection
 

@@ -1,6 +1,8 @@
 #include "Reflection/ValueProperty.h"
 
+#include "Json/JsonReader.h"
 #include "Json/JsonValue.h"
+#include "Json/JsonWriter.h"
 #include "Object/Class.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/TestObjects.h"
@@ -10,6 +12,7 @@
 #include <doctest/doctest.h>
 #include <glm/gtc/quaternion.hpp>
 
+#include <initializer_list>
 #include <limits>
 #include <ostream>
 #include <string>
@@ -56,6 +59,17 @@ namespace
 			Array.AddElement(Number);
 		}
 		return Array;
+	}
+
+	/** Returns the JSON value that text is, which the test expects to be valid JSON. */
+	FJsonValue ParseJson(std::string_view Text)
+	{
+		FJsonValue Value;
+		std::string Error;
+		const bool bParsed = FJsonReader::Parse(Text, Value, Error);
+		INFO("JSON error: ", Error);
+		REQUIRE(bParsed);
+		return Value;
 	}
 }
 
@@ -290,9 +304,32 @@ TEST_SUITE("TValueProperty")
 
 		CHECK_FALSE(Import(*Object, "FloatValue", FJsonValue(1.0e39)));
 		CHECK(Object->FloatValue == 2.0f);
+		// Halfway between the largest float and the next power of two rounds to no finite float.
+		CHECK_FALSE(Import(*Object, "FloatValue", FJsonValue(0x1.ffffffp127)));
+		CHECK_FALSE(Import(*Object, "FloatValue", FJsonValue(-0x1.ffffffp127)));
+		CHECK(Object->FloatValue == 2.0f);
 
 		CHECK(Import(*Object, "FloatValue", FJsonValue(static_cast<double>(std::numeric_limits<float>::max()))));
 		CHECK(Object->FloatValue == std::numeric_limits<float>::max());
+	}
+
+	TEST_CASE("The largest float is read back from the text that the engine writes for it, and from its usual decimal")
+	{
+		const FScopedObjectTest ObjectTest;
+		WTestValueObject* const Object = NewObject<WTestValueObject>();
+		constexpr float Largest = std::numeric_limits<float>::max();
+
+		for (const float Value : {Largest, -Largest})
+		{
+			CAPTURE(Value);
+			Object->FloatValue = Value;
+			const FJsonValue Written = ParseJson(FJsonWriter::Write(Export(*Object, "FloatValue")));
+			Object->FloatValue = 0.0f;
+			CHECK(Import(*Object, "FloatValue", Written));
+			CHECK(Object->FloatValue == Value);
+		}
+		CHECK(Import(*Object, "FloatValue", ParseJson("3.40282347e+38")));
+		CHECK(Object->FloatValue == Largest);
 	}
 
 	TEST_CASE("A property rejects JSON of another type and says what it expected")
@@ -367,10 +404,19 @@ TEST_SUITE("TValueProperty")
 		REQUIRE(Import(*Object, "Rotation", Exported, Error));
 		CHECK(Object->Rotation == Written);
 
-		// One that is off by more than that is not left.
+		// One that is off by more than that is not left, also when it is off by little more than a ten-thousandth.
 		REQUIRE(Import(*Object, "Rotation", MakeNumberArray({0.7, 0.0, 0.7, 0.0}), Error));
 		CHECK(glm::length(Object->Rotation) == doctest::Approx(1.0f));
 		CHECK(Object->Rotation.w == doctest::Approx(0.70710678f));
+		REQUIRE(Import(*Object, "Rotation", MakeNumberArray({0.707, 0.0, 0.707, 0.0}), Error));
+		CHECK(glm::length(Object->Rotation) == doctest::Approx(1.0f).epsilon(1.0e-6));
+
+		// However long it is written, as long as the squares of its parts would be more than a float holds.
+		REQUIRE(Import(*Object, "Rotation", MakeNumberArray({2.0e19, 0.0, 0.0, 0.0}), Error));
+		CHECK(Object->Rotation == FQuat(1.0f, 0.0f, 0.0f, 0.0f));
+		REQUIRE(Import(*Object, "Rotation", MakeNumberArray({0.0, -3.0e38, 0.0, 3.0e38}), Error));
+		CHECK(Object->Rotation.x == doctest::Approx(-0.70710678f));
+		CHECK(Object->Rotation.z == doctest::Approx(0.70710678f));
 
 		// The rotation of a transform is read the same way.
 		FJsonValue Transform = FJsonValue::MakeObject();
@@ -389,6 +435,13 @@ TEST_SUITE("TValueProperty")
 		std::string Error;
 
 		CHECK_FALSE(Import(*Object, "Rotation", MakeNumberArray({0.0, 0.0, 0.0, 0.0}), Error));
+		CHECK(Error == "expected a rotation for FQuat but found a quaternion without a length");
+		CHECK(Object->Rotation == FQuat(0.0f, 1.0f, 0.0f, 0.0f));
+
+		// Nor is one with an endless part, whose length is endless too.
+		FJsonValue Endless = MakeNumberArray({0.0, 0.0, 0.0});
+		Endless.AddElement(std::numeric_limits<double>::infinity());
+		CHECK_FALSE(Import(*Object, "Rotation", Endless, Error));
 		CHECK(Error == "expected a rotation for FQuat but found a quaternion without a length");
 		CHECK(Object->Rotation == FQuat(0.0f, 1.0f, 0.0f, 0.0f));
 

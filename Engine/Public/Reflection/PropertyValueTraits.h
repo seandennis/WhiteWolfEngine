@@ -113,9 +113,14 @@ struct TPropertyValueTraits<NumberType>
 
 		if constexpr (std::floating_point<NumberType>)
 		{
+			// A number fits that rounds to a finite value of the type: up to halfway between its largest value and
+			// the next one that it would have. The shortest decimal that names the largest float, which is what the
+			// engine writes for it, is a little larger than it, and fits so.
 			const double Value = Json.GetNumber();
-			const bool bFits =
-				!std::isfinite(Value) || std::abs(Value) <= static_cast<double>(std::numeric_limits<NumberType>::max());
+			const NumberType Largest = std::numeric_limits<NumberType>::max();
+			const double HalfStep =
+				(static_cast<double>(Largest) - static_cast<double>(std::nextafter(Largest, NumberType{0}))) / 2.0;
+			const bool bFits = !std::isfinite(Value) || std::abs(Value) < static_cast<double>(Largest) + HalfStep;
 			if (!bFits)
 			{
 				OutError = std::format("{} is out of range for {}", Value, TypeName);

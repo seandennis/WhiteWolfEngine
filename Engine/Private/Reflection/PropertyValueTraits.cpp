@@ -131,18 +131,21 @@ bool TPropertyValueTraits<FQuat>::FromJson(const FJsonValue& Json, FQuat& OutVal
 
 	// A quaternion is a rotation here, and whatever turns something by one relies on its being of unit length. One
 	// that is written longer or shorter, as a hand or an agent may write it, is taken for the rotation that it
-	// turns as. One of no length turns as nothing in particular, and is no rotation.
+	// turns as. One of no length turns as nothing in particular, and is no rotation. The length is taken in double
+	// precision, in which every quaternion of finite components, not all of them zero, has one: in single precision
+	// the squares of large components would add up to more than a float holds.
 	const FQuat Given(Components[0], Components[1], Components[2], Components[3]);
-	const float Length = glm::length(Given);
-	const bool bHasLength = std::isfinite(Length) && Length > 0.0f;
+	const glm::dquat GivenInDouble(Given);
+	const double Length = glm::length(GivenInDouble);
+	const bool bHasLength = std::isfinite(Length) && Length > 0.0;
 	if (!bHasLength)
 	{
 		OutError = std::format("expected a rotation for {} but found a quaternion without a length", TypeName);
 		return false;
 	}
 
-	const bool bIsOfUnitLength = std::abs(Length - 1.0f) <= UnitLengthTolerance;
-	OutValue = bIsOfUnitLength ? Given : Given / Length;
+	const bool bIsOfUnitLength = std::abs(Length - 1.0) <= static_cast<double>(UnitLengthTolerance);
+	OutValue = bIsOfUnitLength ? Given : FQuat(GivenInDouble / Length);
 	return true;
 }
 
