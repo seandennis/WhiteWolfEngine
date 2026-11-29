@@ -481,6 +481,38 @@ TEST_SUITE("Asset commands capture")
 		CHECK(CountLoggedErrors(Test.LogCapture) == 0);
 	}
 
+	TEST_CASE("The stage is seen from above and the side, and lit from above and the left without shadows")
+	{
+		FStageCaptureTest Test;
+
+		// A cube as the viewport first sees a scene: its top, its front (+Z) on the left of the picture and its side
+		// (+X) on the right. The sun shines from above and from the left: the top is the lightest, and the front is lit
+		// where the side, which faces away from the sun, is not.
+		const FImage Cube = CapturePicture(Test, "Engine/Shapes#Cube");
+		const int32 Middle = StagePictureSize / 2;
+		const int32 Quarter = StagePictureSize / 4;
+		const int32 Top = GetLightness(Cube.GetPixel(Middle, Middle - Quarter));
+		const int32 Front = GetLightness(Cube.GetPixel(Middle - Quarter, Middle + StagePictureSize / 8));
+		const int32 Side = GetLightness(Cube.GetPixel(Middle + Quarter, Middle + StagePictureSize / 8));
+		CHECK(Top > Front + 30);
+		CHECK(Front > Side + 150);
+
+		// A roof a metre and a half above the middle of a ground four metres wide, farther above it than ambient
+		// occlusion reaches. Where the sun would throw the roof's shadow, which a picture drawn with the sun's shadows
+		// on shows around the pixel (78, 70), the ground is as light as beside it on the same row.
+		FTestGltf Gltf;
+		Gltf.Scenes = R"([{"nodes": [0, 1]}])";
+		Gltf.Nodes = R"([{"name": "Ground", "mesh": 0, "rotation": [-0.70710678, 0, 0, 0.70710678], "scale": [4, 4, 1]},
+			{"name": "Roof", "mesh": 0, "translation": [0, 1.5, 0], "rotation": [-0.70710678, 0, 0, 0.70710678]}])";
+		WriteContentSquare(Test, "Roofed.gltf", Gltf);
+		const FImage Ground = CapturePicture(Test, "Roofed.gltf", 2 * StagePictureSize);
+		const int32 WhereTheShadowWouldBe = GetLightness(Ground.GetPixel(78, 70));
+		const int32 Beside = GetLightness(Ground.GetPixel(60, 70));
+		CHECK(std::abs(WhereTheShadowWouldBe - Beside) <= 12);
+		CHECK(WhereTheShadowWouldBe > GetLightness(Ground.GetPixel(0, 70)) + 150);
+		CHECK(CountLoggedErrors(Test.LogCapture) == 0);
+	}
+
 	TEST_CASE("Asset.Capture draws a picture of 256 pixels unless it is given a size")
 	{
 		FStageCaptureTest Test;
