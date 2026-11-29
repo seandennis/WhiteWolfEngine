@@ -76,6 +76,7 @@ namespace
 		}
 		return OtherSpelling.empty() ? std::string(SuggestedFolder) : OtherSpelling;
 	}
+
 	/**
 	 * Returns true if a material can be made under a name: no file has it, and no material that is loaded has it or
 	 * the same name in other capitals, as one that is in use although its file is gone.

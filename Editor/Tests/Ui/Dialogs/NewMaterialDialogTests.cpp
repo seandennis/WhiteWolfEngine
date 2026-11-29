@@ -1,3 +1,4 @@
+#include "Assets/AssetManager.h"
 #include "Assets/TestAssets.h"
 #include "Commands/CommandResult.h"
 #include "Core/FileHelper.h"
@@ -7,6 +8,7 @@
 #include "Logging/LogMessage.h"
 #include "Logging/LogVerbosity.h"
 #include "TestSupport/ScopedTempDirectory.h"
+#include "TestSupport/TestFolderLinks.h"
 #include "Ui/Panels/TestContentBrowser.h"
 #include "Ui/TestEditorUi.h"
 
@@ -107,24 +109,31 @@ TEST_SUITE("FNewMaterialDialog")
 		FEditorUiTest Test;
 		const FScopedTempDirectory Directory;
 		const std::filesystem::path Content = CreateTestProject(Test.Editor, Directory.GetPath());
-		std::filesystem::create_directories(Content / "Materials");
-		// A link whose name comes first in the list of the content directory, to the folder of materials.
-		std::error_code ErrorCode;
-		std::filesystem::create_directory_symlink(Content / "Materials", Content / "Library", ErrorCode);
-		if (ErrorCode)
+		std::string Folder;
+		SUBCASE("The folder spelt as the window spells it")
 		{
-			// Windows lets only some users make links.
-			MESSAGE("No link could be made here, so there is nothing to test: ", ErrorCode.message());
-			return;
+			Folder = "Materials";
 		}
+		SUBCASE("The folder spelt in other capitals")
+		{
+			Folder = "materials";
+		}
+		std::filesystem::create_directories(Content / Folder);
+		// A link whose name comes first in the list of the content directory, to the folder of materials: a junction
+		// on Windows, which every user may make.
+		REQUIRE(MakeTestFolderLink(Content / "Library", Content / Folder));
+		// Where the file system does not tell capitals apart, the folder is the one of materials in either spelling.
+		const bool bIgnoresCapitals = std::filesystem::exists(Content / "MATERIALS");
+		const std::string Made = (bIgnoresCapitals ? Folder : "Materials") + "/NewMaterial.wwmaterial";
 
 		OpenNewMaterialWindow(Test);
 		Test.PressKey(EKey::Enter);
 
 		CHECK_FALSE(Test.HasItem("NewMaterial/Path"));
-		const FCommandResult Listed = Test.Editor.ExecuteCommand("Asset.List", FJsonValue());
-		REQUIRE(Listed.HasSucceeded());
-		CHECK(WriteTestJson(Listed.GetValue()) == R"(["Engine/Shapes","Materials/NewMaterial.wwmaterial"])");
+		// The command loads the material it made, under the path that it was given.
+		INFO("Made: ", Made);
+		CHECK(FAssetManager::FindLoadedPackage(Made) != nullptr);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
 	TEST_CASE("The window does not suggest the name of a material that is in use although its file is gone")

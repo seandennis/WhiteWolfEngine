@@ -3,6 +3,7 @@
 #include "Assets/ContentKind.h"
 #include "Core/FileHelper.h"
 #include "TestSupport/ScopedTempDirectory.h"
+#include "TestSupport/TestFolderLinks.h"
 
 #include <doctest/doctest.h>
 
@@ -163,24 +164,45 @@ TEST_SUITE("FContentIndex")
 		CHECK_FALSE(Index.GetReadError().empty());
 	}
 
-	TEST_CASE("A link to a folder is neither listed nor followed")
+	TEST_CASE("A link to a folder is neither listed nor followed, wherever it leads")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path Content = Directory.GetPath() / "Content";
+		WriteFile(Content / "Textures" / "Wood.png");
+		WriteFile(Directory.GetPath() / "Elsewhere" / "Stone.png");
+		// Junctions on Windows, which the standard library does not take for symbolic links.
+		REQUIRE(MakeTestFolderLink(Content / "Linked", Directory.GetPath() / "Elsewhere"));
+		REQUIRE(MakeTestFolderLink(Content / "Mirror", Content / "Textures"));
+
+		const FContentIndex Index = FContentIndex::Read(Content);
+
+		CHECK(Index.GetReadError().empty());
+		CHECK(Index.GetFolders() == std::vector<std::string>{"Textures"});
+		CHECK(GetPaths(Index) == std::vector<std::string>{"Textures/Wood.png"});
+	}
+
+	TEST_CASE("A link to a file is not listed, wherever it leads: a file of the content is listed once, where it is")
 	{
 		const FScopedTempDirectory Directory;
 		const std::filesystem::path Content = Directory.GetPath() / "Content";
 		WriteFile(Content / "Textures" / "Wood.png");
 		WriteFile(Directory.GetPath() / "Elsewhere" / "Stone.png");
 		std::error_code ErrorCode;
-		std::filesystem::create_directory_symlink(Directory.GetPath() / "Elsewhere", Content / "Linked", ErrorCode);
+		std::filesystem::create_symlink(Content / "Textures" / "Wood.png", Content / "Alias.png", ErrorCode);
+		if (!ErrorCode)
+		{
+			std::filesystem::create_symlink(
+				Directory.GetPath() / "Elsewhere" / "Stone.png", Content / "Stone.png", ErrorCode);
+		}
 		if (ErrorCode)
 		{
-			// Windows lets only some users make links.
-			MESSAGE("No link could be made here, so there is nothing to test: ", ErrorCode.message());
+			// Windows lets only some users make links to files.
+			MESSAGE("No link to a file could be made here, so there is nothing to test: ", ErrorCode.message());
 			return;
 		}
 
 		const FContentIndex Index = FContentIndex::Read(Content);
 
-		CHECK(Index.GetFolders() == std::vector<std::string>{"Textures"});
 		CHECK(GetPaths(Index) == std::vector<std::string>{"Textures/Wood.png"});
 	}
 }

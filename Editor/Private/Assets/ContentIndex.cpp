@@ -33,78 +33,30 @@ namespace
 		}
 		return AssetPath->File;
 	}
-
-	/**
-	 * Finds the asset paths of the files that a walk of a content directory meets, as
-	 * FAssetManager::GetAssetFileOfPath gives them, without asking the file system about every file: what the walk
-	 * meets is in the directory by where it was met, and only a link has to be followed to where it leads, which may
-	 * be out of the directory.
-	 */
-	class FAssetFileFinder
-	{
-	public:
-		explicit FAssetFileFinder(const std::filesystem::path& InContentDirectory)
-			: ContentDirectory(InContentDirectory)
-		{
-		}
-
-		std::optional<std::string> Find(const std::filesystem::path& File, bool bIsLink)
-		{
-			if (!bIsLink)
-			{
-				return AsAssetFile(MakeRelativeText(File, ContentDirectory));
-			}
-
-			// Where a link leads is compared with where the directory is, both free of links, as the asset manager
-			// compares them.
-			std::error_code ErrorCode;
-			if (!CanonicalDirectory.has_value())
-			{
-				CanonicalDirectory = std::filesystem::weakly_canonical(ContentDirectory, ErrorCode);
-				if (ErrorCode)
-				{
-					CanonicalDirectory = std::filesystem::path();
-				}
-			}
-			const std::filesystem::path Target = std::filesystem::weakly_canonical(File, ErrorCode);
-			if (ErrorCode || CanonicalDirectory->empty())
-			{
-				return std::nullopt;
-			}
-			return AsAssetFile(MakeRelativeText(Target, *CanonicalDirectory));
-		}
-
-	private:
-		const std::filesystem::path& ContentDirectory;
-
-		/** The directory free of links, found when the first link is met; empty if it could not be found. */
-		std::optional<std::filesystem::path> CanonicalDirectory;
-	};
 }
 
 FContentIndex FContentIndex::Read(const std::filesystem::path& ContentDirectory)
 {
 	FContentIndex Index;
-	FAssetFileFinder AssetFileFinder(ContentDirectory);
 
 	std::error_code ErrorCode;
 	for (std::filesystem::recursive_directory_iterator Entry(ContentDirectory, ErrorCode);
 		 !ErrorCode && Entry != std::filesystem::recursive_directory_iterator();
 		 Entry.increment(ErrorCode))
 	{
-		// What cannot be told about an entry is passed over, as the commands that listed the content did.
+		// An entry is taken for what the file system says that it is itself. A link, to a folder or to a file, and a
+		// junction of Windows, which is a link to a folder of another kind, are neither listed nor followed: what
+		// they lead to is listed where it is, if that is in the directory. The iterator, which is not asked to follow
+		// links, goes into none, junctions included. What cannot be told about is passed over, as the commands that
+		// listed the content passed it over.
 		std::error_code EntryError;
-		const bool bIsLink = Entry->is_symlink(EntryError);
-		if (Entry->is_directory(EntryError))
+		const std::filesystem::file_type Type = Entry->symlink_status(EntryError).type();
+		if (Type == std::filesystem::file_type::directory)
 		{
-			// The walk does not go into a link to a folder, and such a link is no folder of the content.
-			if (!bIsLink)
-			{
-				Index.Folders.push_back(MakeRelativeText(Entry->path(), ContentDirectory));
-			}
+			Index.Folders.push_back(MakeRelativeText(Entry->path(), ContentDirectory));
 			continue;
 		}
-		if (!Entry->is_regular_file(EntryError))
+		if (Type != std::filesystem::file_type::regular)
 		{
 			continue;
 		}
@@ -114,9 +66,10 @@ FContentIndex FContentIndex::Read(const std::filesystem::path& ContentDirectory)
 		{
 			continue;
 		}
-		std::optional<std::string> Path = *Kind == EContentKind::Scene
-			? std::optional<std::string>(MakeRelativeText(Entry->path(), ContentDirectory))
-			: AssetFileFinder.Find(Entry->path(), bIsLink);
+		// What the walk meets is in the directory by where it was met.
+		const std::string RelativeText = MakeRelativeText(Entry->path(), ContentDirectory);
+		std::optional<std::string> Path =
+			*Kind == EContentKind::Scene ? std::optional<std::string>(RelativeText) : AsAssetFile(RelativeText);
 		if (!Path.has_value())
 		{
 			continue;

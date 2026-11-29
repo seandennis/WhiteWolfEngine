@@ -19,6 +19,7 @@
 #include "Scene/SceneSerializer.h"
 #include "TestEditorObjects.h"
 #include "TestSupport/ScopedTempDirectory.h"
+#include "TestSupport/TestFolderLinks.h"
 
 #include <doctest/doctest.h>
 
@@ -298,24 +299,26 @@ TEST_SUITE("Asset commands for materials")
 	TEST_CASE("A link in the place of a folder that a command fails to write through is left as it was")
 	{
 		FAssetCommandTest Test;
-		// A link to a folder that is not there, as one to a drive that is not plugged in.
+		// A link to a folder that is not there, as one to a drive that is not plugged in: a junction on Windows.
 		const std::filesystem::path Link = Test.GetContentDirectory() / "Shared";
-		std::error_code ErrorCode;
-		std::filesystem::create_directory_symlink(Test.Directory.GetPath() / "Unplugged", Link, ErrorCode);
-		if (ErrorCode)
+		REQUIRE(MakeTestFolderLink(Link, Test.Directory.GetPath() / "Unplugged"));
+		// The link is there, as a link: neither taken away nor made a folder of its own.
+		const auto IsLinkThere = [&Link]
 		{
-			// Windows lets only some users make links.
-			MESSAGE("No link could be made here, so there is nothing to test: ", ErrorCode.message());
-			return;
-		}
+			std::error_code ErrorCode;
+			const std::filesystem::file_type Type = std::filesystem::symlink_status(Link, ErrorCode).type();
+			return !ErrorCode && Type != std::filesystem::file_type::not_found &&
+				Type != std::filesystem::file_type::directory;
+		};
+		REQUIRE(IsLinkThere());
 
 		const FCommandResult Created = CreateMaterial(Test, "Shared/Brick.wwmaterial");
 		CHECK_FALSE(Created.HasSucceeded());
-		CHECK(std::filesystem::is_symlink(Link));
+		CHECK(IsLinkThere());
 
 		const FCommandResult Imported = Test.Import(Test.WritePicture("Wood.png"), "Shared/Textures");
 		CHECK_FALSE(Imported.HasSucceeded());
-		CHECK(std::filesystem::is_symlink(Link));
+		CHECK(IsLinkThere());
 	}
 
 	TEST_CASE("Asset.CreateMaterial refuses a path whose material is still in use although its file is gone")

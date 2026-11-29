@@ -16,10 +16,11 @@
  * It is what Asset.List, Asset.ListFolders and Scene.List return, and what the Content Browser shows, so that none of
  * them can disagree with another about what a project holds.
  *
- * An asset file is listed under its asset path, as FAssetManager::GetAssetFileOfPath gives it: a file whose path is
- * no file of an asset path, as one in a folder with a "#" in its name, is left out, and so is a link that leads out
- * of the directory. A scene file is one whose name ends in exactly FSceneSerializer::FileExtension, wherever it is. A
- * link to a folder is neither listed nor followed.
+ * An asset file is listed under its asset path: a file whose path is no file of an asset path, as one in a folder
+ * with a "#" in its name, is left out. A scene file is one whose name ends in exactly FSceneSerializer::FileExtension,
+ * wherever it is. A link, to a folder or to a file, is neither listed nor followed, and neither is a junction of
+ * Windows, which is a link to a folder of another kind: what it leads to is listed where it is, if that is in the
+ * directory.
  */
 class FContentIndex
 {
