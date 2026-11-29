@@ -10,6 +10,7 @@ class FUiTextures;
 class FUiThumbnails;
 struct FUiDroppedFiles;
 struct FUiRequests;
+struct FUiStatistics;
 struct FUiWorkspace;
 
 /** What the parts of the user interface work with while a frame is laid out. */
@@ -40,4 +41,7 @@ struct FUiFrame
 
 	/** The pictures that the tiles of the Content Browser show, made one in each frame. */
 	FUiThumbnails& Thumbnails;
+
+	/** How much of some of its work the user interface has done, which the parts that do that work count. */
+	FUiStatistics& Statistics;
 };

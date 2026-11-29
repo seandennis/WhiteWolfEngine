@@ -21,6 +21,7 @@
 #include "Ui/UiItems.h"
 #include "Ui/UiRectangle.h"
 #include "Ui/UiRequests.h"
+#include "Ui/UiStatistics.h"
 #include "Ui/UiText.h"
 #include "Ui/UiTextures.h"
 #include "Ui/UiTheme.h"
@@ -274,6 +275,15 @@ void FContentBrowser::Draw(FUiFrame& Frame)
 	{
 		ImGui::SetNextWindowFocus();
 		bFocusTiles = false;
+	}
+	// The tiles of another place, of another filter or of another project are shown from their top: the tiles are one
+	// window whatever they show, which would otherwise keep where the tiles before were scrolled to. The same place
+	// read again keeps it.
+	const bool bShowsOtherTiles =
+		TilesPlace != Place || TilesFilter != Filter || TilesContentDirectory != Frame.Content.GetContentDirectory();
+	if (bShowsOtherTiles)
+	{
+		ImGui::SetNextWindowScroll(ImVec2(0.0f, 0.0f));
 	}
 	if (ImGui::BeginChild("##Tiles", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders))
 	{
@@ -713,9 +723,11 @@ void FContentBrowser::GatherTiles(FUiFrame& Frame)
 	{
 		return;
 	}
+	++Frame.Statistics.TileGatheringCount;
 	TilesReadCount = Content.GetReadCount();
 	TilesPlace = Place;
 	TilesFilter = Filter;
+	TilesContentDirectory = Content.GetContentDirectory();
 	Tiles.clear();
 	TilesError.clear();
 
@@ -734,13 +746,15 @@ void FContentBrowser::GatherTiles(FUiFrame& Frame)
 	{
 		for (const std::string& File : FAssetManager::GetBuiltInFiles())
 		{
-			Tiles.push_back({File, std::string(GetLastPart(File)), std::nullopt, ETileOpening::File});
+			const std::string Name(GetLastPart(File));
+			Tiles.push_back({File, Name, Name, std::nullopt, ETileOpening::File});
 		}
 		return;
 	}
 	for (const std::string& Folder : Content.GetChildFolders(Place.Folder))
 	{
-		Tiles.push_back({Folder, std::string(GetLastPart(Folder)), std::nullopt, ETileOpening::Folder});
+		const std::string Name(GetLastPart(Folder));
+		Tiles.push_back({Folder, Name, Name, std::nullopt, ETileOpening::Folder});
 	}
 	for (const FContentIndex::FFile* const File : Content.GetFiles(Place.Folder))
 	{
@@ -767,11 +781,12 @@ void FContentBrowser::GatherMatchingTiles(FUiFrame& Frame)
 		for (const FUiAsset& Asset : Opened.Assets)
 		{
 			const std::optional<EContentKind> Kind = FindKindOfAsset(Asset);
-			std::string Name(GetKey(Asset.Path));
-			const bool bIsShown = Kind.has_value() ? Filter.Matches(Name, *Kind) : !Filter.IsNarrowing();
+			// An asset is named by its key, which names it in its file; the end of its path may be a mere number.
+			const std::string Key(GetKey(Asset.Path));
+			const bool bIsShown = Kind.has_value() ? Filter.Matches(Key, *Kind) : !Filter.IsNarrowing();
 			if (bIsShown)
 			{
-				Tiles.push_back({Asset.Path, std::move(Name), Kind, ETileOpening::Nothing, Stamp});
+				Tiles.push_back({Asset.Path, Key, Key, Kind, ETileOpening::Nothing, Stamp});
 			}
 		}
 	};
@@ -811,7 +826,12 @@ FContentBrowser::FTile FContentBrowser::MakeFileTile(const FContentIndex::FFile&
 	{
 		Opening = ETileOpening::Scene;
 	}
-	return {File.Path, GetStem(File.Path), File.Kind, Opening, FFileStamp{File.Size, File.WriteTime}};
+	return {File.Path,
+		GetStem(File.Path),
+		std::string(GetLastPart(File.Path)),
+		File.Kind,
+		Opening,
+		FFileStamp{File.Size, File.WriteTime}};
 }
 
 void FContentBrowser::DrawTile(FUiFrame& Frame, const FTile& Tile)
@@ -823,6 +843,7 @@ void FContentBrowser::DrawTile(FUiFrame& Frame, const FTile& Tile)
 	const std::string ItemName =
 		std::format("{}/{}/{}", ItemPrefix, Tile.Opening == ETileOpening::Folder ? "Folder" : "Tile", Tile.Path);
 
+	++Frame.Statistics.LaidOutTileCount;
 	// The tile has no text of its own, so that whatever its name holds is shown whole (D-076).
 	ImGui::PushID(MakeIdText(Tile.Path).c_str());
 	const ImVec2 Corner = ImGui::GetCursorScreenPos();
@@ -835,6 +856,7 @@ void FContentBrowser::DrawTile(FUiFrame& Frame, const FTile& Tile)
 			{
 				case ETileOpening::Folder:
 					Pending.PlaceToShow = FPlace{ERoot::Content, Tile.Path, std::string()};
+					Pending.bRevealPlace = true;
 					break;
 				case ETileOpening::File:
 					// A file that a narrowing found below the place is opened where it is, and shown whole: what was
@@ -843,6 +865,7 @@ void FContentBrowser::DrawTile(FUiFrame& Frame, const FTile& Tile)
 						Place.Root == ERoot::Content ? GetParentFolder(Tile.Path) : Place.Folder,
 						Tile.Path};
 					Pending.bEndNarrowing = true;
+					Pending.bRevealPlace = true;
 					break;
 				case ETileOpening::Scene:
 					// The menu bar opens it, unless a game exists then, when the scene being edited waits unchanged
@@ -874,7 +897,7 @@ void FContentBrowser::DrawTile(FUiFrame& Frame, const FTile& Tile)
 
 	if (ImGui::BeginItemTooltip())
 	{
-		ImGui::TextUnformatted(std::string(GetLastPart(Tile.Path)).c_str());
+		ImGui::TextUnformatted(Tile.WholeName.c_str());
 		Frame.Items.NameLastItem(ItemName + "/Tooltip");
 		ImGui::TextDisabled("%s", GetKindWord(Tile.Kind));
 		ImGui::TextDisabled("%s", Tile.Path.c_str());
@@ -967,7 +990,7 @@ void FContentBrowser::CarryOut(FUiFrame& Frame)
 	{
 		Place = *Pending.PlaceToShow;
 		SelectedPath.clear();
-		bRevealPlace = true;
+		bRevealPlace = Pending.bRevealPlace;
 	}
 	if (Pending.bEndNarrowing)
 	{

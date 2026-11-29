@@ -25,6 +25,7 @@
 #include "Ui/UiInput.h"
 #include "Ui/UiItems.h"
 #include "Ui/UiRequests.h"
+#include "Ui/UiStatistics.h"
 #include "Ui/UiTextures.h"
 #include "Ui/UiTheme.h"
 #include "Ui/UiThumbnails.h"
@@ -161,7 +162,8 @@ struct FEditorUi::FImplementation
 		// The content is read again when the editor says that it changed, and when it may have changed elsewhere.
 		Content.Refresh(Editor, bForceContentRefresh);
 
-		FUiFrame Frame{Editor, Items, Textures, Workspace, Requests, Content, DroppedFiles, Imports, Thumbnails};
+		FUiFrame Frame{
+			Editor, Items, Textures, Workspace, Requests, Content, DroppedFiles, Imports, Thumbnails, Statistics};
 		MenuBar.Draw(Frame);
 		Toolbar.Draw(Frame);
 		StatusBar.Draw(Frame);
@@ -229,6 +231,9 @@ struct FEditorUi::FImplementation
 	FUiDroppedFiles DroppedFiles;
 	FImportQueue Imports;
 	FUiThumbnails Thumbnails;
+
+	/** See FEditorUi::GetStatistics. */
+	FUiStatistics Statistics;
 
 	/**
 	 * True while the window had the keyboard in the last frame. When it gets it back, the user was in another
@@ -366,4 +371,9 @@ void FEditorUi::AskForProject()
 bool FEditorUi::WantsMouseCaptured() const
 {
 	return Implementation->Viewport.IsNavigating();
+}
+
+const FUiStatistics& FEditorUi::GetStatistics() const
+{
+	return Implementation->Statistics;
 }

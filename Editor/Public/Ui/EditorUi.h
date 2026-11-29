@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Ui/UiRectangle.h"
+#include "Ui/UiStatistics.h"
 
 #include <memory>
 #include <optional>
@@ -102,6 +103,12 @@ public:
 	 * user interface in a window takes the mouse for that long (FWindow::CaptureMouse) and gives it back after.
 	 */
 	EDITOR_API bool WantsMouseCaptured() const;
+
+	/**
+	 * Returns how much of some of its work the user interface has done since it was made: what a test measures to
+	 * know that work is done only where it is needed, as tiles that are laid out only while they are in sight.
+	 */
+	EDITOR_API const FUiStatistics& GetStatistics() const;
 
 private:
 	std::unique_ptr<FImplementation> Implementation;

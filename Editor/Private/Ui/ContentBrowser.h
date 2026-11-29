@@ -113,6 +113,12 @@ private:
 		/** What the tile says. */
 		std::string Name;
 
+		/**
+		 * What the tile's tooltip names it, whole: the name of a folder, of a file with its ending, or the key of an
+		 * asset of a file of several, which names it in its file.
+		 */
+		std::string WholeName;
+
 		/** What the tile is; nothing for a folder, and for a file of assets that the engine has built in. */
 		std::optional<EContentKind> Kind;
 
@@ -137,6 +143,12 @@ private:
 
 		/** True if the place to show is to be shown whole, as a file that is opened is. */
 		bool bEndNarrowing = false;
+
+		/**
+		 * True if the tree is to open down to the place to show, which a tile went to: a row of the tree that went
+		 * there is in sight already, and is opened and closed by the user.
+		 */
+		bool bRevealPlace = false;
 
 		// The folders in which a file is to be imported, a folder or a material made, for the menu bar to ask about.
 
@@ -224,7 +236,10 @@ private:
 	/** The path of the tile that is selected; empty if none is. */
 	std::string SelectedPath;
 
-	/** True from the frame in which the place changed until the tree has been opened down to it. */
+	/**
+	 * True from the frame in which a tile, or a window that made something, changed the place until the tree has been
+	 * opened down to it.
+	 */
 	bool bRevealPlace = false;
 
 	/** True from the frame in which a window made something until the tiles, which select it, have the keyboard. */
@@ -239,13 +254,15 @@ private:
 	/**
 	 * The tiles as they were gathered, why some may be missing, and what they were gathered for: the count of times
 	 * that the content had been read, the place and the filter. They are gathered again when one of those changes,
-	 * and not in every frame, because a large folder or a search of a large project has many.
+	 * and not in every frame, because a large folder or a search of a large project has many. The content directory
+	 * that they were gathered in tells the tiles of another project, which are shown from their top.
 	 */
 	std::vector<FTile> Tiles;
 	std::string TilesError;
 	int64 TilesReadCount = -1;
 	FPlace TilesPlace;
 	FContentFilter TilesFilter;
+	std::filesystem::path TilesContentDirectory;
 
 	FPending Pending;
 };

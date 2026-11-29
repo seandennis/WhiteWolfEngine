@@ -4,6 +4,9 @@
 #include "Input/Key.h"
 #include "Json/JsonValue.h"
 #include "Math/Color.h"
+#include "Project/Project.h"
+#include "Rendering/Image.h"
+#include "Rendering/ImageFile.h"
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
 #include "TestEditorObjects.h"
@@ -18,6 +21,7 @@
 #include <filesystem>
 #include <format>
 #include <initializer_list>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <utility>
@@ -313,12 +317,20 @@ TEST_SUITE("FContentBrowserPanel")
 	{
 		FContentBrowserTest Test;
 		Test.WritePicture("Wood.png");
+		Test.WritePicture("Textures/Grass.png");
 		Test.Refresh();
 		const int64 PlayerId =
 			RunCommand(Test, "Entity.Create", R"({"Name": "Player"})").FindMember("Id")->GetInteger();
 		Test.Editor.SetSelection({PlayerId});
 		Test.DrawFrames(3);
-		Test.Click("ContentBrowser/Tile/Wood.png");
+		SUBCASE("In its tiles")
+		{
+			Test.Click("ContentBrowser/Tile/Wood.png");
+		}
+		SUBCASE("In its tree, where no menu is open")
+		{
+			Test.Click("ContentBrowser/Tree/Content/Textures");
+		}
 
 		Test.PressKey(EKey::Delete);
 		Test.PressKey(EKey::F2);
@@ -408,6 +420,12 @@ TEST_SUITE("FContentBrowserPanel")
 		const std::string Last = "ContentBrowser/Tile/Many/299.png";
 		CHECK(Test.HasItem(First));
 		CHECK_FALSE(Test.HasItem(Last));
+		// A frame lays out a few rows of the three hundred tiles, those in sight, and no more.
+		const int64 Before = Test.Ui->GetStatistics().LaidOutTileCount;
+		Test.DrawFrame();
+		const int64 LaidOut = Test.Ui->GetStatistics().LaidOutTileCount - Before;
+		CHECK(LaidOut > 0);
+		CHECK(LaidOut < FileCount / 4);
 
 		Test.MoveMouse(Test.RequireItem("ContentBrowser/Tiles").GetCenter());
 		for (int32 Notch = 0; Notch < 100 && !Test.HasItem(Last); ++Notch)
@@ -418,5 +436,172 @@ TEST_SUITE("FContentBrowserPanel")
 
 		CHECK(Test.HasItem(Last));
 		CHECK_FALSE(Test.HasItem(First));
+	}
+
+	TEST_CASE("Another place, and what a search finds, are shown from their first tile, wherever the tiles were")
+	{
+		FContentBrowserTest Test;
+		constexpr int32 FileCount = 300;
+		for (int32 Index = 0; Index < FileCount; ++Index)
+		{
+			Test.WritePicture(std::format("Many/{:03}.png", Index));
+			Test.WritePicture(std::format("More/{:03}.png", Index));
+		}
+		Test.Refresh();
+		Test.DoubleClick("ContentBrowser/Folder/Many");
+		const std::string Last = "ContentBrowser/Tile/Many/299.png";
+		Test.MoveMouse(Test.RequireItem("ContentBrowser/Tiles").GetCenter());
+		for (int32 Notch = 0; Notch < 100 && !Test.HasItem(Last); ++Notch)
+		{
+			Test.Input.HandleScroll(FVector2D(0.0, -1.0));
+			Test.DrawFrame();
+		}
+		REQUIRE(Test.HasItem(Last));
+
+		SUBCASE("Another folder")
+		{
+			Test.Click("ContentBrowser/Tree/Content/More");
+			CHECK(Test.HasItem("ContentBrowser/Tile/More/000.png"));
+		}
+		SUBCASE("A search, which finds far more files than are in sight")
+		{
+			Test.Click("ContentBrowser/Search");
+			Test.Type("1");
+			Test.DrawFrames(2);
+			CHECK(Test.HasItem("ContentBrowser/Tile/Many/001.png"));
+			CHECK_FALSE(Test.HasItem("ContentBrowser/Tile/Many/291.png"));
+		}
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("The tiles of another project are shown from their first, also where both are shown from their top")
+	{
+		FContentBrowserTest Test;
+		constexpr int32 FileCount = 300;
+		for (int32 Index = 0; Index < FileCount; ++Index)
+		{
+			Test.WritePicture(std::format("{:03}.png", Index));
+		}
+		Test.Refresh();
+		const std::string Last = "ContentBrowser/Tile/299.png";
+		Test.MoveMouse(Test.RequireItem("ContentBrowser/Tiles").GetCenter());
+		for (int32 Notch = 0; Notch < 100 && !Test.HasItem(Last); ++Notch)
+		{
+			Test.Input.HandleScroll(FVector2D(0.0, -1.0));
+			Test.DrawFrame();
+		}
+		REQUIRE(Test.HasItem(Last));
+
+		// Another project, as many files at its top, which are there when it is first shown.
+		const FScopedTempDirectory Other;
+		std::string Error;
+		const std::optional<FProject> Second = FProject::Create(Other.GetPath(), "Second", Error);
+		REQUIRE(Second.has_value());
+		for (int32 Index = 0; Index < FileCount; ++Index)
+		{
+			REQUIRE(FImageFile::SavePng(FImage(2, 2, FColor(0, 0, 255, 255)),
+				Second->GetContentDirectory() / std::format("{:03}.png", Index),
+				Error));
+		}
+		RunCommand(Test,
+			"Project.Open",
+			std::format(R"({{"Path": {}}})", WriteTestJson(FJsonValue(FFileHelper::PathToUtf8(Other.GetPath())))));
+		Test.DrawFrames(3);
+
+		CHECK(Test.HasItem("ContentBrowser/Tile/000.png"));
+		CHECK_FALSE(Test.HasItem(Last));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("The tiles are gathered again only when the content is read again, the place changes or the filter does")
+	{
+		FContentBrowserTest Test;
+		Test.WriteOneOfEach();
+		Test.Refresh();
+		// A search over the whole content, which goes through every file of the project when the tiles are gathered.
+		Test.Click("ContentBrowser/Search");
+		Test.Type("r");
+		const auto CountGatherings = [&Test]()
+		{
+			return Test.Ui->GetStatistics().TileGatheringCount;
+		};
+
+		int64 Before = CountGatherings();
+		Test.DrawFrames(10);
+		CHECK(CountGatherings() == Before);
+
+		Test.Type("i");
+		CHECK(CountGatherings() == Before + 1);
+		Before = CountGatherings();
+		Test.Click("ContentBrowser/Tree/Content/Models");
+		CHECK(CountGatherings() == Before + 1);
+		Before = CountGatherings();
+		Test.Refresh();
+		CHECK(CountGatherings() == Before + 1);
+		Before = CountGatherings();
+		Test.DrawFrames(10);
+		CHECK(CountGatherings() == Before);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A model that is gone while it is opened puts the view at its folder")
+	{
+		FContentBrowserTest Test;
+		Test.WriteSquare("Models/Crate.gltf");
+		Test.WritePicture("Models/Wood.png");
+		Test.Refresh();
+		Test.DoubleClick("ContentBrowser/Folder/Models");
+		Test.DoubleClick("ContentBrowser/Tile/Models/Crate.gltf");
+		REQUIRE(Test.HasItem("ContentBrowser/Tile/Models/Crate.gltf#Materials/0"));
+
+		// Taken away by another program, while the view holds what was read of it.
+		std::filesystem::remove(Test.Content / "Models" / "Crate.gltf");
+		Test.Refresh();
+
+		CHECK(Test.HasItem("ContentBrowser/Tile/Models/Wood.png"));
+		CHECK_FALSE(Test.HasItem("ContentBrowser/Tile/Models/Crate.gltf#Materials/0"));
+		CHECK_FALSE(Test.HasItem("ContentBrowser/Error"));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A double click on a row of the tree goes to its folder and opens the row, and another closes it")
+	{
+		FContentBrowserTest Test;
+		Test.WriteOneOfEach();
+		Test.Refresh();
+		const std::string Row = "ContentBrowser/Tree/Content/Models";
+		REQUIRE_FALSE(Test.HasItem(Row + "/Props"));
+
+		Test.DoubleClick(Row);
+
+		CHECK(Test.HasItem("ContentBrowser/Folder/Models/Props"));
+		CHECK(Test.HasItem(Row + "/Props"));
+		Test.DoubleClick(Row);
+		CHECK_FALSE(Test.HasItem(Row + "/Props"));
+		CHECK(Test.HasItem("ContentBrowser/Folder/Models/Props"));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("The tooltip of an asset's tile names it by its whole key, which the end of its path does not")
+	{
+		FContentBrowserTest Test;
+		Test.WriteSquare("Models/Crate.gltf");
+		Test.Refresh();
+		Test.DoubleClick("ContentBrowser/Folder/Models");
+		const std::string Model = "ContentBrowser/Tile/Models/Crate.gltf";
+		Test.DoubleClick(Model);
+		const auto MeasureTooltip = [&Test](const std::string& Tile)
+		{
+			Test.MoveMouse(Test.RequireItem(Tile).GetCenter());
+			Test.DrawFrames(TileRestingFrameCount);
+			return Test.RequireItem(Tile + "/Tooltip").GetWidth();
+		};
+
+		// Both keys end in "0", as both paths do; the first is near twice as long as the second.
+		const float Mesh = MeasureTooltip(Model + "#Meshes/0/Primitives/0");
+		const float Material = MeasureTooltip(Model + "#Materials/0");
+
+		CHECK(Mesh > 1.5f * Material);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 }
