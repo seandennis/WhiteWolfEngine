@@ -102,10 +102,17 @@ TEST_SUITE("FJsonReader")
 
 	TEST_CASE("Unicode escapes become UTF-8")
 	{
-		CHECK(ParseValid(R"("A")") == FJsonValue("A"));
-		CHECK(ParseValid(R"("é")") == FJsonValue("\xC3\xA9"));
-		CHECK(ParseValid(R"("€")") == FJsonValue("\xE2\x82\xAC"));
-		CHECK(ParseValid(R"("😀")") == FJsonValue("\xF0\x9F\x98\x80"));
+		CHECK(ParseValid(R"("\u0041")") == FJsonValue("A"));
+		CHECK(ParseValid(R"("\u00e9")") == FJsonValue("\xC3\xA9"));
+		CHECK(ParseValid(R"("\u20AC")") == FJsonValue("\xE2\x82\xAC"));
+		// A surrogate pair, written as two escapes, is one character, at both ends of their range.
+		CHECK(ParseValid(R"("\ud83d\ude00")") == FJsonValue("\xF0\x9F\x98\x80"));
+		CHECK(ParseValid(R"("\uD800\uDC00")") == FJsonValue("\xF0\x90\x80\x80"));
+		CHECK(ParseValid(R"("\uDBFF\uDFFF")") == FJsonValue("\xF4\x8F\xBF\xBF"));
+		// The ends of the ranges of one, two and three bytes, and U+0000, which a string can hold.
+		CHECK(ParseValid(R"("\u007f\u0080\u07ff\u0800\uffff")") ==
+			FJsonValue("\x7F\xC2\x80\xDF\xBF\xE0\xA0\x80\xEF\xBF\xBF"));
+		CHECK(ParseValid(R"("a\u0000b")") == FJsonValue(std::string("a\0b", 3)));
 	}
 
 	TEST_CASE("UTF-8 text inside a string is kept as it is")
