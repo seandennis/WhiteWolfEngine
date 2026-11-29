@@ -394,12 +394,14 @@ TEST_SUITE("FEditorWindow")
 		REQUIRE(Textures.has_value());
 		FInputState& Input = Test.Window->GetWindow().GetInput();
 
-		// A picture is dropped beside the tiles, and waits to be imported. Then another is dropped on the row of a
-		// folder, in a frame that cannot take it, and the window is minimised.
+		// A picture is dropped beside the tiles, and waits to be imported past the frame that shows it waiting: it
+		// would be imported in the next frame that may import. Then another is dropped on the row of a folder, in a
+		// frame that cannot take it, and the window is minimised.
 		FPlatform::PollEvents();
 		Input.HandleMouseMove(Tiles->GetCenter());
 		Input.HandleFilesDropped({FFileHelper::PathToUtf8(Downloads[0])});
 		Test.DrawFrame();
+		Test.RunFrame();
 		FPlatform::PollEvents();
 		SUBCASE("In the frame in which the window loses the keyboard, minimised before the next")
 		{

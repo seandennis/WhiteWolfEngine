@@ -1,6 +1,7 @@
 #include "Ui/UiInput.h"
 
 #include "Core/Utf8.h"
+#include "Input/FileDrop.h"
 #include "Input/InputEvent.h"
 #include "Input/InputState.h"
 #include "Input/Key.h"
@@ -206,9 +207,40 @@ namespace
 		}
 		Send(bIsDown);
 	}
+
+	/** Tells the library what the mouse buttons and the wheel did in a frame. */
+	void ReportMouse(const FInputState& Input, ImGuiIO& Io)
+	{
+		for (const FMouseButtonPair& Pair : MouseButtonPairs)
+		{
+			ReportState(Input.IsMouseButtonDown(Pair.Button),
+				Input.WasMouseButtonPressed(Pair.Button),
+				Input.WasMouseButtonReleased(Pair.Button),
+				[&Io, &Pair](bool bIsDown) { Io.AddMouseButtonEvent(Pair.UiButton, bIsDown); });
+		}
+
+		const FVector2D& Scroll = Input.GetScrollDelta();
+		if (Scroll.x != 0.0 || Scroll.y != 0.0)
+		{
+			Io.AddMouseWheelEvent(static_cast<float>(Scroll.x), static_cast<float>(Scroll.y));
+		}
+	}
+
+	/** Returns true if a mouse button went down or came up in a frame, or the wheel turned. */
+	bool HasMouseChanged(const FInputState& Input)
+	{
+		const FVector2D& Scroll = Input.GetScrollDelta();
+		bool bHasChanged = Scroll.x != 0.0 || Scroll.y != 0.0;
+		for (const FMouseButtonPair& Pair : MouseButtonPairs)
+		{
+			bHasChanged =
+				bHasChanged || Input.WasMouseButtonPressed(Pair.Button) || Input.WasMouseButtonReleased(Pair.Button);
+		}
+		return bHasChanged;
+	}
 }
 
-void FUiInput::Feed(const FInputState& Input, ImGuiIO& Io, const std::optional<FVector2D>& DropPosition)
+void FUiInput::Feed(const FInputState& Input, ImGuiIO& Io, const FFileDrop* TakenDrop)
 {
 	// Whether the window has the keyboard comes first of all. A window that loses it lets go of every key, and
 	// Dear ImGui must not take that for a hand letting go of them: Alt that is let go of by itself takes the
@@ -225,12 +257,15 @@ void FUiInput::Feed(const FInputState& Input, ImGuiIO& Io, const std::optional<F
 	// Where the mouse is comes before the keys, and before what its buttons did there. Dear ImGui takes in nothing
 	// more of a frame once a position follows a key that has changed, so a key that it was given before the
 	// position would reach it a frame before the button that went down with it, whenever the mouse had moved. In a
-	// frame that takes dropped files the mouse is where they were dropped: such a frame uses no mouse button and not
-	// the wheel, and comes once the library has taken in what it was given before (FEditorUi::Draw), so that it takes
-	// the place of the drop in, and nothing that the mouse did elsewhere is taken to have been done there.
-	if (DropPosition.has_value())
+	// frame that takes dropped files the mouse is where they were dropped, and what its buttons and its wheel did in
+	// that frame comes in the first frame after that takes no drop, after where the mouse is then: drops are taken
+	// first, where they were dropped, and a click after them where it was made, all on the picture that the user saw,
+	// which a drop does not change. Such a frame comes once the library has taken in what it was given before
+	// (FEditorUi::Draw), so that it takes the place of the drop in.
+	if (TakenDrop != nullptr && TakenDrop->Position.has_value())
 	{
-		Io.AddMousePosEvent(static_cast<float>(DropPosition->x), static_cast<float>(DropPosition->y));
+		const FVector2D& Position = *TakenDrop->Position;
+		Io.AddMousePosEvent(static_cast<float>(Position.x), static_cast<float>(Position.y));
 	}
 	else if (Input.HasMousePosition())
 	{
@@ -241,6 +276,16 @@ void FUiInput::Feed(const FInputState& Input, ImGuiIO& Io, const std::optional<F
 	{
 		// Dear ImGui's way of saying that there is no mouse over the user interface.
 		Io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+	}
+
+	// What the mouse did in the frames of drops came before what the keyboard has done since.
+	if (TakenDrop == nullptr)
+	{
+		for (const FInputState& Kept : KeptMouseInputs)
+		{
+			ReportMouse(Kept, Io);
+		}
+		KeptMouseInputs.clear();
 	}
 
 	// The keys and the typed characters, in the order they came: a text field takes a letter and the Enter after it
@@ -284,18 +329,15 @@ void FUiInput::Feed(const FInputState& Input, ImGuiIO& Io, const std::optional<F
 		}
 	}
 
-	for (const FMouseButtonPair& Pair : MouseButtonPairs)
+	// A frame that takes a drop has no button that is held from before (FEditorUi::Draw): what is not kept for later
+	// changes nothing.
+	if (TakenDrop == nullptr)
 	{
-		ReportState(Input.IsMouseButtonDown(Pair.Button),
-			Input.WasMouseButtonPressed(Pair.Button),
-			Input.WasMouseButtonReleased(Pair.Button),
-			[&Io, &Pair](bool bIsDown) { Io.AddMouseButtonEvent(Pair.UiButton, bIsDown); });
+		ReportMouse(Input, Io);
 	}
-
-	const FVector2D& Scroll = Input.GetScrollDelta();
-	if (Scroll.x != 0.0 || Scroll.y != 0.0)
+	else if (HasMouseChanged(Input))
 	{
-		Io.AddMouseWheelEvent(static_cast<float>(Scroll.x), static_cast<float>(Scroll.y));
+		KeptMouseInputs.push_back(Input);
 	}
 }
 

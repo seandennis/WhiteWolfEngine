@@ -65,19 +65,18 @@ namespace
 	/** What a surface shows where the user interface leaves it uncovered, which it never does. */
 	constexpr FLinearColor UncoveredColor(0.0f, 0.0f, 0.0f);
 
-	/** Returns true if a mouse button is down, went down or came up during a frame, or the wheel turned. */
-	bool IsMouseUsed(const FInputState& Input)
+	/** Returns true if a mouse button was down when a frame began: one that is held, or that came up in the frame. */
+	bool IsMouseButtonHeld(const FInputState& Input)
 	{
-		const FVector2D& Scroll = Input.GetScrollDelta();
-		if (Scroll.x != 0.0 || Scroll.y != 0.0)
-		{
-			return true;
-		}
 		for (int32 Index = 0; Index <= static_cast<int32>(EMouseButton::Last); ++Index)
 		{
 			const EMouseButton Button = static_cast<EMouseButton>(Index);
-			if (Input.IsMouseButtonDown(Button) || Input.WasMouseButtonPressed(Button) ||
-				Input.WasMouseButtonReleased(Button))
+			// A button that went one way only in the frame was the other way when it began; one that went both ways,
+			// or neither, was as it is now.
+			const bool bWasPressed = Input.WasMouseButtonPressed(Button);
+			const bool bWasReleased = Input.WasMouseButtonReleased(Button);
+			const bool bWasDown = bWasPressed != bWasReleased ? bWasReleased : Input.IsMouseButtonDown(Button);
+			if (bWasDown)
 			{
 				return true;
 			}
@@ -343,17 +342,19 @@ bool FEditorUi::Draw(FRenderTarget& Target, const FInputState& Input, double Del
 	FImplementation& Ui = *Implementation;
 	ImGui::SetCurrentContext(Ui.Context);
 
-	// Files are taken where they were dropped, one drop in a frame, which Dear ImGui is told the mouse is at. A drop
-	// waits for a later frame while it cannot be: in the frame in which the window loses the keyboard, as it can while
-	// files are dragged from another program, Dear ImGui forgets where the mouse is when it is told of the loss; in a
-	// frame in which a mouse button or the wheel is used, what they did would be taken to be where the files were
-	// dropped; and while Dear ImGui has yet to take in input of the frames before, as the release of a click it took
-	// the press of, the place of the drop would wait behind that, and the files be taken where the mouse was before. A
-	// drop that comes while another waits is taken after it.
+	// Files are taken where they were dropped, one drop in a frame, which Dear ImGui is told the mouse is at, before
+	// what the mouse buttons and the wheel did in that frame, which it is told once a frame takes no drop
+	// (FUiInput::Feed): the files and a click land on the picture that the user saw. A drop waits for a later frame
+	// while it cannot be taken: in
+	// the frame in which the window loses the keyboard, as it can while files are dragged from another program, Dear
+	// ImGui forgets where the mouse is when it is told of the loss; while a mouse button is held from a frame before,
+	// the drag that it makes would be taken to the place of the drop; and while Dear ImGui has yet to take in input
+	// that it was given before, as the release of a click it took the press of, the place of the drop would wait behind
+	// that. A drop that comes while another waits is taken after it.
 	Ui.HoldDrops(Input);
 	const bool bHasLostFocus = !Input.HasFocus() && Ui.bHadFocus;
-	const bool bCanTakeDrop = !bHasLostFocus && !IsMouseUsed(Input) && FUiInput::IsAllInputTaken();
-	FFileDrop Taken;
+	const bool bCanTakeDrop = !bHasLostFocus && !IsMouseButtonHeld(Input) && FUiInput::IsAllInputTaken();
+	std::optional<FFileDrop> Taken;
 	if (bCanTakeDrop && !Ui.WaitingDrops.empty())
 	{
 		Taken = std::move(Ui.WaitingDrops.front());
@@ -363,11 +364,11 @@ bool FEditorUi::Draw(FRenderTarget& Target, const FInputState& Input, double Del
 	ImGuiIO& Io = ImGui::GetIO();
 	Io.DisplaySize = ImVec2(static_cast<float>(Target.GetWidth()), static_cast<float>(Target.GetHeight()));
 	Io.DeltaTime = std::max(static_cast<float>(DeltaSeconds), MinDeltaSeconds);
-	Ui.UiInput.Feed(Input, Io, Taken.Position);
+	Ui.UiInput.Feed(Input, Io, Taken.has_value() ? &*Taken : nullptr);
 
 	Ui.Textures.BeginFrame();
 	Ui.Items.BeginFrame();
-	Ui.DroppedFiles = FUiDroppedFiles{std::move(Taken.Paths), false};
+	Ui.DroppedFiles = FUiDroppedFiles{Taken.has_value() ? std::move(Taken->Paths) : std::vector<std::string>(), false};
 	const bool bHasRegainedFocus = Input.HasFocus() && !Ui.bHadFocus;
 	Ui.bHadFocus = Input.HasFocus();
 	ImGui::NewFrame();
