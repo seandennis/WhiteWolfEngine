@@ -148,6 +148,27 @@ TEST_SUITE("WScene")
 		CHECK(Second->GetId() != FirstId);
 	}
 
+	TEST_CASE("The next identifier is above every one that was given out, and is what the next object gets")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		const int64 First = Scene->GetNextId();
+		CHECK(First >= 1);
+
+		WEntity* const Entity = Scene->CreateEntity("Entity");
+		CHECK(Entity->GetId() == First);
+		const int64 AfterEntity = Scene->GetNextId();
+		CHECK(AfterEntity > Entity->GetId());
+		WTestComponent* const Component = Entity->AddComponent<WTestComponent>();
+		CHECK(Component->GetId() == AfterEntity);
+		CHECK(Scene->GetNextId() > Component->GetId());
+
+		// A destroyed object's identifier stays given out.
+		const int64 BeforeDestroy = Scene->GetNextId();
+		Entity->Destroy();
+		CHECK(Scene->GetNextId() == BeforeDestroy);
+	}
+
 	TEST_CASE("Entities in two scenes are told apart by their scene, not by their identifier")
 	{
 		const FScopedSceneTest SceneTest;

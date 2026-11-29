@@ -185,6 +185,7 @@ void FEditor::SetScene(WScene& NewScene, std::filesystem::path NewScenePath)
 
 	// The identifiers of the old scene's entities mean nothing in the new one, or other entities.
 	SelectedEntityIds.clear();
+	SelectedIdsToBeGivenOut.clear();
 }
 
 void FEditor::SetScenePath(std::filesystem::path NewScenePath)
@@ -382,6 +383,7 @@ void FEditor::SetSelection(const std::vector<int64>& EntityIds)
 {
 	const WScene& CurrentScene = GetScene();
 	SelectedEntityIds.clear();
+	SelectedIdsToBeGivenOut.clear();
 	for (const int64 EntityId : EntityIds)
 	{
 		const bool bIsNew = std::ranges::find(SelectedEntityIds, EntityId) == SelectedEntityIds.end();
@@ -512,7 +514,15 @@ void FEditor::RecordChanges(std::string_view StepName)
 	{
 		return;
 	}
-	History.Record(std::string(StepName), WriteState());
+	if (History.Record(std::string(StepName), WriteState()))
+	{
+		// No redo can bring back what the last undo or redo took away any longer, and the scene gives its identifiers
+		// to the entities that it makes next.
+		std::erase_if(SelectedEntityIds,
+			[this](int64 EntityId)
+			{ return std::ranges::find(SelectedIdsToBeGivenOut, EntityId) != SelectedIdsToBeGivenOut.end(); });
+		SelectedIdsToBeGivenOut.clear();
+	}
 }
 
 void FEditor::RestoreState(const std::string& State)
@@ -527,6 +537,17 @@ void FEditor::RestoreState(const std::string& State)
 	// The state was written by WriteState, so only a mistake in the engine can make it unreadable.
 	WW_CHECKF(Restored != nullptr, "A state of the undo history could not be loaded: {}", Error);
 	ReplaceScene(*Restored);
+
+	// What is selected and not there now stays selected, for a redo or an undo that brings it back; but the
+	// identifiers that the scene is still to give out may go to entities that it makes next (see RecordChanges).
+	SelectedIdsToBeGivenOut.clear();
+	for (const int64 EntityId : SelectedEntityIds)
+	{
+		if (EntityId >= Restored->GetNextId())
+		{
+			SelectedIdsToBeGivenOut.push_back(EntityId);
+		}
+	}
 
 	// The history's current state has to be what the scene and the assets now write down as, or the next command
 	// would seem to have changed them. It is the same text unless something does not survive being saved and loaded

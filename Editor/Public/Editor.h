@@ -253,8 +253,11 @@ public:
 	/**
 	 * Returns the identifiers of the selected entities, in the order they were selected. What is shown for one
 	 * entity, as its properties are, is shown for the last of them. An entity that no longer exists is not among
-	 * them, and is selected again if an undo brings it back, unless a game began or stopped in the meantime: what is
-	 * selected carries into a game and back by identifier, and the identifiers that no entity has then are dropped.
+	 * them, and is selected again if an undo or a redo brings it back, unless a game began or stopped in the
+	 * meantime: what is selected carries into a game and back by identifier, and the identifiers that no entity has
+	 * then are dropped. Nor once a step of the history is recorded after the undo or redo that took away an entity
+	 * that was made after the state it went back to: no redo brings that entity back then, and the scene gives its
+	 * identifier to the next entity that it makes, which is not selected for it.
 	 */
 	EDITOR_API std::vector<int64> GetSelection() const;
 
@@ -471,6 +474,13 @@ private:
 
 	/** The identifiers of the selected entities, some of which may no longer exist; see GetSelection. */
 	std::vector<int64> SelectedEntityIds;
+
+	/**
+	 * The selected identifiers that the last undo or redo took from the scene, and that the scene will give out again:
+	 * kept for a redo that brings their entities back, and dropped as soon as a step is recorded, after which none can,
+	 * so that an entity made later does not turn out to be selected.
+	 */
+	std::vector<int64> SelectedIdsToBeGivenOut;
 
 	FViewportCamera ViewportCamera;
 

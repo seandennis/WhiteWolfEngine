@@ -175,6 +175,11 @@ WEntity* WScene::FindEntityByName(std::string_view EntityName) const
 	return Found != Entities.end() ? *Found : nullptr;
 }
 
+int64 WScene::GetNextId() const
+{
+	return NextId;
+}
+
 void WScene::DestroyAllEntities()
 {
 	// Each entity removes itself from RootEntities as it is destroyed, so the list is taken first.

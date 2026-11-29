@@ -80,6 +80,13 @@ public:
 	/** Returns the first entity with the given name, in the order of GetAllEntities, or null. */
 	WEntity* FindEntityByName(std::string_view EntityName) const;
 
+	/**
+	 * Returns the identifier that the next entity or component made in the scene gets: no object of the scene has had
+	 * one at or above it. A scene loaded from a file goes on from where the scene that was saved had got to, so a scene
+	 * loaded from an earlier state of itself, as an undo loads one, gives out again what came after that state.
+	 */
+	int64 GetNextId() const;
+
 	/** Returns every component in the scene that is a ComponentType, in the order of GetAllEntities. */
 	template <typename ComponentType>
 	std::vector<ComponentType*> GetComponents() const

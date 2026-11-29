@@ -1,4 +1,5 @@
 #include "Editor.h"
+#include "Json/JsonValue.h"
 #include "Object/ObjectGlobals.h"
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
@@ -108,6 +109,95 @@ TEST_SUITE("FEditor selection")
 
 		CHECK(Editor.GetSelection() == std::vector<int64>{Player, Ground});
 		CHECK(Editor.IsSelected(Player));
+	}
+
+	TEST_CASE("An entity that an undo took away is selected again by a redo, and an entity made after the undo is not")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		REQUIRE(Editor.ExecuteCommand("Entity.Create", ParseTestJson(R"({"Name": "Player"})")).HasSucceeded());
+		const int64 Player = Editor.GetScene().FindEntityByName("Player")->GetId();
+		Editor.SetSelection({Player});
+
+		// Undone and redone, as often as the user likes, the entity is selected whenever it is there.
+		REQUIRE(Editor.Undo().has_value());
+		CHECK(Editor.GetSelection().empty());
+		REQUIRE(Editor.Redo().has_value());
+		CHECK(Editor.GetSelection() == std::vector<int64>{Player});
+		REQUIRE(Editor.Undo().has_value());
+		REQUIRE(Editor.Redo().has_value());
+		CHECK(Editor.GetSelection() == std::vector<int64>{Player});
+
+		// Undone, and then something else is made: the scene gives the new entity the identifier that the undone one
+		// had, and nothing that was selected selects it.
+		REQUIRE(Editor.Undo().has_value());
+		REQUIRE(Editor.ExecuteCommand("Entity.Create", ParseTestJson(R"({"Name": "Ground"})")).HasSucceeded());
+		const int64 Ground = Editor.GetScene().FindEntityByName("Ground")->GetId();
+		REQUIRE(Ground == Player);
+		CHECK(Editor.GetSelection().empty());
+		CHECK_FALSE(Editor.IsSelected(Ground));
+		// Not after an undo and a redo of that either.
+		REQUIRE(Editor.Undo().has_value());
+		REQUIRE(Editor.Redo().has_value());
+		CHECK(Editor.GetSelection().empty());
+	}
+
+	TEST_CASE("An entity that is selected and that an undo leaves stays selected when another is made")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		REQUIRE(Editor.ExecuteCommand("Entity.Create", ParseTestJson(R"({"Name": "Player"})")).HasSucceeded());
+		REQUIRE(Editor.ExecuteCommand("Entity.Create", ParseTestJson(R"({"Name": "Ground"})")).HasSucceeded());
+		const int64 Player = Editor.GetScene().FindEntityByName("Player")->GetId();
+		const int64 Ground = Editor.GetScene().FindEntityByName("Ground")->GetId();
+		Editor.SetSelection({Player, Ground});
+
+		// The undo takes the ground away and leaves the player, which was made before.
+		REQUIRE(Editor.Undo().has_value());
+		REQUIRE(Editor.ExecuteCommand("Entity.Create", ParseTestJson(R"({"Name": "Tree"})")).HasSucceeded());
+
+		REQUIRE(Editor.GetScene().FindEntityByName("Tree")->GetId() == Ground);
+		CHECK(Editor.GetSelection() == std::vector<int64>{Player});
+	}
+
+	TEST_CASE(
+		"An entity made and selected in one step after an undo stays selected, with the identifier the undo freed")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		REQUIRE(Editor.ExecuteCommand("Entity.Create", ParseTestJson(R"({"Name": "Player"})")).HasSucceeded());
+		const int64 Player = Editor.GetScene().FindEntityByName("Player")->GetId();
+		Editor.SetSelection({Player});
+		REQUIRE(Editor.Undo().has_value());
+
+		// As the toolbar's Add does it: made and selected in one step, which is recorded when it ends.
+		Editor.BeginStep("Add Cube");
+		REQUIRE(Editor.ExecuteCommand("Entity.Create", ParseTestJson(R"({"Name": "Cube"})")).HasSucceeded());
+		const int64 Cube = Editor.GetScene().FindEntityByName("Cube")->GetId();
+		REQUIRE(Cube == Player);
+		Editor.SetSelection({Cube});
+		Editor.EndStep();
+
+		CHECK(Editor.GetSelection() == std::vector<int64>{Cube});
+	}
+
+	TEST_CASE("What records no step between an undo and a redo leaves an entity that the redo brings back selected")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		REQUIRE(Editor.ExecuteCommand("Entity.Create", ParseTestJson(R"({"Name": "Player"})")).HasSucceeded());
+		const int64 Player = Editor.GetScene().FindEntityByName("Player")->GetId();
+		Editor.SetSelection({Player});
+		REQUIRE(Editor.Undo().has_value());
+
+		// A command that leaves the scene as it is, and one that fails: neither is a step of the history.
+		REQUIRE(Editor.ExecuteCommand("Selection.Get", FJsonValue::MakeObject()).HasSucceeded());
+		REQUIRE_FALSE(
+			Editor.ExecuteCommand("Entity.Delete", ParseTestJson(std::format(R"({{"Entity": {}}})", Player + 100)))
+				.HasSucceeded());
+		REQUIRE(Editor.Redo().has_value());
+
+		CHECK(Editor.GetSelection() == std::vector<int64>{Player});
 	}
 
 	TEST_CASE("Selecting is not a step of the history")

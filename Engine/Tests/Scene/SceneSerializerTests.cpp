@@ -281,6 +281,7 @@ TEST_SUITE("FSceneSerializer")
 
 		REQUIRE(Loaded->FindEntityById(KeptId) != nullptr);
 		CHECK(Loaded->FindEntityById(KeptId)->GetName() == "Kept");
+		CHECK(Loaded->GetNextId() == Original->GetNextId());
 		const WEntity* const Fresh = Loaded->CreateEntity("Fresh");
 		CHECK(Fresh->GetId() > RemovedId);
 	}
