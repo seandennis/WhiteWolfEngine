@@ -201,6 +201,16 @@ TEST_SUITE("FUtf8")
 		CHECK(FUtf8::IsValid(FUtf8::MakeValid("\xC0\x80\xED\xA0\x80\xF4\x90\x80\x80")));
 	}
 
+	TEST_CASE("MakeValidName puts the replacement character in the place of U+0000 too")
+	{
+		const std::string Replacement = Encode(FUtf8::ReplacementCharacter);
+
+		CHECK(FUtf8::MakeValidName("") == "");
+		CHECK(FUtf8::MakeValidName("Caf\xC3\xA9 \xF0\x9F\x90\xBA") == "Caf\xC3\xA9 \xF0\x9F\x90\xBA");
+		CHECK(FUtf8::MakeValidName(std::string_view("a\0b", 3)) == "a" + Replacement + "b");
+		CHECK(FUtf8::MakeValidName(std::string_view("Caf\xE9\0", 5)) == "Caf" + Replacement + Replacement);
+	}
+
 	TEST_CASE("FromUtf16 converts every character, of one unit or of a surrogate pair")
 	{
 		CHECK(FUtf8::FromUtf16(u"") == std::string());

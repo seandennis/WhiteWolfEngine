@@ -451,6 +451,14 @@ TEST_SUITE("FFileHelper")
 		CHECK(FFileHelper::PathFromUtf8("Caf\xC3") == FFileHelper::PathFromUtf8("Caf\xEF\xBF\xBD"));
 	}
 
+	TEST_CASE("PathFromUtf8 takes U+0000, at which the system would end a name, as the replacement character")
+	{
+		const std::filesystem::path Path = FFileHelper::PathFromUtf8(std::string_view("Wood\0.png", 9));
+
+		CHECK(Path == FFileHelper::PathFromUtf8("Wood\xEF\xBF\xBD.png"));
+		CHECK(Path.native().find(std::filesystem::path::value_type{0}) == std::filesystem::path::string_type::npos);
+	}
+
 	TEST_CASE("PathToUtf8 makes text of every path, and ConvertPathToUtf8 only of a path that text can name exactly")
 	{
 		const std::filesystem::path Path = FFileHelper::PathFromUtf8("Sc\xC3\xA8nes/Level \xF0\x9F\x90\xBA.json");

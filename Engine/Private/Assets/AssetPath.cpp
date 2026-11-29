@@ -52,11 +52,18 @@ namespace
 
 std::optional<FAssetPath> FAssetPath::Parse(std::string_view Text, std::string& OutError)
 {
-	// A path names a file, and the name of a file is text. The reason shows the path as text that can be shown.
+	// A path names a file, and the name of a file is text, without U+0000, at which the system would end it. The
+	// reason shows the path as text that can be shown.
 	if (!FUtf8::IsValid(Text))
 	{
 		OutError = std::format(
 			"\"{}\" is not the path of an asset: it holds bytes that are not UTF-8", FUtf8::MakeValid(Text));
+		return std::nullopt;
+	}
+	if (Text.find('\0') != std::string_view::npos)
+	{
+		OutError = std::format("\"{}\" is not the path of an asset: it holds U+0000, which no name of a file can",
+			FUtf8::MakeValidName(Text));
 		return std::nullopt;
 	}
 

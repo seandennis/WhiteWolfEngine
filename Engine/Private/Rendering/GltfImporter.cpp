@@ -79,14 +79,7 @@ namespace
 	{
 		FGltfFileStore& Store = *static_cast<FGltfFileStore*>(FileOptions->user_data);
 
-		// The address of a file, once its escapes such as %20 are read, is the name of a file, which is text.
-		if (!FUtf8::IsValid(Path))
-		{
-			Store.LastError =
-				std::format("the name of a file that it refers to, \"{}\", is not UTF-8", FUtf8::MakeValid(Path));
-			return cgltf_result_file_not_found;
-		}
-
+		// The addresses of buffers name files: ParseGltfFile has refused one that does not.
 		std::unique_ptr<std::string> Content = std::make_unique<std::string>();
 		if (!FFileHelper::LoadFileToString(FFileHelper::PathFromUtf8(Path), *Content, Store.LastError))
 		{
@@ -123,6 +116,26 @@ namespace
 		std::string FileName(Address);
 		FileName.resize(cgltf_decode_uri(FileName.data()));
 		return FileName;
+	}
+
+	/**
+	 * Returns why the name of a file that an address gives can name no file, or nothing if it can: a name that is not
+	 * UTF-8, as %FF and an escape of JSON that is no character make it, and one that holds U+0000, as %00 does, at
+	 * which the system would end the name. Either would name another file, which may be there.
+	 *
+	 * @return The name as it can be shown, between quotes, and what is wrong with it.
+	 */
+	std::optional<std::string> FindWhyNoFileIsNamed(std::string_view FileName)
+	{
+		if (!FUtf8::IsValid(FileName))
+		{
+			return std::format("\"{}\", is not UTF-8", FUtf8::MakeValidName(FileName));
+		}
+		if (FileName.find('\0') != std::string_view::npos)
+		{
+			return std::format("\"{}\", holds U+0000, which no name of a file can", FUtf8::MakeValidName(FileName));
+		}
+		return std::nullopt;
 	}
 
 	/** Returns the character that a JSON escape of one letter stands for: a new line for n, and so on. */
@@ -169,15 +182,31 @@ namespace
 		return static_cast<char32_t>(Value);
 	}
 
+	/** A byte that no UTF-8 text has, as the escape %FF gives. */
+	constexpr char ByteThatIsNotUtf8 = '\xFF';
+
+	/** What stands in for the escape of what is no character in a string of a glTF file. */
+	enum class EUnreadableEscape
+	{
+		/** The replacement character, U+FFFD: for a name, which is only shown. */
+		ReplacementCharacter,
+
+		/**
+		 * A byte that is not UTF-8, as the escape %FF gives: for the address of a file, which is then refused, as one
+		 * whose name is not UTF-8 is. A file of the name mended with the replacement character may be there.
+		 */
+		ByteThatIsNotUtf8,
+	};
+
 	/**
 	 * Reads the escapes of a string of a glTF file in place. cgltf leaves the strings of the file's JSON text as they
 	 * are written there: a quote as \", a slash as \/, a letter such as ü as a \u escape. A surrogate pair, written as
-	 * two \u escapes, is one character; half of a pair without the other half, which is no character, and U+0000,
-	 * which would end the string where cgltf keeps it, become the replacement character. Bytes that are not UTF-8 are
-	 * left as they are, for whoever uses the string to mend or refuse. What the escapes stand for is never longer than
-	 * they are, so it fits where they were.
+	 * two \u escapes, is one character. Half of a pair without the other half, which is no character, and U+0000,
+	 * which would end the string where cgltf keeps it, become what Unreadable says. Bytes that are not UTF-8 are left
+	 * as they are, for whoever uses the string to mend or refuse. What the escapes stand for is never longer than they
+	 * are, so it fits where they were.
 	 */
-	void DecodeJsonEscapes(char* Text)
+	void DecodeJsonEscapes(char* Text, EUnreadableEscape Unreadable)
 	{
 		if (Text == nullptr)
 		{
@@ -218,7 +247,18 @@ namespace
 				}
 			}
 			const bool bIsText = Value != U'\0' && FUtf8::IsCharacter(Value);
-			FUtf8::AppendCharacter(Decoded, bIsText ? Value : FUtf8::ReplacementCharacter);
+			if (bIsText)
+			{
+				FUtf8::AppendCharacter(Decoded, Value);
+			}
+			else if (Unreadable == EUnreadableEscape::ReplacementCharacter)
+			{
+				FUtf8::AppendCharacter(Decoded, FUtf8::ReplacementCharacter);
+			}
+			else
+			{
+				Decoded.push_back(ByteThatIsNotUtf8);
+			}
 		}
 
 		WW_CHECKF(Decoded.size() <= Escaped.size(), "the escapes of \"{}\" stand for more than they are", Escaped);
@@ -931,12 +971,12 @@ namespace
 				return FImageFile::LoadFromMemory(*Bytes, OutImage, OutProblem);
 			}
 
-			// The picture is a file beside the glTF file. A name that is not UTF-8 is no path: the path made of what
-			// can be read of it would name another file, which may be there.
+			// The picture is a file beside the glTF file, which its address has to name: a path made of what can be
+			// read of another address would name another file, which may be there.
 			const std::string FileName = DecodeFileAddress(Uri);
-			if (!FUtf8::IsValid(FileName))
+			if (const std::optional<std::string> Problem = FindWhyNoFileIsNamed(FileName))
 			{
-				OutProblem = std::format("the name of its file, \"{}\", is not UTF-8", FUtf8::MakeValid(FileName));
+				OutProblem = std::format("the name of its file, {}", *Problem);
 				return false;
 			}
 			return FImageFile::Load(Path.parent_path() / FFileHelper::PathFromUtf8(FileName), OutImage, OutProblem);
@@ -1005,27 +1045,45 @@ namespace
 		}
 
 		// cgltf leaves the strings of the JSON text with their escapes. Those that an import reads are read here: the
-		// addresses of the buffers before cgltf loads the buffers from them.
+		// addresses of the buffers before cgltf loads the buffers from them. An escape that is no character becomes the
+		// replacement character in a name, which is only shown, and in an address a byte that no name of a file has.
 		cgltf_data& Data = *OutParsed.Data;
 		for (cgltf_size Index = 0; Index < Data.buffers_count; ++Index)
 		{
-			DecodeJsonEscapes(Data.buffers[Index].uri);
+			DecodeJsonEscapes(Data.buffers[Index].uri, EUnreadableEscape::ByteThatIsNotUtf8);
 		}
 		for (cgltf_size Index = 0; Index < Data.images_count; ++Index)
 		{
-			DecodeJsonEscapes(Data.images[Index].uri);
+			DecodeJsonEscapes(Data.images[Index].uri, EUnreadableEscape::ByteThatIsNotUtf8);
 		}
 		for (cgltf_size Index = 0; Index < Data.nodes_count; ++Index)
 		{
-			DecodeJsonEscapes(Data.nodes[Index].name);
+			DecodeJsonEscapes(Data.nodes[Index].name, EUnreadableEscape::ReplacementCharacter);
 		}
 		for (cgltf_size Index = 0; Index < Data.meshes_count; ++Index)
 		{
-			DecodeJsonEscapes(Data.meshes[Index].name);
+			DecodeJsonEscapes(Data.meshes[Index].name, EUnreadableEscape::ReplacementCharacter);
 		}
 		for (cgltf_size Index = 0; Index < Data.materials_count; ++Index)
 		{
-			DecodeJsonEscapes(Data.materials[Index].name);
+			DecodeJsonEscapes(Data.materials[Index].name, EUnreadableEscape::ReplacementCharacter);
+		}
+
+		// cgltf reads the file of a buffer that is not written into the glTF file from its address, the escapes such as
+		// %20 read, which has to name the file: it would otherwise read another.
+		for (cgltf_size Index = 0; Index < Data.buffers_count; ++Index)
+		{
+			const char* const Uri = Data.buffers[Index].uri;
+			if (Uri == nullptr || std::string_view(Uri).starts_with("data:"))
+			{
+				continue;
+			}
+			if (const std::optional<std::string> Problem = FindWhyNoFileIsNamed(DecodeFileAddress(Uri)))
+			{
+				OutError = std::format(
+					"'{}' cannot be imported: the name of a file that it refers to, {}", PathText, *Problem);
+				return false;
+			}
 		}
 
 		Result = cgltf_load_buffers(&Options, OutParsed.Data.get(), PathText.c_str());
@@ -1135,15 +1193,16 @@ bool FGltfImporter::GetExternalFiles(
 		AddFile(Parsed.Data->images[Index].uri);
 	}
 
-	// A buffer whose name is not text could not have been read; a picture is read only when it is imported.
-	const auto NotUtf8 = std::ranges::find_if(OutFiles, [](const std::string& File) { return !FUtf8::IsValid(File); });
-	if (NotUtf8 != OutFiles.end())
+	// A buffer whose address names no file was refused as the file was read; a picture is read only when it is
+	// imported, and no copy of one so named could be named either.
+	for (const std::string& File : OutFiles)
 	{
-		OutError = std::format("'{}' refers to a file whose name, \"{}\", is not UTF-8",
-			FFileHelper::PathToUtf8(Path),
-			FUtf8::MakeValid(*NotUtf8));
-		OutFiles.clear();
-		return false;
+		if (const std::optional<std::string> Problem = FindWhyNoFileIsNamed(File))
+		{
+			OutError = std::format("'{}' refers to a file whose name, {}", FFileHelper::PathToUtf8(Path), *Problem);
+			OutFiles.clear();
+			return false;
+		}
 	}
 	return true;
 }

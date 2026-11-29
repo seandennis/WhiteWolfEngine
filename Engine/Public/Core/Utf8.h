@@ -52,6 +52,12 @@ public:
 	ENGINE_API static std::string MakeValid(std::string_view Text);
 
 	/**
+	 * Returns text as the name of a file can be: UTF-8 throughout, and without U+0000, at which the system would end
+	 * the name. The text of MakeValid, with ReplacementCharacter also in the place of each U+0000.
+	 */
+	ENGINE_API static std::string MakeValidName(std::string_view Text);
+
+	/**
 	 * Returns text of UTF-16, as Windows keeps the names of files and the command line of a program, as UTF-8.
 	 *
 	 * @return The text, or nothing if it holds half of a surrogate pair without the other half beside it, which no

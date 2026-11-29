@@ -235,11 +235,28 @@ TEST_SUITE("FGltfImporter in the content directory")
 		CHECK_FALSE(FGltfImporter::GetExternalFiles(Directory.GetPath() / "Missing.gltf", Files, Error));
 	}
 
-	TEST_CASE("GetExternalFiles fails for a picture whose name is not UTF-8 once the escapes of its address are read")
+	TEST_CASE("GetExternalFiles fails for a picture whose address names no file once its escapes are read")
 	{
 		const FScopedTempDirectory Directory;
+		std::string Address;
+		std::string Problem = "is not UTF-8";
+
+		SUBCASE("A byte that is no character, written as %FF")
+		{
+			Address = "Paint%FF.png";
+		}
+		SUBCASE("Half of a surrogate pair without the other half, written as an escape of JSON")
+		{
+			Address = R"(Paint\udcff.png)";
+		}
+		SUBCASE("U+0000, written as %00")
+		{
+			Address = "Paint%00.png";
+			Problem = "holds U+0000, which no name of a file can";
+		}
+
 		FTestGltf Gltf;
-		Gltf.More = R"("images": [{"uri": "Paint.png"}, {"uri": "Paint%FF.png"}], )";
+		Gltf.More = "\"images\": [{\"uri\": \"Paint.png\"}, {\"uri\": \"" + Address + "\"}], ";
 		WriteTestGltfFile(Directory.GetPath() / "Square.gltf", Gltf.BuildWithEmbeddedBuffer(MakeTestSquareBuffer()));
 		std::vector<std::string> Files = {"Left over from before"};
 		std::string Error;
@@ -247,7 +264,7 @@ TEST_SUITE("FGltfImporter in the content directory")
 		CHECK_FALSE(FGltfImporter::GetExternalFiles(Directory.GetPath() / "Square.gltf", Files, Error));
 
 		CHECK(Files.empty());
-		CHECK(Error.ends_with("Square.gltf' refers to a file whose name, \"Paint\xEF\xBF\xBD.png\", is not UTF-8"));
+		CHECK(Error.ends_with("Square.gltf' refers to a file whose name, \"Paint\xEF\xBF\xBD.png\", " + Problem));
 	}
 
 	TEST_CASE("GetExternalFiles reads the escapes of JSON in an address before those such as %20")

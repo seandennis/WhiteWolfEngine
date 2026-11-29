@@ -603,15 +603,38 @@ TEST_SUITE("FGltfImporter")
 			"the emissive texture of material 'Paint' is left out: its embedded picture is not valid base64"));
 	}
 
-	TEST_CASE("A texture whose file's name is not UTF-8 is left out, though a file of the mended name is there")
+	TEST_CASE("A texture whose address names no file is left out, though a file of the mended name is there")
 	{
 		FGltfImportTest Test;
-		// The name that the address would be mended to, with the replacement character in the place of the byte.
+		// The names that the addresses would be mended to, with the replacement character in the place of what is no
+		// character, and the name up to U+0000, at which the system would end it.
 		WriteTestGltfFile(
 			Test.TempDirectory.GetPath() / std::filesystem::path(u8"Paint\uFFFD.png"), AsText(MakeTestPng()));
+		WriteTestGltfFile(Test.TempDirectory.GetPath() / "Paint", AsText(MakeTestPng()));
+		std::string Address;
+		std::string Problem = "is not UTF-8";
+
+		SUBCASE("A byte that is no character, written as %FF")
+		{
+			Address = "Paint%FF.png";
+		}
+		SUBCASE("Half of a surrogate pair without the other half, written as an escape of JSON")
+		{
+			Address = R"(Paint\udcff.png)";
+		}
+		SUBCASE("U+0000, written as an escape of JSON")
+		{
+			Address = R"(Paint\u0000.png)";
+		}
+		SUBCASE("U+0000, written as %00")
+		{
+			Address = "Paint%00.png";
+			Problem = "holds U+0000, which no name of a file can";
+		}
+
 		FTestGltf Gltf;
 		Gltf.Materials = R"([{"name": "Paint", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}])";
-		Gltf.More = R"("images": [{"uri": "Paint%FF.png"}], "textures": [{"source": 0}], )";
+		Gltf.More = "\"images\": [{\"uri\": \"" + Address + "\"}], \"textures\": [{\"source\": 0}], ";
 
 		const WEntity* const Node =
 			Test.ImportSingleNode("Escaped.gltf", Gltf.BuildWithEmbeddedBuffer(MakeTestSquareBuffer()));
@@ -620,9 +643,9 @@ TEST_SUITE("FGltfImporter")
 		REQUIRE(Material != nullptr);
 		CHECK(Material->BaseColorTexture == nullptr);
 		REQUIRE(Test.Warnings.size() == 1);
+		const std::string Shown = "\"Paint\xEF\xBF\xBD.png\"";
 		CHECK(Test.Warnings[0] ==
-			"the base colour texture of material 'Paint' is left out: the name of its file, \"Paint\xEF\xBF\xBD.png\", "
-			"is not UTF-8");
+			"the base colour texture of material 'Paint' is left out: the name of its file, " + Shown + ", " + Problem);
 	}
 
 	TEST_CASE("Names written with the escapes of JSON are read with them")
@@ -880,6 +903,24 @@ TEST_SUITE("FGltfImporter")
 			CHECK(Test.Error.find("Escaped.gltf' cannot be imported: the name of a file that it refers to, \"") !=
 				std::string::npos);
 			CHECK(Test.Error.find("Square\xEF\xBF\xBD.bin\", is not UTF-8") != std::string::npos);
+		}
+
+		SUBCASE("The address of the data file beside it holds an escape of JSON that is no character")
+		{
+			CHECK(Test.Import("Escaped.gltf", FTestGltf().Build(R"({"byteLength": 140, "uri": "Square\ud800.bin"})")) ==
+				nullptr);
+			CHECK(Test.Error.ends_with("Escaped.gltf' cannot be imported: the name of a file that it refers to, "
+									   "\"Square\xEF\xBF\xBD.bin\", is not UTF-8"));
+		}
+
+		SUBCASE("The address of the data file beside it holds U+0000, written as %00")
+		{
+			// The system would read the name only up to U+0000, which is the name of another file.
+			WriteTestGltfFile(Test.TempDirectory.GetPath() / "Square", AsText(Buffer.Bytes));
+			CHECK(Test.Import("Cut.gltf", FTestGltf().Build(R"({"byteLength": 140, "uri": "Square%00.bin"})")) ==
+				nullptr);
+			CHECK(Test.Error.ends_with("Cut.gltf' cannot be imported: the name of a file that it refers to, "
+									   "\"Square\xEF\xBF\xBD.bin\", holds U+0000, which no name of a file can"));
 		}
 
 		SUBCASE("The data file beside it is shorter than the file says")

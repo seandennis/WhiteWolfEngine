@@ -171,6 +171,24 @@ std::string FUtf8::MakeValid(std::string_view Text)
 	return Valid;
 }
 
+std::string FUtf8::MakeValidName(std::string_view Text)
+{
+	std::string Name;
+	Name.reserve(Text.size());
+	for (const char Character : MakeValid(Text))
+	{
+		if (Character == '\0')
+		{
+			AppendCharacter(Name, ReplacementCharacter);
+		}
+		else
+		{
+			Name.push_back(Character);
+		}
+	}
+	return Name;
+}
+
 std::optional<std::string> FUtf8::FromUtf16(std::u16string_view Text)
 {
 	return ConvertFromUtf16(Text, ELoneHalf::Refuse);

@@ -122,6 +122,17 @@ TEST_SUITE("FAssetPath")
 		CHECK(Error == "\"" + Shown + "\" is not the path of an asset: it holds bytes that are not UTF-8");
 	}
 
+	TEST_CASE("Text with U+0000, at which the system would end a name, is not an asset path")
+	{
+		std::string Error;
+
+		const std::optional<FAssetPath> Path = FAssetPath::Parse(std::string_view("Textures/Wood\0.png", 18), Error);
+
+		const std::string Shown = "\"Textures/Wood\xEF\xBF\xBD.png\"";
+		CHECK_FALSE(Path.has_value());
+		CHECK(Error == Shown + " is not the path of an asset: it holds U+0000, which no name of a file can");
+	}
+
 	TEST_CASE("Two paths are equal if their files and keys are")
 	{
 		CHECK(FAssetPath{"A.png", ""} == FAssetPath{"A.png", ""});

@@ -218,12 +218,13 @@ std::optional<std::string> FFileHelper::ConvertPathToUtf8(const std::filesystem:
 
 std::filesystem::path FFileHelper::PathFromUtf8(std::string_view Text)
 {
-	// The standard library refuses text that is not UTF-8 with an exception, which nothing in the engine catches.
-	if (FUtf8::IsValid(Text))
+	// The standard library refuses text that is not UTF-8 with an exception, which nothing in the engine catches, and
+	// the system ends a name at U+0000, which would name another file, shorter.
+	if (FUtf8::IsValid(Text) && Text.find('\0') == std::string_view::npos)
 	{
 		return std::filesystem::path(std::u8string(Text.begin(), Text.end()));
 	}
-	const std::string Valid = FUtf8::MakeValid(Text);
+	const std::string Valid = FUtf8::MakeValidName(Text);
 	return std::filesystem::path(std::u8string(Valid.begin(), Valid.end()));
 }
 
