@@ -475,6 +475,26 @@ TEST_SUITE("FDetailsPanel")
 		CHECK(GetLabel() == "Exit");
 	}
 
+	TEST_CASE("A text that is being typed is the component's when the next click is on a field above it")
+	{
+		FEditorUiTest Test;
+		WEntity* const Entity = Test.Editor.GetScene().CreateEntity("Sign");
+		const int64 Sign = Entity->GetId();
+		const int64 Component = Entity->AddComponent<WEditorTestComponent>()->GetId();
+		Test.Editor.SetSelection({Sign});
+		Test.DrawFrames(3);
+
+		Test.Click(Row(Component, "Label"));
+		Test.Type("Exit");
+		// The name of the entity is a text field above the label, which takes the keyboard in the frame of the click.
+		Test.Click("Details/Name");
+
+		CHECK(Cast<WEditorTestComponent>(Test.Editor.GetScene().FindComponentById(Component))->Label == "Exit");
+		CHECK(GetLastStepName(Test) == "Set Label");
+		Test.PressKey(EKey::Escape);
+		CHECK(GetEntity(Test, Sign).GetName() == "Sign");
+	}
+
 	TEST_CASE("A vector is changed by its parts")
 	{
 		FEditorUiTest Test(SurfaceWidth, SurfaceHeight);

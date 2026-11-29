@@ -630,7 +630,7 @@ std::optional<std::string> FPropertyEditor::EditText(const char* Id, const std::
 
 	std::string Shown = Text;
 	std::string& Buffer = bIsBeingTyped ? TypedText : Shown;
-	ImGui::InputTextWithHint(Id, Hint, &Buffer, ImGuiInputTextFlags_AutoSelectAll);
+	const bool bIsChanged = ImGui::InputTextWithHint(Id, Hint, &Buffer, ImGuiInputTextFlags_AutoSelectAll);
 
 	std::optional<std::string> Committed;
 	if (ImGui::IsItemActive())
@@ -652,6 +652,13 @@ std::optional<std::string> FPropertyEditor::EditText(const char* Id, const std::
 		}
 		TypedItemId = 0;
 		TypedText.clear();
+	}
+	else if (bIsChanged && Shown != Text)
+	{
+		// The user went to a field that was laid out before this one, as one above it in the panel, which took what is
+		// being typed for itself in this frame: the library hands back what was typed here as this field lets go of
+		// the keyboard.
+		Committed = std::move(Shown);
 	}
 	return Committed;
 }
