@@ -9,6 +9,7 @@
 #include "Rendering/ImageFile.h"
 #include "TestEditorObjects.h"
 #include "TestSupport/ScopedTempDirectory.h"
+#include "TestSupport/TestDirectoryListing.h"
 
 #include <doctest/doctest.h>
 
@@ -238,7 +239,7 @@ TEST_SUITE("FEditorApplication")
 		CHECK(Run.ErrorOutput.str() ==
 			std::format(
 				"The editor cannot read its command line: \"{}/Editor\xEF\xBF\xBD.png\" is not UTF-8.\n", Folder));
-		CHECK(std::filesystem::is_empty(Directory.GetPath()));
+		CHECK(ListTestDirectory(Directory.GetPath()) == std::vector<std::string>());
 		CHECK_FALSE(FPlatform::IsInitialized());
 	}
 
@@ -273,7 +274,7 @@ TEST_SUITE("FEditorApplication")
 				"The editor cannot read its command line: \"{}/Editor\xEF\xBF\xBD.png\" holds half of a surrogate "
 				"pair without the other half.\n",
 				FFileHelper::PathToUtf8(Directory.GetPath())));
-		CHECK(std::filesystem::is_empty(Directory.GetPath()));
+		CHECK(ListTestDirectory(Directory.GetPath()) == std::vector<std::string>());
 		CHECK_FALSE(FPlatform::IsInitialized());
 	}
 }

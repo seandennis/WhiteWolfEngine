@@ -3,6 +3,7 @@
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
 #include "TestSupport/ScopedTempDirectory.h"
+#include "TestSupport/TestDirectoryListing.h"
 #include "Ui/TestEditorUi.h"
 
 #include <doctest/doctest.h>
@@ -129,7 +130,7 @@ TEST_SUITE("FSaveSceneDialog")
 
 		CHECK_FALSE(Test.HasItem("SaveScene/Path"));
 		CHECK(Test.Editor.GetScenePath().empty());
-		CHECK(std::filesystem::is_empty(Content));
+		CHECK(ListTestDirectory(Content) == std::vector<std::string>());
 	}
 
 	TEST_CASE(

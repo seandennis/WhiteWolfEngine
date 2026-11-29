@@ -3,6 +3,7 @@
 #include "Input/Key.h"
 #include "Input/MouseButton.h"
 #include "Math/Vector.h"
+#include "TestSupport/TestDirectoryListing.h"
 #include "Ui/Panels/TestContentBrowser.h"
 #include "Ui/TestEditorUi.h"
 #include "Ui/UiRectangle.h"
@@ -10,7 +11,9 @@
 #include <doctest/doctest.h>
 
 #include <filesystem>
+#include <string>
 #include <string_view>
+#include <vector>
 
 // Making a folder is tested as a person does it: with the menu that a right click on a folder of the Content Browser
 // opens, and by typing into the window that its entry opens.
@@ -162,7 +165,7 @@ TEST_SUITE("FNewFolderDialog")
 		Test.Click("NewFolder/Create");
 
 		CHECK(Test.HasItem("NewFolder/Path"));
-		CHECK(std::filesystem::is_empty(Test.Content));
+		CHECK(ListTestDirectory(Test.Content) == std::vector<std::string>());
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
@@ -198,6 +201,6 @@ TEST_SUITE("FNewFolderDialog")
 		}
 
 		CHECK_FALSE(Test.HasItem("NewFolder/Path"));
-		CHECK(std::filesystem::is_empty(Test.Content));
+		CHECK(ListTestDirectory(Test.Content) == std::vector<std::string>());
 	}
 }

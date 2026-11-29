@@ -16,6 +16,7 @@
 #include "Scene/Scene.h"
 #include "TestSupport/ScopedLogCapture.h"
 #include "TestSupport/ScopedTempDirectory.h"
+#include "TestSupport/TestDirectoryListing.h"
 #include "Ui/Panels/TestContentBrowser.h"
 #include "Ui/Panels/TestViewport.h"
 #include "Ui/TestEditorUi.h"
@@ -298,7 +299,7 @@ TEST_SUITE("FContentBrowserPanel drops")
 		Test.DropFiles("Outliner/Search", {Oak});
 		Test.DrawFrames(3);
 
-		CHECK(std::filesystem::is_empty(Test.Content));
+		CHECK(ListTestDirectory(Test.Content) == std::vector<std::string>());
 		CHECK(CountWarningsWith(Test.Capture, "on the Content Browser, on a folder or beside its tiles") == 2);
 		CHECK(CountLoggedProblems(Test.Capture) == 2);
 	}
@@ -1057,7 +1058,7 @@ TEST_SUITE("FContentBrowserPanel drops")
 		Test.DrawFrames(3);
 
 		CHECK_FALSE(std::filesystem::exists(Test.Content / "B.png"));
-		CHECK(std::filesystem::is_empty(OtherContent));
+		CHECK(ListTestDirectory(OtherContent) == std::vector<std::string>());
 		CHECK(CountWarningsWith(Test.Capture, "2 of the files that were dropped were not imported") == 1);
 		CHECK_FALSE(Test.HasItem("StatusBar/Tasks/Importing"));
 	}

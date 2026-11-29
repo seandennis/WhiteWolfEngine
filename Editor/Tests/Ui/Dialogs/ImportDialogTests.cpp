@@ -1,6 +1,7 @@
 #include "Assets/TestAssets.h"
 #include "Core/FileHelper.h"
 #include "Input/Key.h"
+#include "TestSupport/TestDirectoryListing.h"
 #include "Ui/Panels/TestContentBrowser.h"
 #include "Ui/TestEditorUi.h"
 
@@ -8,6 +9,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 // Importing is tested as a person does it: with the Content Browser's Import button, and by typing into the window that
 // it opens. The file comes from beside the project, where a download would be.
@@ -95,7 +97,7 @@ TEST_SUITE("FImportDialog")
 		Test.Click("Import/Import");
 
 		CHECK(Test.HasItem("Import/Source"));
-		CHECK(std::filesystem::is_empty(Test.Content));
+		CHECK(ListTestDirectory(Test.Content) == std::vector<std::string>());
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
@@ -157,7 +159,7 @@ TEST_SUITE("FImportDialog")
 		}
 
 		CHECK_FALSE(Test.HasItem("Import/Source"));
-		CHECK(std::filesystem::is_empty(Test.Content));
+		CHECK(ListTestDirectory(Test.Content) == std::vector<std::string>());
 	}
 
 	TEST_CASE("Import does nothing where the place is no folder of a project")

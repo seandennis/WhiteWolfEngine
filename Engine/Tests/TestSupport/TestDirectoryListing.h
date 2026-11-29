@@ -28,10 +28,12 @@
  */
 inline std::vector<std::string> ListTestDirectory(const std::filesystem::path& Directory)
 {
-	constexpr int32 MaxListingCount = 200;
+	// A time, not a number of pauses: a pause of the system lasts longer than it is asked for, on Windows a tick of the
+	// system's timer at least.
+	const std::chrono::steady_clock::time_point Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
 	constexpr std::chrono::milliseconds Pause(5);
 	std::vector<std::string> Entries;
-	for (int32 ListingIndex = 0; ListingIndex < MaxListingCount; ++ListingIndex)
+	while (true)
 	{
 		Entries.clear();
 		bool bHasFileThatCannotBeOpened = false;
@@ -46,7 +48,7 @@ inline std::vector<std::string> ListTestDirectory(const std::filesystem::path& D
 			const bool bCannotBeOpened = bIsFile && !std::ifstream(Entry.path(), std::ios::binary).is_open();
 			bHasFileThatCannotBeOpened = bHasFileThatCannotBeOpened || bCannotBeOpened;
 		}
-		if (!bHasFileThatCannotBeOpened)
+		if (!bHasFileThatCannotBeOpened || std::chrono::steady_clock::now() >= Deadline)
 		{
 			break;
 		}

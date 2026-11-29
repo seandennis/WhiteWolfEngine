@@ -18,6 +18,7 @@
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
 #include "TestEditorObjects.h"
+#include "TestSupport/TestDirectoryListing.h"
 
 #include <doctest/doctest.h>
 
@@ -243,7 +244,7 @@ TEST_SUITE("Asset commands")
 		CHECK_FALSE(Result.HasSucceeded());
 		CHECK(Result.GetError().starts_with("The file was not imported: "));
 		CHECK_FALSE(std::filesystem::exists(Test.GetContentDirectory() / "Fresh"));
-		CHECK(std::filesystem::is_empty(Test.GetContentDirectory()));
+		CHECK(ListTestDirectory(Test.GetContentDirectory()) == std::vector<std::string>());
 	}
 
 	TEST_CASE("Asset.Import of a model whose picture cannot be copied leaves no file or folder behind")
@@ -257,7 +258,7 @@ TEST_SUITE("Asset commands")
 
 		CHECK_FALSE(Result.HasSucceeded());
 		CHECK(Result.GetError().starts_with("The file was not imported: '"));
-		CHECK(std::filesystem::is_empty(Test.GetContentDirectory()));
+		CHECK(ListTestDirectory(Test.GetContentDirectory()) == std::vector<std::string>());
 	}
 
 	TEST_CASE("Asset.Import refuses a model that keeps data outside its own directory")
