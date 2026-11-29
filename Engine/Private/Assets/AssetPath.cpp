@@ -1,5 +1,7 @@
 #include "Assets/AssetPath.h"
 
+#include "Core/Utf8.h"
+
 #include <format>
 
 namespace
@@ -50,6 +52,14 @@ namespace
 
 std::optional<FAssetPath> FAssetPath::Parse(std::string_view Text, std::string& OutError)
 {
+	// A path names a file, and the name of a file is text. The reason shows the path as text that can be shown.
+	if (!FUtf8::IsValid(Text))
+	{
+		OutError = std::format(
+			"\"{}\" is not the path of an asset: it holds bytes that are not UTF-8", FUtf8::MakeValid(Text));
+		return std::nullopt;
+	}
+
 	const std::size_t KeyPosition = Text.find('#');
 	const std::string_view FileText = Text.substr(0, KeyPosition);
 	const std::string_view KeyText =

@@ -5,7 +5,12 @@
 
 #include <doctest/doctest.h>
 
+#include <cstddef>
+#include <initializer_list>
+#include <optional>
+#include <ostream>
 #include <string>
+#include <string_view>
 
 namespace
 {
@@ -78,5 +83,112 @@ TEST_SUITE("FUtf8")
 		CHECK_THROWS_AS(FUtf8::AppendCharacter(Text, static_cast<char32_t>(0x110000)), FFatalErrorException);
 
 		CHECK(Text == "Text");
+	}
+
+	TEST_CASE("ReadCharacter reads characters of one to four bytes, at both ends of each range, and moves past them")
+	{
+		for (const char32_t Character : {U'\0',
+				 U'A',
+				 U'\x7F',
+				 U'\x80',
+				 U'\x7FF',
+				 U'\x800',
+				 U'\xD7FF',
+				 U'\xE000',
+				 U'\xFFFD',
+				 U'\xFFFF',
+				 U'\x10000',
+				 U'\x1F43A',
+				 U'\x10FFFF'})
+		{
+			const std::string Text = "a" + Encode(Character) + "z";
+			std::size_t Index = 1;
+
+			const std::optional<char32_t> Read = FUtf8::ReadCharacter(Text, Index);
+
+			INFO("Character: ", static_cast<uint32>(Character));
+			CHECK(Read == Character);
+			CHECK(Index == Text.size() - 1);
+		}
+	}
+
+	TEST_CASE("ReadCharacter reads no character where the bytes are none, and moves past one byte")
+	{
+		for (const std::string_view Bytes : {
+				 std::string_view("\x80"),
+				 std::string_view("\xBF"),
+				 // Cut short, at the end of the text and before a byte that does not follow.
+				 std::string_view("\xC3"),
+				 std::string_view("\xE2\x82"),
+				 std::string_view("\xF0\x9F\x90"),
+				 std::string_view("\xC3"
+								  "A"),
+				 std::string_view("\xE2\x82"
+								  "A"),
+				 // A byte that begins a character, where one was to follow.
+				 std::string_view("\xC3\xC3\xA9"),
+				 // Written with more bytes than the value needs.
+				 std::string_view("\xC0\x80"),
+				 std::string_view("\xC1\xBF"),
+				 std::string_view("\xE0\x80\x80"),
+				 std::string_view("\xE0\x9F\xBF"),
+				 std::string_view("\xF0\x80\x80\x80"),
+				 std::string_view("\xF0\x8F\xBF\xBF"),
+				 // The halves of surrogate pairs, and values past U+10FFFF.
+				 std::string_view("\xED\xA0\x80"),
+				 std::string_view("\xED\xBF\xBF"),
+				 std::string_view("\xF4\x90\x80\x80"),
+				 std::string_view("\xF7\xBF\xBF\xBF"),
+				 // Bytes that begin nothing.
+				 std::string_view("\xF8\x88\x80\x80\x80"),
+				 std::string_view("\xFE"),
+				 std::string_view("\xFF"),
+			 })
+		{
+			std::size_t Index = 0;
+
+			const std::optional<char32_t> Read = FUtf8::ReadCharacter(Bytes, Index);
+
+			INFO("Bytes: ", Bytes.size(), " beginning with ", static_cast<uint32>(static_cast<uint8>(Bytes.front())));
+			CHECK_FALSE(Read.has_value());
+			CHECK(Index == 1);
+		}
+	}
+
+	TEST_CASE("ReadCharacter at the end of the text, or past it, is a fatal error")
+	{
+		const FScopedLogCapture Capture;
+		std::size_t Index = 3;
+
+		CHECK_THROWS_AS(FUtf8::ReadCharacter("abc", Index), FFatalErrorException);
+		Index = 0;
+		CHECK_THROWS_AS(FUtf8::ReadCharacter("", Index), FFatalErrorException);
+	}
+
+	TEST_CASE("IsValid is true of text in which every byte belongs to a whole character")
+	{
+		CHECK(FUtf8::IsValid(""));
+		CHECK(FUtf8::IsValid("Caf\xC3\xA9 \xE5\x8B\x87 \xF0\x9F\x90\xBA"));
+		CHECK(FUtf8::IsValid(std::string_view("a\0b", 3)));
+
+		CHECK_FALSE(FUtf8::IsValid("Caf\xE9"));
+		CHECK_FALSE(FUtf8::IsValid("\xC3"));
+		CHECK_FALSE(FUtf8::IsValid("a\x80"
+								   "b"));
+		CHECK_FALSE(FUtf8::IsValid("\xED\xA0\x80"));
+	}
+
+	TEST_CASE("MakeValid puts the replacement character in the place of each byte that belongs to no character")
+	{
+		const std::string Replacement = Encode(FUtf8::ReplacementCharacter);
+
+		CHECK(FUtf8::MakeValid("") == "");
+		CHECK(FUtf8::MakeValid("Caf\xC3\xA9 \xF0\x9F\x90\xBA") == "Caf\xC3\xA9 \xF0\x9F\x90\xBA");
+		CHECK(FUtf8::MakeValid("Caf\xE9!") == "Caf" + Replacement + "!");
+		// A character cut short is a byte that begins it and a byte that follows nothing.
+		CHECK(FUtf8::MakeValid("a\xE2\x82"
+							   "b") == "a" + Replacement + Replacement + "b");
+		CHECK(FUtf8::MakeValid("\xFF\xFE") == Replacement + Replacement);
+		CHECK(FUtf8::IsValid(FUtf8::MakeValid("\xC0\x80\xED\xA0\x80\xF4\x90\x80\x80")));
 	}
 }

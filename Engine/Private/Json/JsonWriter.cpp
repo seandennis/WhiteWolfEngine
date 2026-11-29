@@ -1,5 +1,6 @@
 #include "Json/JsonWriter.h"
 
+#include "Core/Utf8.h"
 #include "Json/JsonValue.h"
 
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <format>
+#include <string>
 #include <string_view>
 #include <system_error>
 
@@ -26,8 +28,13 @@ namespace
 
 	void AppendString(std::string& Output, std::string_view String)
 	{
+		// JSON is UTF-8 text. Bytes of a string that are not, as of a name that came from elsewhere, are written as
+		// the replacement character, so that what is written can be read again.
+		const bool bIsValid = FUtf8::IsValid(String);
+		const std::string Mended = bIsValid ? std::string() : FUtf8::MakeValid(String);
+		const std::string_view Text = bIsValid ? String : std::string_view(Mended);
 		Output.push_back('"');
-		for (const char Character : String)
+		for (const char Character : Text)
 		{
 			switch (Character)
 			{

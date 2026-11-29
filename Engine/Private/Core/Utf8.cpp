@@ -28,3 +28,98 @@ void FUtf8::AppendCharacter(std::string& Text, char32_t Character)
 		Text.push_back(static_cast<char>(0x80 | (CodePoint & 0x3F)));
 	}
 }
+
+std::optional<char32_t> FUtf8::ReadCharacter(std::string_view Text, std::size_t& Index)
+{
+	WW_CHECKF(Index < Text.size(), "there is no byte {} in text of {} bytes", Index, Text.size());
+
+	// The first byte says how many follow it, and holds the highest bits of the value; each that follows begins
+	// with the bits 10 and holds six more. A value is written with as few bytes as it needs.
+	const uint32 First = static_cast<uint8>(Text[Index]);
+	std::size_t FollowingCount = 0;
+	uint32 Value = 0;
+	uint32 Smallest = 0;
+	if (First < 0x80)
+	{
+		++Index;
+		return static_cast<char32_t>(First);
+	}
+	if ((First & 0xE0) == 0xC0)
+	{
+		FollowingCount = 1;
+		Value = First & 0x1F;
+		Smallest = 0x80;
+	}
+	else if ((First & 0xF0) == 0xE0)
+	{
+		FollowingCount = 2;
+		Value = First & 0x0F;
+		Smallest = 0x800;
+	}
+	else if ((First & 0xF8) == 0xF0)
+	{
+		FollowingCount = 3;
+		Value = First & 0x07;
+		Smallest = 0x10000;
+	}
+	else
+	{
+		++Index;
+		return std::nullopt;
+	}
+
+	if (Text.size() - Index - 1 < FollowingCount)
+	{
+		++Index;
+		return std::nullopt;
+	}
+	for (std::size_t Offset = 1; Offset <= FollowingCount; ++Offset)
+	{
+		const uint32 Following = static_cast<uint8>(Text[Index + Offset]);
+		if ((Following & 0xC0) != 0x80)
+		{
+			++Index;
+			return std::nullopt;
+		}
+		Value = (Value << 6) | (Following & 0x3F);
+	}
+	const char32_t Character = static_cast<char32_t>(Value);
+	if (Value < Smallest || !IsCharacter(Character))
+	{
+		++Index;
+		return std::nullopt;
+	}
+	Index += 1 + FollowingCount;
+	return Character;
+}
+
+bool FUtf8::IsValid(std::string_view Text)
+{
+	for (std::size_t Index = 0; Index < Text.size();)
+	{
+		if (!ReadCharacter(Text, Index).has_value())
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+std::string FUtf8::MakeValid(std::string_view Text)
+{
+	std::string Valid;
+	Valid.reserve(Text.size());
+	for (std::size_t Index = 0; Index < Text.size();)
+	{
+		const std::size_t Start = Index;
+		if (ReadCharacter(Text, Index).has_value())
+		{
+			Valid.append(Text.substr(Start, Index - Start));
+		}
+		else
+		{
+			AppendCharacter(Valid, ReplacementCharacter);
+		}
+	}
+	return Valid;
+}

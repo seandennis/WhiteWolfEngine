@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Core/FileHelper.h"
+#include "Core/Utf8.h"
 #include "Editor.h"
 #include "Input/InputEvent.h"
 #include "Input/InputState.h"
@@ -20,6 +21,7 @@
 
 #include <doctest/doctest.h>
 
+#include <cstddef>
 #include <filesystem>
 #include <initializer_list>
 #include <memory>
@@ -238,12 +240,17 @@ public:
 		DrawFrame();
 	}
 
-	/** Types text, as a keyboard does: characters, not keys. Only for text of the ASCII range. */
+	/**
+	 * Types text, as a keyboard does: characters, not keys. The text is UTF-8, in any letters, as the paths of the
+	 * machine that runs the tests may be; the test fails for text that is not.
+	 */
 	void Type(std::string_view Text)
 	{
-		for (const char Character : Text)
+		for (std::size_t Index = 0; Index < Text.size();)
 		{
-			Input.HandleTypedCharacter(static_cast<char32_t>(Character));
+			const std::optional<char32_t> Character = FUtf8::ReadCharacter(Text, Index);
+			REQUIRE(Character.has_value());
+			Input.HandleTypedCharacter(*Character);
 		}
 		DrawFrames(SettlingFrameCount);
 	}

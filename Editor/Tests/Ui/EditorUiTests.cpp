@@ -520,6 +520,22 @@ TEST_SUITE("FEditorUi")
 		CHECK(Test.Editor.GetScene().FindEntityById(PlayerId)->GetName() == "Player");
 	}
 
+	TEST_CASE("A name in letters of any language is typed whole, in characters of two, three and four bytes")
+	{
+		FEditorUiTest Test;
+		const int64 Player = Test.Editor.GetScene().CreateEntity("Player")->GetId();
+		Test.DrawFrame();
+		Test.Click(std::format("Outliner/{}", Player));
+		Test.PressKey(EKey::F2);
+		REQUIRE(Test.HasItem("Outliner/Rename"));
+
+		const std::string Name = "H\xC3\xA9ros \xE5\x8B\x87\xE8\x80\x85 \xF0\x9F\x90\xBA";
+		Test.Type(Name);
+		Test.PressKey(EKey::Enter);
+
+		CHECK(Test.Editor.GetScene().FindEntityById(Player)->GetName() == Name);
+	}
+
 	TEST_CASE("Rename in the menu of a row does what F2 does, and a name can be typed onto the end of the old one")
 	{
 		FEditorUiTest Test;

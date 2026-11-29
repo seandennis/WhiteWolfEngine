@@ -111,6 +111,17 @@ TEST_SUITE("FAssetPath")
 		CHECK(Error == "\"" + Text + "\" is not the path of an asset: " + ExpectedReason);
 	}
 
+	TEST_CASE("Text that is not UTF-8 is not an asset path, and the reason shows it as UTF-8")
+	{
+		std::string Error;
+
+		const std::optional<FAssetPath> Path = FAssetPath::Parse("Textures/Wood\xFF.png#Lin\xC3", Error);
+
+		const std::string Shown = "Textures/Wood\xEF\xBF\xBD.png#Lin\xEF\xBF\xBD";
+		CHECK_FALSE(Path.has_value());
+		CHECK(Error == "\"" + Shown + "\" is not the path of an asset: it holds bytes that are not UTF-8");
+	}
+
 	TEST_CASE("Two paths are equal if their files and keys are")
 	{
 		CHECK(FAssetPath{"A.png", ""} == FAssetPath{"A.png", ""});

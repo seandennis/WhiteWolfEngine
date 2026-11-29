@@ -200,6 +200,24 @@ TEST_SUITE("FJsonReader")
 		ParseInvalid("\"ends with backslash\\");
 	}
 
+	TEST_CASE("A string or a key that holds bytes that are not UTF-8 is rejected where they are")
+	{
+		CHECK(ParseInvalid("\"caf\xE9\"") == "line 1, column 5: a string holds bytes that are not UTF-8");
+		CHECK(ParseInvalid("\"caf\xC3\xA9\xC3\"") == "line 1, column 7: a string holds bytes that are not UTF-8");
+		for (const std::string_view Text : {
+				 std::string_view("[\"a\", \"\xED\xA0\x80\"]"),
+				 std::string_view("{\"\xFF\": 1}"),
+				 std::string_view("\"\xC0\x80\""),
+				 std::string_view("\"\xF4\x90\x80\x80\""),
+			 })
+		{
+			const std::string Error = ParseInvalid(Text);
+			CHECK(Error.ends_with("a string holds bytes that are not UTF-8"));
+		}
+		// Outside a string such a byte is no part of JSON at all.
+		CHECK(ParseInvalid("[1, \xFF]").find("not UTF-8") == std::string::npos);
+	}
+
 	TEST_CASE("An object with the same key twice is rejected")
 	{
 		const std::string Error = ParseInvalid(R"({"Name": 1, "Name": 2})");

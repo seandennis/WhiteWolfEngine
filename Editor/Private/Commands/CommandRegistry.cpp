@@ -2,6 +2,7 @@
 
 #include "Commands/CommandArgumentType.h"
 #include "Commands/CommandParameter.h"
+#include "Core/Utf8.h"
 #include "Json/JsonValue.h"
 
 #include <algorithm>
@@ -105,6 +106,15 @@ namespace
 					Description.Name,
 					DescribeType(Parameter.Type),
 					DescribeMismatch(*Argument, Parameter.Type));
+				return false;
+			}
+			// Every string of the editor is UTF-8. An agent's message is checked when it is read, and a command can be
+			// given its arguments by code as well.
+			if (Parameter.Type == ECommandArgumentType::String && !FUtf8::IsValid(Argument->GetString()))
+			{
+				OutError = std::format("The argument \"{}\" of the command \"{}\" holds bytes that are not UTF-8.",
+					Parameter.Name,
+					Description.Name);
 				return false;
 			}
 		}

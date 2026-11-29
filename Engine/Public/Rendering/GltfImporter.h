@@ -80,7 +80,7 @@ public:
 	 * directory, with forward slashes. Empty for a .glb file or a .gltf file that holds everything itself.
 	 * @param OutError Receives the reason on failure.
 	 * @return False if the file cannot be imported, for the reasons Import gives; that includes a buffer it names
-	 * that is not there.
+	 * that is not there, and a file whose name is not UTF-8 once the escapes of its address, such as %20, are read.
 	 */
 	ENGINE_API static bool GetExternalFiles(
 		const std::filesystem::path& Path, std::vector<std::string>& OutFiles, std::string& OutError);

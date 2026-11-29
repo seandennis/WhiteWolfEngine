@@ -234,4 +234,19 @@ TEST_SUITE("FGltfImporter in the content directory")
 		CHECK(Error.find("Square.gltf") != std::string::npos);
 		CHECK_FALSE(FGltfImporter::GetExternalFiles(Directory.GetPath() / "Missing.gltf", Files, Error));
 	}
+
+	TEST_CASE("GetExternalFiles fails for a picture whose name is not UTF-8 once the escapes of its address are read")
+	{
+		const FScopedTempDirectory Directory;
+		FTestGltf Gltf;
+		Gltf.More = R"("images": [{"uri": "Paint.png"}, {"uri": "Paint%FF.png"}], )";
+		WriteTestGltfFile(Directory.GetPath() / "Square.gltf", Gltf.BuildWithEmbeddedBuffer(MakeTestSquareBuffer()));
+		std::vector<std::string> Files = {"Left over from before"};
+		std::string Error;
+
+		CHECK_FALSE(FGltfImporter::GetExternalFiles(Directory.GetPath() / "Square.gltf", Files, Error));
+
+		CHECK(Files.empty());
+		CHECK(Error.ends_with("Square.gltf' refers to a file whose name, \"Paint\xEF\xBF\xBD.png\", is not UTF-8"));
+	}
 }

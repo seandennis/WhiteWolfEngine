@@ -356,8 +356,15 @@ namespace
 				}
 				if (Character != '\\')
 				{
-					Result.push_back(Character);
-					++Position;
+					// JSON is UTF-8 text: a character of several bytes is taken whole, and bytes that are no character
+					// are refused where they are.
+					const std::size_t Start = Position;
+					if (!FUtf8::ReadCharacter(Text, Position).has_value())
+					{
+						Position = Start;
+						return Fail("a string holds bytes that are not UTF-8");
+					}
+					Result.append(Text.substr(Start, Position - Start));
 					continue;
 				}
 

@@ -5,6 +5,7 @@
 #include "Assets/AssetPackage.h"
 #include "Core/Base64.h"
 #include "Core/FileHelper.h"
+#include "Core/Utf8.h"
 #include "Math/LinearColor.h"
 #include "Object/ObjectGlobals.h"
 #include "Rendering/DirectionalLightComponent.h"
@@ -73,6 +74,14 @@ namespace
 		void** Data)
 	{
 		FGltfFileStore& Store = *static_cast<FGltfFileStore*>(FileOptions->user_data);
+
+		// The address of a file, once its escapes such as %20 are read, is the name of a file, which is text.
+		if (!FUtf8::IsValid(Path))
+		{
+			Store.LastError =
+				std::format("the name of a file that it refers to, \"{}\", is not UTF-8", FUtf8::MakeValid(Path));
+			return cgltf_result_file_not_found;
+		}
 
 		std::unique_ptr<std::string> Content = std::make_unique<std::string>();
 		if (!FFileHelper::LoadFileToString(FFileHelper::PathFromUtf8(Path), *Content, Store.LastError))
@@ -325,9 +334,13 @@ namespace
 			return std::span<cgltf_node* const>(Scene->nodes, Scene->nodes_count);
 		}
 
+		/**
+		 * Returns the name of a node, which its entity is given. cgltf does not check that the names of a file are
+		 * UTF-8, as every name of the engine is: bytes that are not become the replacement character.
+		 */
 		std::string DescribeNode(const cgltf_node& Node) const
 		{
-			return Node.name != nullptr ? std::string(Node.name)
+			return Node.name != nullptr ? FUtf8::MakeValid(Node.name)
 										: std::format("Node{}", cgltf_node_index(&Data, &Node));
 		}
 
@@ -421,7 +434,7 @@ namespace
 
 		std::string DescribeMesh(const cgltf_mesh& Mesh) const
 		{
-			return Mesh.name != nullptr ? std::format("mesh '{}'", Mesh.name)
+			return Mesh.name != nullptr ? std::format("mesh '{}'", FUtf8::MakeValid(Mesh.name))
 										: std::format("mesh {}", cgltf_mesh_index(&Data, &Mesh));
 		}
 
@@ -595,7 +608,7 @@ namespace
 
 		std::string DescribeMaterial(const cgltf_material& Material) const
 		{
-			return Material.name != nullptr ? std::format("material '{}'", Material.name)
+			return Material.name != nullptr ? std::format("material '{}'", FUtf8::MakeValid(Material.name))
 											: std::format("material {}", cgltf_material_index(&Data, &Material));
 		}
 
@@ -977,6 +990,17 @@ bool FGltfImporter::GetExternalFiles(
 	for (cgltf_size Index = 0; Index < Parsed.Data->images_count; ++Index)
 	{
 		AddFile(Parsed.Data->images[Index].uri);
+	}
+
+	// A buffer whose name is not text could not have been read; a picture is read only when it is imported.
+	const auto NotUtf8 = std::ranges::find_if(OutFiles, [](const std::string& File) { return !FUtf8::IsValid(File); });
+	if (NotUtf8 != OutFiles.end())
+	{
+		OutError = std::format("'{}' refers to a file whose name, \"{}\", is not UTF-8",
+			FFileHelper::PathToUtf8(Path),
+			FUtf8::MakeValid(*NotUtf8));
+		OutFiles.clear();
+		return false;
 	}
 	return true;
 }

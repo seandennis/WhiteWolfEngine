@@ -3,6 +3,8 @@
 #include "Assets/AssetManager.h"
 #include "Assets/AssetPath.h"
 #include "Core/FileHelper.h"
+#include "Editor.h"
+#include "Logging/Log.h"
 #include "Rendering/EnvironmentMap.h"
 #include "Rendering/GltfImporter.h"
 #include "Rendering/MaterialSerializer.h"
@@ -10,18 +12,13 @@
 #include "Scene/SceneSerializer.h"
 
 #include <algorithm>
+#include <optional>
+#include <string>
 #include <system_error>
 #include <utility>
 
 namespace
 {
-	/** Returns a path below a directory as text relative to it, with forward slashes. */
-	std::string MakeRelativeText(const std::filesystem::path& Path, const std::filesystem::path& Directory)
-	{
-		const std::u8string Text = Path.lexically_relative(Directory).generic_u8string();
-		return std::string(Text.begin(), Text.end());
-	}
-
 	/** Returns the text as the file of an asset path, if it is one: valid, and without a key. */
 	std::optional<std::string> AsAssetFile(const std::string& Text)
 	{
@@ -51,25 +48,46 @@ FContentIndex FContentIndex::Read(const std::filesystem::path& ContentDirectory)
 		// listed the content passed it over.
 		std::error_code EntryError;
 		const std::filesystem::file_type Type = Entry->symlink_status(EntryError).type();
-		if (Type == std::filesystem::file_type::directory)
+		const bool bIsFolder = Type == std::filesystem::file_type::directory;
+		if (!bIsFolder && Type != std::filesystem::file_type::regular)
 		{
-			Index.Folders.push_back(MakeRelativeText(Entry->path(), ContentDirectory));
 			continue;
 		}
-		if (Type != std::filesystem::file_type::regular)
+		std::optional<EContentKind> Kind;
+		if (!bIsFolder)
 		{
+			Kind = FindKindOfFile(FFileHelper::PathToUtf8(Entry->path().filename()));
+			if (!Kind.has_value())
+			{
+				continue;
+			}
+		}
+
+		// What the walk meets is in the directory by where it was met. A name that no text can hold, as Windows lets
+		// a program give a file, is left out with what is in it: text would name another file. It is said each time,
+		// as it stays out until it is given another name.
+		const std::filesystem::path Relative = Entry->path().lexically_relative(ContentDirectory);
+		const std::optional<std::string> RelativeText = FFileHelper::ConvertPathToUtf8(Relative);
+		if (!RelativeText.has_value())
+		{
+			WW_LOG(LogEditor,
+				Warning,
+				"The {} \"{}\" of the content is left out: its name is no text. Give it another name.",
+				bIsFolder ? "folder" : "file",
+				FFileHelper::PathToUtf8(Relative));
+			if (bIsFolder)
+			{
+				Entry.disable_recursion_pending();
+			}
+			continue;
+		}
+		if (bIsFolder)
+		{
+			Index.Folders.push_back(*RelativeText);
 			continue;
 		}
 
-		const std::optional<EContentKind> Kind = FindKindOfFile(FFileHelper::PathToUtf8(Entry->path().filename()));
-		if (!Kind.has_value())
-		{
-			continue;
-		}
-		// What the walk meets is in the directory by where it was met.
-		const std::string RelativeText = MakeRelativeText(Entry->path(), ContentDirectory);
-		std::optional<std::string> Path =
-			*Kind == EContentKind::Scene ? std::optional<std::string>(RelativeText) : AsAssetFile(RelativeText);
+		std::optional<std::string> Path = *Kind == EContentKind::Scene ? RelativeText : AsAssetFile(*RelativeText);
 		if (!Path.has_value())
 		{
 			continue;

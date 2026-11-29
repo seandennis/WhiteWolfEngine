@@ -230,6 +230,15 @@ TEST_SUITE("Project commands")
 		{
 			CHECK(Editor.ResolveFilePath(FFileHelper::PathFromUtf8(Editor.MakeProjectPath(File))) == File);
 		}
+
+		// A name that no text can hold, which no path of the project can name, is shown by its whole path, as well as
+		// text can show it: on Windows half of a surrogate pair, elsewhere bytes that are not UTF-8.
+#if defined(_WIN32)
+		const std::filesystem::path Name(std::wstring{L'L', static_cast<wchar_t>(0xD800), L'.', L'w', L'w'});
+#else
+		const std::filesystem::path Name(std::string("L\xFF.ww"));
+#endif
+		CHECK(Editor.MakeProjectPath(Content / Name) == FFileHelper::PathToUtf8(Content / Name));
 	}
 
 	TEST_CASE("SetProject of another project moves the content directory to it")

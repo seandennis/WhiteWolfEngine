@@ -44,10 +44,25 @@ public:
 	 */
 	ENGINE_API static bool HaveSameBytes(const std::filesystem::path& First, const std::filesystem::path& Second);
 
-	/** Returns a path as UTF-8 text, for messages and for saving in files. */
+	/**
+	 * Returns a path as UTF-8 text, for messages and for saving in files. It never fails: what a path can hold and
+	 * text cannot, half of a surrogate pair in a name on Windows or bytes that are not UTF-8 elsewhere, becomes the
+	 * replacement character, U+FFFD, and the text then names another path. A name that is read to be used again is
+	 * converted with ConvertPathToUtf8.
+	 */
 	ENGINE_API static std::string PathToUtf8(const std::filesystem::path& Path);
 
-	/** Returns the path that UTF-8 text names: the opposite of PathToUtf8. */
+	/**
+	 * Returns a path as UTF-8 text exactly, with forward slashes between its parts as an asset path has them, or
+	 * nothing if the path holds what text cannot: half of a surrogate pair in a name on Windows, or bytes that are
+	 * not UTF-8 elsewhere. For a name that is read from the file system to name the same file again.
+	 */
+	ENGINE_API static std::optional<std::string> ConvertPathToUtf8(const std::filesystem::path& Path);
+
+	/**
+	 * Returns the path that UTF-8 text names: the opposite of PathToUtf8. It never fails: bytes of text that are not
+	 * UTF-8 become the replacement character, U+FFFD, so that the path names a file that is not there.
+	 */
 	ENGINE_API static std::filesystem::path PathFromUtf8(std::string_view Text);
 
 	/**

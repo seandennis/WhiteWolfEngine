@@ -1,5 +1,6 @@
 #include "Core/FileHelper.h"
 
+#include "Core/Utf8.h"
 #include "TestSupport/ScopedTempDirectory.h"
 
 #include <doctest/doctest.h>
@@ -454,6 +455,50 @@ TEST_SUITE("FFileHelper")
 
 		CHECK(Path == std::filesystem::path(u8"Scènes") / "Level.json");
 		CHECK(FFileHelper::PathFromUtf8("").empty());
+	}
+
+	TEST_CASE("PathFromUtf8 takes text that is not UTF-8 with the replacement character in the place of what is not")
+	{
+		CHECK(FFileHelper::PathFromUtf8("Wood\xFF.png") == FFileHelper::PathFromUtf8("Wood\xEF\xBF\xBD.png"));
+		CHECK(FFileHelper::PathFromUtf8("Caf\xC3") == FFileHelper::PathFromUtf8("Caf\xEF\xBF\xBD"));
+	}
+
+	TEST_CASE("PathToUtf8 makes text of every path, and ConvertPathToUtf8 only of a path that text can name exactly")
+	{
+		const std::filesystem::path Path = FFileHelper::PathFromUtf8("Sc\xC3\xA8nes/Level \xF0\x9F\x90\xBA.json");
+		CHECK(FFileHelper::ConvertPathToUtf8(Path) == "Sc\xC3\xA8nes/Level \xF0\x9F\x90\xBA.json");
+		CHECK(FFileHelper::ConvertPathToUtf8(std::filesystem::path()) == "");
+
+		const std::string Replacement = "\xEF\xBF\xBD";
+#if defined(_WIN32)
+		// A name on Windows can hold half of a surrogate pair of UTF-16 without the other, which no text can.
+		const wchar_t High = static_cast<wchar_t>(0xD83D);
+		const wchar_t Low = static_cast<wchar_t>(0xDC3A);
+		const std::filesystem::path Whole(std::wstring{L'a', High, Low, L'b'});
+		CHECK(FFileHelper::PathToUtf8(Whole) ==
+			"a\xF0\x9F\x90\xBA"
+			"b");
+		CHECK(FFileHelper::ConvertPathToUtf8(Whole) ==
+			"a\xF0\x9F\x90\xBA"
+			"b");
+		for (const std::wstring& Name : {std::wstring{L'a', High},
+				 std::wstring{L'a', High, L'b'},
+				 std::wstring{L'a', Low, L'b'},
+				 std::wstring{Low, High}})
+		{
+			const std::filesystem::path Unpaired(Name);
+			const std::string Text = FFileHelper::PathToUtf8(Unpaired);
+			CHECK(FUtf8::IsValid(Text));
+			CHECK(Text.find(Replacement) != std::string::npos);
+			CHECK_FALSE(FFileHelper::ConvertPathToUtf8(Unpaired).has_value());
+		}
+		CHECK(FFileHelper::PathToUtf8(std::filesystem::path(std::wstring{L'a', Low, L'b'})) == "a" + Replacement + "b");
+#else
+		// A name elsewhere can hold bytes that are not UTF-8.
+		const std::filesystem::path Unpaired(std::string("Wood\xFF.png"));
+		CHECK(FFileHelper::PathToUtf8(Unpaired) == "Wood" + Replacement + ".png");
+		CHECK_FALSE(FFileHelper::ConvertPathToUtf8(Unpaired).has_value());
+#endif
 	}
 
 	TEST_CASE("A path survives the round trip through UTF-8 text")

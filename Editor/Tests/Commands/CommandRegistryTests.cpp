@@ -313,6 +313,21 @@ TEST_SUITE("FCommandRegistry")
 		CHECK(Test.RunCount == 0);
 	}
 
+	TEST_CASE("A string argument that holds bytes that are not UTF-8 is refused, and the command does not run")
+	{
+		FMoveCommandTest Test;
+		// Made by code: JSON text that held such bytes would not be read at all.
+		FJsonValue Arguments = ParseTestJson(R"({"Entity": 7, "Distance": 2.5, "Relative": true, "Payload": null})");
+		Arguments.SetMember("Direction", "Up\xFF");
+
+		const FCommandResult Result = Test.Registry.Execute(Test.Editor, "Test.Move", Arguments);
+
+		CHECK_FALSE(Result.HasSucceeded());
+		CHECK(Result.GetError() ==
+			"The argument \"Direction\" of the command \"Test.Move\" holds bytes that are not UTF-8.");
+		CHECK(Test.RunCount == 0);
+	}
+
 	TEST_CASE("Registering a command that cannot be given is a fatal error")
 	{
 		const FScopedLogCapture Capture;

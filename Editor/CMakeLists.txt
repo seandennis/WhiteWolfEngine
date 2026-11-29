@@ -37,4 +37,14 @@ if(TARGET EditorTests)
             -P "${CMAKE_CURRENT_SOURCE_DIR}/Tests/Agent/RunAgentSession.cmake")
     set_tests_properties(WhiteWolfEditor.ServesAnAgent PROPERTIES
         FAIL_REGULAR_EXPRESSION "Detected memory leaks!")
+
+    # Starts the executable with a path of letters of other languages on its command line, which it
+    # has to take as it was given: Windows keeps a command line in UTF-16.
+    add_test(NAME WhiteWolfEditor.TakesPathsOfAnyLetters
+        COMMAND "${CMAKE_COMMAND}"
+            "-DEDITOR=$<TARGET_FILE:WhiteWolfEditor>"
+            "-DOUTPUT=${CMAKE_BINARY_DIR}/TestOutput"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/Tests/RunScreenshotOfAnyName.cmake")
+    set_tests_properties(WhiteWolfEditor.TakesPathsOfAnyLetters PROPERTIES
+        FAIL_REGULAR_EXPRESSION "Detected memory leaks!")
 endif()

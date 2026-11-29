@@ -413,6 +413,23 @@ TEST_SUITE("FGltfImporter")
 		CHECK(Test.Warnings[1].starts_with("a part of mesh 'Mixed' is not imported: a mesh is made of triangles"));
 	}
 
+	TEST_CASE("Names that are not UTF-8 get the replacement character in the place of each byte that is not")
+	{
+		FGltfImportTest Test;
+		FTestGltf Gltf;
+		Gltf.Nodes = "[{\"name\": \"Caf\xE9\", \"mesh\": 0}]";
+		// A mesh whose one part is lines, which a warning names the mesh for.
+		Gltf.Meshes = "[{\"name\": \"M\xE9sh\", \"primitives\": [{\"attributes\": {\"POSITION\": 0}, \"indices\": 3, "
+					  "\"mode\": 1}]}]";
+
+		const WEntity* const Node =
+			Test.ImportSingleNode("Names.gltf", Gltf.BuildWithEmbeddedBuffer(MakeTestSquareBuffer()));
+
+		CHECK(Node->GetName() == "Caf\xEF\xBF\xBD");
+		REQUIRE(Test.Warnings.size() == 1);
+		CHECK(Test.Warnings[0].starts_with("a part of mesh 'M\xEF\xBF\xBDsh' is not imported"));
+	}
+
 	TEST_CASE("A material arrives with its numbers, and glTF's own defaults where it gives none")
 	{
 		FGltfImportTest Test;
@@ -737,6 +754,15 @@ TEST_SUITE("FGltfImporter")
 				Test.Import("NoData.gltf", FTestGltf().Build(R"({"byteLength": 140, "uri": "Gone.bin"})")) == nullptr);
 			CHECK(Test.Error.find("NoData.gltf' cannot be imported: ") != std::string::npos);
 			CHECK(Test.Error.find("Gone.bin") != std::string::npos);
+		}
+
+		SUBCASE("The name of the data file beside it is not UTF-8 once the escapes of its address are read")
+		{
+			CHECK(Test.Import("Escaped.gltf", FTestGltf().Build(R"({"byteLength": 140, "uri": "Square%FF.bin"})")) ==
+				nullptr);
+			CHECK(Test.Error.find("Escaped.gltf' cannot be imported: the name of a file that it refers to, \"") !=
+				std::string::npos);
+			CHECK(Test.Error.find("Square\xEF\xBF\xBD.bin\", is not UTF-8") != std::string::npos);
 		}
 
 		SUBCASE("The data file beside it is shorter than the file says")

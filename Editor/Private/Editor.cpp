@@ -29,6 +29,8 @@
 #include <cstddef>
 #include <format>
 #include <memory>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -424,8 +426,12 @@ std::string FEditor::MakeProjectPath(const std::filesystem::path& File) const
 		const bool bIsInContent = !Relative.empty() && Relative.native().front() != '.';
 		if (bIsInContent)
 		{
-			const std::u8string Text = Relative.generic_u8string();
-			return std::string(Text.begin(), Text.end());
+			// A name that no text can hold names nothing of the project, and is shown as well as text can show it.
+			const std::optional<std::string> Text = FFileHelper::ConvertPathToUtf8(Relative);
+			if (Text.has_value())
+			{
+				return *Text;
+			}
 		}
 	}
 	return FFileHelper::PathToUtf8(File);

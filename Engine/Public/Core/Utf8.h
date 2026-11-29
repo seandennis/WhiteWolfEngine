@@ -2,12 +2,18 @@
 
 #include "CoreMinimal.h"
 
+#include <cstddef>
+#include <optional>
 #include <string>
+#include <string_view>
 
 /** Text in UTF-8, the encoding of every string in the engine. */
 class FUtf8
 {
 public:
+	/** The character that stands in for bytes that are no character, U+FFFD. */
+	static constexpr char32_t ReplacementCharacter = U'\xFFFD';
+
 	/**
 	 * Returns true if a value is a character that text can hold: a Unicode code point, at most U+10FFFF, that is
 	 * not one of the values U+D800 to U+DFFF, which UTF-16 uses for the two halves of a surrogate pair.
@@ -24,4 +30,24 @@ public:
 	 * @param Character A character for which IsCharacter is true. Anything else is a fatal error.
 	 */
 	ENGINE_API static void AppendCharacter(std::string& Text, char32_t Character);
+
+	/**
+	 * Reads the character that begins at a place in text, and moves the place past it.
+	 *
+	 * @param Index The place: the index of a byte of the text, less than its size, or a fatal error. It is moved past
+	 * the character, or past one byte where the bytes there are no character.
+	 * @return The character, or nothing where the bytes are no whole character of UTF-8: a byte that begins none, a
+	 * character cut short, one written with more bytes than it needs, a half of a surrogate pair, or a value past
+	 * U+10FFFF.
+	 */
+	ENGINE_API static std::optional<char32_t> ReadCharacter(std::string_view Text, std::size_t& Index);
+
+	/** Returns true if text is UTF-8 throughout: every byte of it belongs to a whole character. */
+	ENGINE_API static bool IsValid(std::string_view Text);
+
+	/**
+	 * Returns text as UTF-8 throughout: the same text where it is, and otherwise with ReplacementCharacter in the place
+	 * of each byte that belongs to no whole character.
+	 */
+	ENGINE_API static std::string MakeValid(std::string_view Text);
 };

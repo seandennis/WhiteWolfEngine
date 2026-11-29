@@ -408,14 +408,18 @@ std::optional<std::string> FAssetManager::GetAssetFileOfPath(const std::filesyst
 		return std::nullopt;
 	}
 
-	const std::filesystem::path Relative = AbsolutePath.lexically_relative(AbsoluteDirectory);
-	const std::u8string GenericText = Relative.generic_u8string();
-	const std::string Text(GenericText.begin(), GenericText.end());
+	// A name that no text can hold, as Windows lets a program give a file, names no asset.
+	const std::optional<std::string> Text =
+		FFileHelper::ConvertPathToUtf8(AbsolutePath.lexically_relative(AbsoluteDirectory));
+	if (!Text.has_value())
+	{
+		return std::nullopt;
+	}
 
 	// A path that leads out of the directory starts with "..", which is not a valid asset path, and neither is
 	// the directory itself, ".".
 	std::string Error;
-	const std::optional<FAssetPath> AssetPath = FAssetPath::Parse(Text, Error);
+	const std::optional<FAssetPath> AssetPath = FAssetPath::Parse(*Text, Error);
 	if (!AssetPath.has_value() || !AssetPath->Key.empty())
 	{
 		return std::nullopt;

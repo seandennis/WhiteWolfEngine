@@ -2,6 +2,9 @@
 
 #include "Assets/ContentKind.h"
 #include "Core/FileHelper.h"
+#include "Logging/LogMessage.h"
+#include "Logging/LogVerbosity.h"
+#include "TestSupport/ScopedLogCapture.h"
 #include "TestSupport/ScopedTempDirectory.h"
 #include "TestSupport/TestFolderLinks.h"
 
@@ -204,5 +207,47 @@ TEST_SUITE("FContentIndex")
 		const FContentIndex Index = FContentIndex::Read(Content);
 
 		CHECK(GetPaths(Index) == std::vector<std::string>{"Textures/Wood.png"});
+	}
+
+	TEST_CASE("A name that no text can hold is left out, with what is in it, and a warning says where it is")
+	{
+		const FScopedLogCapture Capture;
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path Content = Directory.GetPath();
+#if defined(_WIN32)
+		// A name on Windows can hold half of a surrogate pair of UTF-16 without the other.
+		const std::filesystem::path Name(std::wstring{L'B', static_cast<wchar_t>(0xD800)});
+#else
+		// A name elsewhere can hold bytes that are not UTF-8.
+		const std::filesystem::path Name(std::string("B\xFF"));
+#endif
+		std::filesystem::path FileName = Name;
+		FileName += ".png";
+		WriteFile(Content / "Wood.png");
+		WriteFile(Content / Name / "Stone.png");
+		WriteFile(Content / "Textures" / FileName);
+		// A file that is no asset is left out without a word, as every such file is.
+		std::filesystem::path NotesName = Name;
+		NotesName += ".txt";
+		WriteFile(Content / "Textures" / NotesName);
+
+		const FContentIndex Index = FContentIndex::Read(Content);
+
+		CHECK(Index.GetReadError().empty());
+		CHECK(Index.GetFolders() == std::vector<std::string>{"Textures"});
+		CHECK(GetPaths(Index) == std::vector<std::string>{"Wood.png"});
+		int32 WarningCount = 0;
+		for (const FLogMessage& Message : Capture.GetMessages())
+		{
+			if (Message.Verbosity == ELogVerbosity::Warning)
+			{
+				++WarningCount;
+				INFO("Warning: ", Message.Text);
+				CHECK(Message.Text.find("B\xEF\xBF\xBD") != std::string::npos);
+				CHECK(Message.Text.ends_with("of the content is left out: its name is no text. Give it another name."));
+			}
+		}
+		// One for the folder, which the walk did not go into, and one for the picture.
+		CHECK(WarningCount == 2);
 	}
 }

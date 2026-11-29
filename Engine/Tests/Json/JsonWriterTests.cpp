@@ -1,5 +1,6 @@
 #include "Json/JsonWriter.h"
 
+#include "Core/Utf8.h"
 #include "Json/JsonReader.h"
 #include "Json/JsonValue.h"
 
@@ -116,6 +117,19 @@ TEST_SUITE("FJsonWriter")
 									 "}";
 
 		CHECK(FJsonWriter::Write(MakeSampleDocument(), EJsonFormat::Pretty) == Expected);
+	}
+
+	TEST_CASE("Bytes of a string or a key that are not UTF-8 are written as the replacement character")
+	{
+		FJsonValue Object = FJsonValue::MakeObject();
+		Object.SetMember("Caf\xE9", "Wood\xFF.png");
+		Object.SetMember("Name", "caf\xC3\xA9 \xF0\x9F\x90\xBA");
+
+		const std::string Text = FJsonWriter::Write(Object, EJsonFormat::Compact);
+
+		// What is UTF-8 already is written as it is, and the text is UTF-8 throughout.
+		CHECK(Text == "{\"Caf\xEF\xBF\xBD\":\"Wood\xEF\xBF\xBD.png\",\"Name\":\"caf\xC3\xA9 \xF0\x9F\x90\xBA\"}");
+		CHECK(FUtf8::IsValid(Text));
 	}
 
 	TEST_CASE("The compact format has no whitespace")

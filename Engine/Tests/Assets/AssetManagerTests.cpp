@@ -743,6 +743,14 @@ TEST_SUITE("FAssetManager")
 		CHECK_FALSE(FAssetManager::GetAssetFileOfPath(Content.GetPath() / ".." / "Wood.png").has_value());
 		CHECK_FALSE(FAssetManager::GetAssetFileOfPath(Content.GetPath()).has_value());
 		CHECK_FALSE(FAssetManager::GetAssetFileOfPath(std::filesystem::path()).has_value());
+		// A name that no text can hold names no asset: on Windows half of a surrogate pair, elsewhere bytes that are
+		// not UTF-8.
+#if defined(_WIN32)
+		const std::filesystem::path Name(std::wstring{L'W', static_cast<wchar_t>(0xDC00), L'.', L'p', L'n', L'g'});
+#else
+		const std::filesystem::path Name(std::string("W\xFF.png"));
+#endif
+		CHECK_FALSE(FAssetManager::GetAssetFileOfPath(Content.GetPath() / Name).has_value());
 	}
 
 	TEST_CASE("GetAssetFileOfPath gives nothing without a content directory")
