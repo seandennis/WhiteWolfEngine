@@ -253,6 +253,40 @@ TEST_SUITE("FEditorUi play")
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
+	TEST_CASE("Without a game, Escape is the library's: it takes the keyboard's mark away, and Space is the gizmo's")
+	{
+		FEditorUiTest Test;
+		REQUIRE(Test.Editor.GetGizmoSettings().Mode == EGizmoMode::Translate);
+		SUBCASE("The mark on the tabs of the panels")
+		{
+			// Alt by itself over a panel takes the keyboard's mark to the tabs of the panels.
+			Test.MoveMouse(Test.RequireItem("Details/NothingSelected").GetCenter());
+			Test.SetKeyDown(EKey::LeftAlt, true);
+			Test.SetKeyDown(EKey::LeftAlt, false);
+			Test.DrawFrames(3);
+		}
+		SUBCASE("The mark on a field of a panel, where Escape has nothing else to do")
+		{
+			// Typing a name and taking it back leaves the keyboard's mark on the field.
+			const int64 EntityId = CreateEntity(Test, "Player");
+			Test.Editor.SetSelection({EntityId});
+			Test.DrawFrames(3);
+			Test.PressKey(EKey::F2);
+			Test.Type("Typed");
+			Test.PressKey(EKey::Escape);
+		}
+		// While the mark is shown, Space presses what is marked, and the gizmo stays as it is.
+		Test.PressKey(EKey::Space);
+		REQUIRE(Test.Editor.GetGizmoSettings().Mode == EGizmoMode::Translate);
+
+		Test.PressKey(EKey::Escape);
+		Test.PressKey(EKey::Space);
+
+		CHECK(Test.Editor.GetGizmoSettings().Mode == EGizmoMode::Rotate);
+		CHECK_FALSE(Test.Editor.IsPlaying());
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
 	TEST_CASE("The play entries of the Edit menu do what the buttons do")
 	{
 		FEditorUiTest Test;
