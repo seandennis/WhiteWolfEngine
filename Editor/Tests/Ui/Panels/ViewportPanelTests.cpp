@@ -628,6 +628,30 @@ TEST_SUITE("FViewportPanel")
 		CHECK(Test.Editor.GetSelection() == std::vector<int64>{Left});
 	}
 
+	TEST_CASE(
+		"A button that comes up while it is not known where the mouse is selects nothing and leaves the selection")
+	{
+		FEditorUiTest Test;
+		const FViewportCamera Camera = Test.Editor.GetViewportCamera();
+		const FVector Right = FVector(Camera.GetRight());
+		const int64 Left = AddBox(Test, "Left", Camera.GetFocusPoint() - Right * 1.5);
+		AddBox(Test, "Middle", Camera.GetFocusPoint());
+		Test.DrawFrame();
+		Test.ClickAt(FindInViewport(Test, Camera.GetFocusPoint() - Right * 1.5));
+		REQUIRE(Test.Editor.GetSelection() == std::vector<int64>{Left});
+
+		// Pressed on the other box, the mouse slips over the edge of the window before the button comes up: that is
+		// neither a click on the box, nor one on nothing.
+		PressAt(Test, FindInViewport(Test, Camera.GetFocusPoint()), EMouseButton::Left);
+		Test.Input.HandleMouseLeave();
+		Test.DrawFrame();
+		Release(Test, EMouseButton::Left);
+		Test.DrawFrames(3);
+
+		CHECK(Test.Editor.GetSelection() == std::vector<int64>{Left});
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
 	TEST_CASE("The buttons that steer the camera select nothing")
 	{
 		FEditorUiTest Test;

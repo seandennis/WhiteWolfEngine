@@ -225,7 +225,9 @@ void FViewportPanel::SelectClicked(
 		Io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] >= Io.MouseDragThreshold * Io.MouseDragThreshold;
 	const bool bWasClicked = ImGui::IsItemDeactivated() && ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
 		!bWasDragged && Continued == ENavigation::None;
-	if (!bWasClicked)
+	// A button that comes up while it is not known where the mouse is, as when it has slipped over the edge of the
+	// window, came up nowhere: that is no click on anything.
+	if (!bWasClicked || !ImGui::IsMousePosValid())
 	{
 		return;
 	}

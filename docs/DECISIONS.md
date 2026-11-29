@@ -1228,7 +1228,7 @@ A leak check finds memory by following pointers from what is loaded. Memory that
 **Decision.**
 
 - **A click with the left mouse button on the picture selects the entity whose mesh is seen there:** the one that the ray through that point meets first (D-066). A click on nothing selects nothing. With Ctrl held, a click adds the entity to what is selected or takes it out, and a click on nothing changes nothing: the same as in the outliner, and through the same function (`FUiCommands::ToggleSelection`).
-- **A click is the button going down and coming up without the mouse having gone anywhere.** A press that drags is none, and neither is one that steers the camera: the right and the middle button, and the left one with Alt (D-059).
+- **A click is the button going down and coming up without the mouse having gone anywhere.** A press that drags is none, and neither is one that steers the camera: the right and the middle button, and the left one with Alt (D-059). Nor is a button that comes up while it is not known where the mouse is, as when it has slipped over the edge of the window: the ray would be made from nowhere.
 - **The entity that shows the mesh is the one that is selected,** not an entity above it.
 - **It selects by the command there is,** `Selection.Set`, and is no step of the history, as selecting is none anywhere (D-047).
 
@@ -1236,7 +1236,7 @@ A leak check finds memory by following pointers from what is loaded. Memory that
 
 **Limits.** Lights and entities without a mesh cannot be clicked on: nothing of them is drawn yet. There is no rectangle to drag around several things. (That what is selected was not marked in the picture was a limit until D-068.)
 
-**Testing.** In the user interface, with boxes where the viewport's camera looks: a click on a box and beside it, with the history and the camera as they were; two boxes behind one another, and the nearer one made invisible; a box below another entity; Ctrl with a click on a second box, on the first again and on nothing; presses that drag from nothing onto a box, from a box onto nothing and from one box onto another; the right button, the middle button and the left one with Alt held.
+**Testing.** In the user interface, with boxes where the viewport's camera looks: a click on a box and beside it, with the history and the camera as they were; two boxes behind one another, and the nearer one made invisible; a box below another entity; Ctrl with a click on a second box, on the first again and on nothing; presses that drag from nothing onto a box, from a box onto nothing and from one box onto another; a press on a box that comes up while the mouse is nowhere known, which leaves what is selected; the right button, the middle button and the left one with Alt held.
 
 ## D-068: A line around things is drawn from a mask of their meshes
 
