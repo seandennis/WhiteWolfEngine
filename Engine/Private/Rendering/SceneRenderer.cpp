@@ -273,6 +273,7 @@ namespace
 	 * Walks the entities of a scene once and collects what a picture of it needs.
 	 *
 	 * @param bCollectLights False for a picture without lighting, which leaves the lights out.
+	 * @param HiddenEntities The identifiers of the entities that are left out, with the entities below them.
 	 * @param OutlinedEntities The identifiers of the entities that get a line around what they and the entities
 	 * below them show.
 	 */
@@ -280,6 +281,7 @@ namespace
 		const FCameraView& View,
 		float AspectRatio,
 		bool bCollectLights,
+		std::span<const int64> HiddenEntities,
 		std::span<const int64> OutlinedEntities)
 	{
 		const FMatrix4f RelativeToClip = View.GetProjectionMatrix(AspectRatio) * View.GetViewMatrix();
@@ -310,7 +312,9 @@ namespace
 		{
 			const FPendingEntity Current = Pending.back();
 			Pending.pop_back();
-			if (!IsValid(Current.Entity))
+			// A hidden entity is left out with everything below it, whose children are then never visited.
+			if (!IsValid(Current.Entity) ||
+				std::ranges::find(HiddenEntities, Current.Entity->GetId()) != HiddenEntities.end())
 			{
 				continue;
 			}
@@ -722,7 +726,7 @@ bool FSceneRenderer::Render(const WScene& Scene, const FCameraView& View, FRende
 		std::isfinite(AmbientOcclusionIntensity) && AmbientOcclusionIntensity > 0.0f;
 	const bool bHasOcclusion = (bIsLit || bShowsOcclusion) && bOcclusionIsSwitchedOn;
 	const float AspectRatio = static_cast<float>(TargetData.Width) / static_cast<float>(TargetData.Height);
-	const FSceneContents Contents = CollectScene(Scene, View, AspectRatio, bIsLit, OutlinedEntities);
+	const FSceneContents Contents = CollectScene(Scene, View, AspectRatio, bIsLit, HiddenEntities, OutlinedEntities);
 	const int32 DrawCount = static_cast<int32>(Contents.Meshes.size());
 
 	// A line is drawn if there is something to draw it around and it has a width. A width that is no number is

@@ -93,6 +93,13 @@ public:
 	/** How strongly ambient occlusion dims the sky light. One is the natural amount; zero or less switches it off. */
 	float AmbientOcclusionIntensity = 1.0f;
 
+	/**
+	 * The identifiers of the entities that the picture leaves out, with everything below them: their meshes are not
+	 * drawn, cast no shadows and are outlined nowhere, and their lights light nothing. An editor hides things like
+	 * this that are in the way. An identifier that no entity of the scene has is ignored.
+	 */
+	std::vector<int64> HiddenEntities;
+
 	/** The widest that the line around outlined entities can be, in pixels. */
 	static constexpr float MaxOutlineWidth = 4.0f;
 
@@ -120,10 +127,10 @@ public:
 	/**
 	 * Draws a scene onto a render target, replacing what the target showed.
 	 *
-	 * A mesh component is drawn if it is visible, its mesh has geometry and it and its entity have not been
-	 * destroyed; without a material it is drawn as a white, matte surface. A light shines if it is visible and
-	 * not destroyed. When a scene has more lights of a kind than the renderer supports, the first ones found are
-	 * used and a warning is logged.
+	 * A mesh component is drawn if it is visible, its mesh has geometry, it and its entity have not been destroyed
+	 * and neither its entity nor one above it is hidden (HiddenEntities); without a material it is drawn as a white,
+	 * matte surface. A light shines if it is visible, not destroyed and not hidden so. When a scene has more lights of
+	 * a kind than the renderer supports, the first ones found are used and a warning is logged.
 	 *
 	 * @param View Where the picture is taken from. An invalid view (see FCameraView::IsValid) is refused.
 	 * @param OutError Receives the reason on failure.

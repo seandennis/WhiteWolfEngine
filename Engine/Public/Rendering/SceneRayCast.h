@@ -5,6 +5,7 @@
 #include "Rendering/SceneRayHit.h"
 
 #include <optional>
+#include <span>
 
 class WScene;
 struct FRay;
@@ -26,6 +27,10 @@ public:
 	 * Returns what a ray meets first, or nothing if it meets nothing in the scene.
 	 *
 	 * @param Scene The scene to look in. The ray is in its world space.
+	 * @param HiddenEntities The identifiers of entities that the ray goes through, with everything below them, as a
+	 * picture that leaves them out does not draw them (FSceneRenderer::HiddenEntities). An identifier that no entity
+	 * of the scene has is ignored.
 	 */
-	ENGINE_API static std::optional<FSceneRayHit> FindFirstHit(const WScene& Scene, const FRay& Ray);
+	ENGINE_API static std::optional<FSceneRayHit> FindFirstHit(
+		const WScene& Scene, const FRay& Ray, std::span<const int64> HiddenEntities = {});
 };

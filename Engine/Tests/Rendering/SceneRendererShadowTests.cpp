@@ -110,6 +110,28 @@ TEST_SUITE("FSceneRenderer shadows")
 		CHECK(CountLoggedErrors(Test.Capture) == 0);
 	}
 
+	TEST_CASE("A hidden occluder casts no shadow, and a hidden sun lights nothing")
+	{
+		FSceneRenderTest Test(ESceneViewMode::Lit);
+		const FShadowScene Scene(*Test.Scene.Get(), 1.0);
+		const WDirectionalLightComponent* const Sun = AddSun(*Test.Scene.Get(), SunFromTheRight);
+
+		// Without the occluder the wall is lit where its shadow was, and seen where it was.
+		Test.Renderer->HiddenEntities = {Scene.Occluder->GetOwner()->GetId()};
+		const FImage WithoutOccluder = RenderPicture(Test);
+		CheckPixel(WithoutOccluder, ShadowColumn, Middle, GetLitWallPixel(ShadowColumn, Middle, SunFromTheRight));
+		CheckPixel(WithoutOccluder, Middle, Middle, GetLitWallPixel(Middle, Middle, SunFromTheRight));
+		CHECK(Test.Renderer->GetStatistics().DrawnMeshCount == 1);
+
+		// Without the sun nothing is lit, and no shadow map is drawn for it.
+		Test.Renderer->HiddenEntities = {Sun->GetOwner()->GetId()};
+		const FImage WithoutSun = RenderPicture(Test);
+		CHECK(WithoutSun.GetPixel(LitColumn, Middle) == Black);
+		CHECK(WithoutSun.GetPixel(Middle, Middle) == Black);
+		CHECK(Test.Renderer->GetStatistics().ShadowMapCount == 0);
+		CHECK(CountLoggedErrors(Test.Capture) == 0);
+	}
+
 	TEST_CASE("A shadow falls away from the sun")
 	{
 		FSceneRenderTest Test(ESceneViewMode::Lit);

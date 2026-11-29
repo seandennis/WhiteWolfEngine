@@ -9,10 +9,48 @@
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
 
-std::optional<FSceneRayHit> FSceneRayCast::FindFirstHit(const WScene& Scene, const FRay& Ray)
+#include <algorithm>
+#include <span>
+#include <vector>
+
+namespace
 {
+	/**
+	 * Adds an entity and the entities below it to a list, parents before children, leaving out a hidden one with
+	 * everything below it.
+	 */
+	void AddShownEntities(
+		const WEntity& Entity, std::span<const int64> HiddenEntities, std::vector<const WEntity*>& OutEntities)
+	{
+		if (std::ranges::find(HiddenEntities, Entity.GetId()) != HiddenEntities.end())
+		{
+			return;
+		}
+		OutEntities.push_back(&Entity);
+		for (const TObjectPtr<WEntity>& Child : Entity.GetChildren())
+		{
+			if (IsValid(Child.Get()))
+			{
+				AddShownEntities(*Child, HiddenEntities, OutEntities);
+			}
+		}
+	}
+}
+
+std::optional<FSceneRayHit> FSceneRayCast::FindFirstHit(
+	const WScene& Scene, const FRay& Ray, std::span<const int64> HiddenEntities)
+{
+	std::vector<const WEntity*> Entities;
+	for (const TObjectPtr<WEntity>& Root : Scene.GetRootEntities())
+	{
+		if (IsValid(Root.Get()))
+		{
+			AddShownEntities(*Root, HiddenEntities, Entities);
+		}
+	}
+
 	std::optional<FSceneRayHit> First;
-	for (const WEntity* const Entity : Scene.GetAllEntities())
+	for (const WEntity* const Entity : Entities)
 	{
 		for (const TObjectPtr<WComponent>& Component : Entity->GetComponents())
 		{

@@ -13,6 +13,7 @@
 #include <doctest/doctest.h>
 
 #include <optional>
+#include <vector>
 
 namespace
 {
@@ -127,6 +128,34 @@ TEST_SUITE("FSceneRayCast")
 		REQUIRE(Hit.has_value());
 		CHECK(Hit->Component == Shown);
 		CHECK(Hit->Distance == doctest::Approx(29.0));
+	}
+
+	TEST_CASE("A ray goes through hidden entities, with everything below them, and an unknown identifier hides nothing")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		WEntity* const Cart = Scene->CreateEntity("Cart");
+		REQUIRE(Cart != nullptr);
+		const WStaticMeshComponent* const Near = AddCube(*Scene.Get(), "Near", FVector(0.0, 0.0, -5.0));
+		const WStaticMeshComponent* const Load = AddCube(*Scene.Get(), "Load", FVector(0.0, 0.0, -20.0), Cart);
+		const WStaticMeshComponent* const Far = AddCube(*Scene.Get(), "Far", FVector(0.0, 0.0, -40.0));
+		const FRay Ray = MakeRayAhead(FVector(0.0, 0.0, 10.0));
+
+		const std::vector<int64> NearHidden = {Near->GetOwner()->GetId()};
+		const std::optional<FSceneRayHit> PastNear = FSceneRayCast::FindFirstHit(*Scene.Get(), Ray, NearHidden);
+		REQUIRE(PastNear.has_value());
+		CHECK(PastNear->Component == Load);
+
+		// The cart shows nothing itself: hiding it hides its load.
+		const std::vector<int64> NearAndCartHidden = {Near->GetOwner()->GetId(), Cart->GetId()};
+		const std::optional<FSceneRayHit> PastCart = FSceneRayCast::FindFirstHit(*Scene.Get(), Ray, NearAndCartHidden);
+		REQUIRE(PastCart.has_value());
+		CHECK(PastCart->Component == Far);
+
+		const std::vector<int64> NothingHidden = {123456789};
+		const std::optional<FSceneRayHit> First = FSceneRayCast::FindFirstHit(*Scene.Get(), Ray, NothingHidden);
+		REQUIRE(First.has_value());
+		CHECK(First->Component == Near);
 	}
 
 	TEST_CASE("The meshes of entities below others are met where their parents put them")
