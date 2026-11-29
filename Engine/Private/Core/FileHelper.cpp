@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <fstream>
 #include <iterator>
@@ -135,6 +136,44 @@ bool FFileHelper::SaveStringToFile(std::string_view Text, const std::filesystem:
 		return false;
 	}
 
+	return true;
+}
+
+bool FFileHelper::HaveSameBytes(const std::filesystem::path& First, const std::filesystem::path& Second)
+{
+	// Files of different sizes differ, which is told without reading them. That also makes the parts below the same
+	// length in both files, unless one changes while it is read.
+	std::error_code FirstError;
+	std::error_code SecondError;
+	const std::uintmax_t Size = std::filesystem::file_size(First, FirstError);
+	const std::uintmax_t SecondSize = std::filesystem::file_size(Second, SecondError);
+	if (FirstError || SecondError || SecondSize != Size)
+	{
+		return false;
+	}
+
+	std::ifstream FirstStream(First, std::ios::in | std::ios::binary);
+	std::ifstream SecondStream(Second, std::ios::in | std::ios::binary);
+	if (!FirstStream.is_open() || !SecondStream.is_open())
+	{
+		return false;
+	}
+	constexpr std::uintmax_t PartSize = 64 * 1024;
+	std::vector<char> FirstPart(PartSize);
+	std::vector<char> SecondPart(PartSize);
+	for (std::uintmax_t Left = Size; Left > 0;)
+	{
+		const std::streamsize Count = static_cast<std::streamsize>(std::min(Left, PartSize));
+		FirstStream.read(FirstPart.data(), Count);
+		SecondStream.read(SecondPart.data(), Count);
+		const bool bHasReadBoth = FirstStream.gcount() == Count && SecondStream.gcount() == Count;
+		if (!bHasReadBoth ||
+			!std::equal(FirstPart.data(), FirstPart.data() + Count, SecondPart.data(), SecondPart.data() + Count))
+		{
+			return false;
+		}
+		Left -= static_cast<std::uintmax_t>(Count);
+	}
 	return true;
 }
 

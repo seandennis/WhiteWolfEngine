@@ -4,6 +4,7 @@
 
 #include <doctest/doctest.h>
 
+#include <cstddef>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -11,6 +12,7 @@
 #include <optional>
 #include <ostream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -129,6 +131,68 @@ TEST_SUITE("FFileHelper")
 		CHECK_FALSE(Error.empty());
 		CHECK(std::filesystem::is_directory(There));
 		CHECK_FALSE(std::filesystem::exists(There / "Made"));
+	}
+
+	TEST_CASE("HaveSameBytes tells files of the same bytes from files that differ anywhere, also in a later part")
+	{
+		const FScopedTempDirectory Directory;
+		const auto Write = [&Directory](const std::string& Name, std::string_view Content)
+		{
+			const std::filesystem::path Path = Directory.GetPath() / Name;
+			std::string Error;
+			REQUIRE(FFileHelper::SaveStringToFile(Content, Path, Error));
+			return Path;
+		};
+		// Longer than the 64 KiB that are read at a time, and not a whole number of them.
+		std::string Bytes(200 * 1024 + 7, '\0');
+		for (std::size_t Index = 0; Index < Bytes.size(); ++Index)
+		{
+			Bytes[Index] = static_cast<char>(Index % 251);
+		}
+		std::string FirstDiffers = Bytes;
+		FirstDiffers.front() = static_cast<char>(FirstDiffers.front() + 1);
+		std::string LastDiffers = Bytes;
+		LastDiffers.back() = static_cast<char>(LastDiffers.back() + 1);
+		const std::filesystem::path Original = Write("Original.bin", Bytes);
+
+		CHECK(FFileHelper::HaveSameBytes(Original, Write("Copy.bin", Bytes)));
+		CHECK(FFileHelper::HaveSameBytes(Original, Original));
+		CHECK_FALSE(FFileHelper::HaveSameBytes(Original, Write("FirstDiffers.bin", FirstDiffers)));
+		CHECK_FALSE(FFileHelper::HaveSameBytes(Original, Write("LastDiffers.bin", LastDiffers)));
+		CHECK_FALSE(FFileHelper::HaveSameBytes(
+			Original, Write("Shorter.bin", std::string_view(Bytes).substr(0, Bytes.size() - 1))));
+		CHECK_FALSE(FFileHelper::HaveSameBytes(Original, Write("Longer.bin", Bytes + "x")));
+		CHECK_FALSE(FFileHelper::HaveSameBytes(Write("LongerFirst.bin", Bytes + "x"), Original));
+
+		// Two whole parts, which end where a part ends.
+		const std::string WholeParts = Bytes.substr(0, 128 * 1024);
+		std::string WholePartsDiffer = WholeParts;
+		WholePartsDiffer.back() = static_cast<char>(WholePartsDiffer.back() + 1);
+		const std::filesystem::path WholePartsPath = Write("WholeParts.bin", WholeParts);
+		CHECK(FFileHelper::HaveSameBytes(WholePartsPath, Write("WholePartsCopy.bin", WholeParts)));
+		CHECK_FALSE(FFileHelper::HaveSameBytes(WholePartsPath, Write("WholePartsDiffer.bin", WholePartsDiffer)));
+
+		// Nothing.
+		const std::filesystem::path Empty = Write("Empty.bin", "");
+		CHECK(FFileHelper::HaveSameBytes(Empty, Write("EmptyCopy.bin", "")));
+		CHECK_FALSE(FFileHelper::HaveSameBytes(Empty, Write("One.bin", "a")));
+	}
+
+	TEST_CASE("HaveSameBytes takes what cannot be read as a file to differ from every file, itself included")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path File = Directory.GetPath() / "File.txt";
+		const std::filesystem::path Missing = Directory.GetPath() / "Missing.txt";
+		const std::filesystem::path Folder = Directory.GetPath() / "Folder";
+		std::string Error;
+		REQUIRE(FFileHelper::SaveStringToFile("text", File, Error));
+		std::filesystem::create_directory(Folder);
+
+		CHECK_FALSE(FFileHelper::HaveSameBytes(File, Missing));
+		CHECK_FALSE(FFileHelper::HaveSameBytes(Missing, File));
+		CHECK_FALSE(FFileHelper::HaveSameBytes(Missing, Missing));
+		CHECK_FALSE(FFileHelper::HaveSameBytes(File, Folder));
+		CHECK_FALSE(FFileHelper::HaveSameBytes(Folder, Folder));
 	}
 
 	TEST_CASE("DescribeError gives the words of the operating system without what it ends them with")

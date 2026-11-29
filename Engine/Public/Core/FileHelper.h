@@ -8,7 +8,7 @@
 #include <string_view>
 #include <system_error>
 
-/** Reads and writes whole text files. */
+/** Reads, writes and compares whole files, and names them. */
 class FFileHelper
 {
 public:
@@ -36,6 +36,13 @@ public:
 	 */
 	ENGINE_API static bool SaveStringToFile(
 		std::string_view Text, const std::filesystem::path& Path, std::string& OutError);
+
+	/**
+	 * Returns true if two files hold the same bytes. They are read a part at a time, so that large files are not held
+	 * in memory whole, and files of different sizes are not read at all. A file that cannot be read, or is no file,
+	 * is taken to differ from every other.
+	 */
+	ENGINE_API static bool HaveSameBytes(const std::filesystem::path& First, const std::filesystem::path& Second);
 
 	/** Returns a path as UTF-8 text, for messages and for saving in files. */
 	ENGINE_API static std::string PathToUtf8(const std::filesystem::path& Path);
