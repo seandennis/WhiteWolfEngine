@@ -127,19 +127,21 @@ std::vector<std::string> FUiText::FitLines(
 {
 	WW_CHECKF(LineCount >= 1, "A text cannot be shown on {} lines", LineCount);
 
-	// Where the next character after the one that begins at Start begins.
-	const auto NextCharacter = [&Text](std::size_t Start)
+	std::vector<std::string> Lines;
+	std::string_view Rest = Text;
+
+	// Where the next character of what is left begins, after the one that begins at Start: the places are those of the
+	// rest, which shrinks with every line, and never beyond its end.
+	const auto NextCharacter = [&Rest](std::size_t Start)
 	{
 		std::size_t Next = Start + 1;
-		while (Next < Text.size() && !BeginsCharacter(Text[Next]))
+		while (Next < Rest.size() && !BeginsCharacter(Rest[Next]))
 		{
 			++Next;
 		}
-		return Next;
+		return std::min(Next, Rest.size());
 	};
 
-	std::vector<std::string> Lines;
-	std::string_view Rest = Text;
 	while (!Rest.empty())
 	{
 		if (Measure(Rest) <= Width)

@@ -203,6 +203,21 @@ TEST_SUITE("FUiText")
 		CHECK(FUiText::FitLines(Text, 4.0f, 2, MeasureBytes) == std::vector<std::string>{"ab\xC3\xA9", "cd"});
 	}
 
+	TEST_CASE("FitLines leaves characters of several bytes whole on every line, not only on the first")
+	{
+		// On the second line, before the dots, there is room for one byte, which is half the next letter.
+		const std::string Accented = "ab\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9";
+		CHECK(FUiText::FitLines(Accented, 4.0f, 2, MeasureBytes) == std::vector<std::string>{"ab\xC3\xA9", "..."});
+		CHECK(FUiText::FitLines(Accented, 4.0f, 3, MeasureBytes) ==
+			std::vector<std::string>{"ab\xC3\xA9", "\xC3\xA9\xC3\xA9", "\xC3\xA9"});
+
+		// Where nothing fits, each line has one whole character: a face of four bytes, then a letter, then the dots.
+		const std::string Face = "\xF0\x9F\x98\x80"
+								 "ab";
+		CHECK(
+			FUiText::FitLines(Face, 0.0f, 3, MeasureBytes) == std::vector<std::string>{"\xF0\x9F\x98\x80", "a", "..."});
+	}
+
 	TEST_CASE("FitLines is a fatal error for no line at all")
 	{
 		const FScopedLogCapture Capture;
