@@ -36,7 +36,9 @@ TEST_SUITE("FRay")
 		Ray.Origin = FVector(1.0e10, 0.0, 0.0);
 		Ray.Direction = FVector3f(1.0f, 0.0f, 0.0f);
 
-		CHECK(Ray.GetPoint(0.001).x - Ray.Origin.x == doctest::Approx(0.001).epsilon(1.0e-3));
+		// Compared without a scale, so that a step that is lost cannot pass for one: single precision is a whole
+		// millimetre off there, and double precision less than a thousandth of one.
+		CHECK(Ray.GetPoint(0.001).x - Ray.Origin.x == doctest::Approx(0.001).epsilon(1.0e-2).scale(0.0));
 	}
 
 	TEST_CASE("Rays are equal when they begin at the same point and go the same way")
@@ -119,8 +121,13 @@ TEST_SUITE("FRay")
 		CHECK_FALSE(Ray.IntersectPlane(FVector(0.0, -Endless, 0.0), Up).has_value());
 		CHECK_FALSE(Ray.IntersectPlane(FVector(0.0), FVector3f(0.0f, NoDirection, 0.0f)).has_value());
 
-		// A ray that goes no way, and one that begins nowhere.
+		// A ray that goes no way, endlessly towards the plane or away from it, and one that begins nowhere.
 		Ray.Direction = FVector3f(NoDirection, -1.0f, 0.0f);
+		CHECK_FALSE(Ray.IntersectPlane(FVector(0.0), Up).has_value());
+		const float EndlessDirection = std::numeric_limits<float>::infinity();
+		Ray.Direction = FVector3f(0.0f, -EndlessDirection, 0.0f);
+		CHECK_FALSE(Ray.IntersectPlane(FVector(0.0), Up).has_value());
+		Ray.Direction = FVector3f(0.0f, EndlessDirection, 0.0f);
 		CHECK_FALSE(Ray.IntersectPlane(FVector(0.0), Up).has_value());
 		Ray.Direction = FVector3f(0.0f, -1.0f, 0.0f);
 		Ray.Origin = FVector(NoNumber, 5.0, 0.0);
