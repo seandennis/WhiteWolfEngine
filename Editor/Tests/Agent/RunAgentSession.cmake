@@ -67,7 +67,8 @@ expect_output([=[\"Frame\": 30]=])
 expect_output([=["id":11,"result":{"content":[{"type":"text","text":"Edit.Undo cannot be given while a game plays, because it would act on what waits unchanged until the game stops: the scene being edited, its file, its history, the project or a material. Play.Stop stops the game."}],"isError":true}]=])
 expect_output([=[\"PlayedFrames\": 30]=])
 expect_output([=[\"Name\": \"Ball\"]=])
-expect_output([=[\"Playing\": false]=])
+# Bound to the answer after Play.Stop: the answer before the game began says that no game plays too.
+expect_output([=["id":13,"result":{"content":[{"type":"text","text":"{\n  \"Name\": \"Untitled\",\n  \"Path\": \"\",\n  \"Playing\": false,]=])
 expect_output([=["id":"discover-1","result":{"supportedVersions":["2026-07-28"]]=])
 expect_output([=["resultType":"complete"]=])
 # What the game did to its copy is gone with it.
