@@ -5,6 +5,7 @@
 #include "Assets/AssetPath.h"
 #include "Assets/TestAssets.h"
 #include "Assets/TestEditedAssets.h"
+#include "Commands/TestAssetCommands.h"
 #include "Core/FileHelper.h"
 #include "Editor.h"
 #include "Json/JsonValue.h"
@@ -17,10 +18,13 @@
 #include "TestEditorObjects.h"
 #include "TestSupport/FatalErrorException.h"
 #include "TestSupport/ScopedLogCapture.h"
+#include "TestSupport/ScopedTempDirectory.h"
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <filesystem>
+#include <format>
 #include <initializer_list>
 #include <optional>
 #include <ostream>
@@ -384,5 +388,74 @@ TEST_SUITE("FEditedAssets")
 		}
 
 		CHECK(GetLoggedWarnings(Capture).empty());
+	}
+
+	TEST_CASE("The revision of a kept asset changes with its values, and with nothing else")
+	{
+		FAssetCommandTest Test;
+		const FScopedLogCapture Capture;
+		const FEditedAssets& Assets = Test.Editor.GetEditedAssets();
+		std::vector<int64> Seen = {0};
+		// Returns true if the revision of the red material is one that it has not had before, and notes it.
+		const auto HasNewRevision = [&Assets, &Seen]()
+		{
+			const int64 Now = Assets.GetRevision("Red.wwmaterial");
+			const bool bIsNew = std::ranges::find(Seen, Now) == Seen.end();
+			if (bIsNew)
+			{
+				Seen.push_back(Now);
+			}
+			return bIsNew;
+		};
+		const auto SetRoughness = [&Test](std::string_view Material, std::string_view Value)
+		{
+			return Test
+				.Execute("Asset.SetProperty",
+					std::format(R"({{"Asset": "{}", "Property": "Roughness", "Value": {}}})", Material, Value))
+				.HasSucceeded();
+		};
+		REQUIRE(Test.Execute("Asset.CreateMaterial", R"({"Path": "Red.wwmaterial"})").HasSucceeded());
+		REQUIRE(Test.Execute("Asset.CreateMaterial", R"({"Path": "Blue.wwmaterial"})").HasSucceeded());
+		// An asset that the editor does not keep is what its file says.
+		CHECK(Assets.GetRevision("Red.wwmaterial") == 0);
+		CHECK(Assets.GetRevision("Missing.wwmaterial") == 0);
+
+		REQUIRE(SetRoughness("Red.wwmaterial", "0.25"));
+		CHECK(HasNewRevision());
+		const int64 Changed = Assets.GetRevision("Red.wwmaterial");
+		// The value it has already, a value that is refused, and saving change no value.
+		REQUIRE(SetRoughness("Red.wwmaterial", "0.25"));
+		REQUIRE_FALSE(SetRoughness("Red.wwmaterial", "\"Smooth\""));
+		REQUIRE(Test.Execute("Asset.Save", R"({"Asset": "Red.wwmaterial"})").HasSucceeded());
+		CHECK(Assets.GetRevision("Red.wwmaterial") == Changed);
+		// Neither does a change to another asset, which has a revision of its own.
+		REQUIRE(SetRoughness("Blue.wwmaterial", "0.75"));
+		CHECK(Assets.GetRevision("Red.wwmaterial") == Changed);
+		CHECK(Assets.GetRevision("Blue.wwmaterial") != 0);
+		CHECK(Assets.GetRevision("Blue.wwmaterial") != Changed);
+
+		// Undo and redo change the asset that their step changed, and no other.
+		const int64 Blue = Assets.GetRevision("Blue.wwmaterial");
+		REQUIRE(Test.Execute("Edit.Undo").HasSucceeded());
+		CHECK(Assets.GetRevision("Blue.wwmaterial") != Blue);
+		CHECK(Assets.GetRevision("Red.wwmaterial") == Changed);
+		REQUIRE(Test.Execute("Edit.Undo").HasSucceeded());
+		CHECK(HasNewRevision());
+		REQUIRE(Test.Execute("Edit.Redo").HasSucceeded());
+		CHECK(HasNewRevision());
+		// A step that changed the scene alone leaves the assets as they are, undone and done again.
+		const int64 Redone = Assets.GetRevision("Red.wwmaterial");
+		REQUIRE(Test.Execute("Entity.Create", R"({"Name": "Lamp"})").HasSucceeded());
+		REQUIRE(Test.Execute("Edit.Undo").HasSucceeded());
+		REQUIRE(Test.Execute("Edit.Redo").HasSucceeded());
+		CHECK(Assets.GetRevision("Red.wwmaterial") == Redone);
+
+		// Another project gives the asset up: it is kept no longer, and is what its file says again.
+		const FScopedTempDirectory Other;
+		FJsonValue Arguments = FJsonValue::MakeObject();
+		Arguments.SetMember("Directory", FFileHelper::PathToUtf8(Other.GetPath() / "Other"));
+		Arguments.SetMember("Name", "Other");
+		REQUIRE(Test.Editor.ExecuteCommand("Project.New", Arguments).HasSucceeded());
+		CHECK(Assets.GetRevision("Red.wwmaterial") == 0);
 	}
 }

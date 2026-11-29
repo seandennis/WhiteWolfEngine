@@ -400,7 +400,7 @@ TEST_SUITE("FContentBrowserPanel")
 		constexpr int32 FileCount = 300;
 		for (int32 Index = 0; Index < FileCount; ++Index)
 		{
-			Test.WriteText(std::format("Many/{:03}.png", Index), "A picture is not read to be shown");
+			Test.WritePicture(std::format("Many/{:03}.png", Index));
 		}
 		Test.Refresh();
 		Test.DoubleClick("ContentBrowser/Folder/Many");

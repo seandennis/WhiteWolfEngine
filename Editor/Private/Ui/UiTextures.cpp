@@ -42,6 +42,14 @@ ImTextureID FUiTextures::AddRenderTarget(const FRenderTarget& Target)
 	return FirstFramePicture + static_cast<ImTextureID>(FramePictures.size() - 1);
 }
 
+ImTextureID FUiTextures::AddTexture(const WTexture& Texture)
+{
+	FUiPicture Picture;
+	Picture.Texture = &Texture;
+	FramePictures.push_back(Picture);
+	return FirstFramePicture + static_cast<ImTextureID>(FramePictures.size() - 1);
+}
+
 bool FUiTextures::Update(ImVector<ImTextureData*>& UiTextures, std::string& OutError)
 {
 	for (ImTextureData* const UiTexture : UiTextures)

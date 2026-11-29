@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 
+#include "Ui/UiProgress.h"
+
 #include <deque>
 #include <filesystem>
 #include <optional>
@@ -23,13 +25,6 @@ struct FUiRequests;
 class FImportQueue
 {
 public:
-	/** How far the files that were dropped have got: how many of them are done, imported or refused. */
-	struct FProgress
-	{
-		int32 DoneCount = 0;
-		int32 FileCount = 0;
-	};
-
 	/**
 	 * Adds files that were dropped together, to be imported into a folder of the project's content, after those that
 	 * wait already. Models come first, so that a picture that one of them uses is in the project when its own turn
@@ -50,8 +45,11 @@ public:
 	 */
 	void ImportNext(FEditor& Editor, FUiRequests& Requests);
 
-	/** Returns how far the files that were dropped have got, or nothing while none waits. */
-	std::optional<FProgress> GetProgress() const;
+	/**
+	 * Returns how far the files that were dropped have got, the files that are done, imported or refused, and all of
+	 * them, or nothing while none waits.
+	 */
+	std::optional<FUiProgress> GetProgress() const;
 
 private:
 	/** A file that waits, and the folder it goes into. */

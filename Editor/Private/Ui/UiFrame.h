@@ -7,6 +7,7 @@ class FImportQueue;
 class FUiContent;
 class FUiItems;
 class FUiTextures;
+class FUiThumbnails;
 struct FUiDroppedFiles;
 struct FUiRequests;
 struct FUiWorkspace;
@@ -36,4 +37,7 @@ struct FUiFrame
 
 	/** The files that were dropped on the Content Browser and wait to be imported, one in each frame. */
 	FImportQueue& Imports;
+
+	/** The pictures that the tiles of the Content Browser show, made one in each frame. */
+	FUiThumbnails& Thumbnails;
 };

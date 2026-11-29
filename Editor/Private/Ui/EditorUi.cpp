@@ -27,6 +27,7 @@
 #include "Ui/UiRequests.h"
 #include "Ui/UiTextures.h"
 #include "Ui/UiTheme.h"
+#include "Ui/UiThumbnails.h"
 #include "Ui/UiWorkspace.h"
 
 #include <algorithm>
@@ -135,20 +136,32 @@ struct FEditorUi::FImplementation
 	 */
 	bool LayOut(bool bForceContentRefresh, std::string& OutError)
 	{
-		// One file that was dropped on the Content Browser is imported in each frame, before the content is read for
-		// the frame, which then has it, and before the status bar says how far the files have got. Not in a frame in
-		// which files are dropped, nor while the mouse is in use: what the user does is aimed at what the frame before
-		// showed, and a file that is imported first, with a tile or a row that comes before what the user aimed at,
-		// would have it land on something else.
+		// What the frame before asked for of the pictures of tiles, and of the packages of opened files, is kept.
+		Thumbnails.BeginFrame(Editor);
+		Content.BeginFrame();
+
+		// One piece of work in each frame, before the content is read for the frame, which then has it, and before the
+		// status bar says how far the work has got: a file that was dropped on the Content Browser and waits to be
+		// imported, or else a picture of a tile. Not in a frame in which files are dropped, nor while the mouse is in
+		// use: what the user does is aimed at what the frame before showed, and a file that is imported first, with a
+		// tile or a row that comes before what the user aimed at, would have it land on something else; and a picture
+		// would hold a drag up.
 		if (DroppedFiles.Files.empty() && !IsMouseInUse())
 		{
-			Imports.ImportNext(Editor, Requests);
+			if (Imports.GetProgress().has_value())
+			{
+				Imports.ImportNext(Editor, Requests);
+			}
+			else
+			{
+				Thumbnails.MakeNext(Editor);
+			}
 		}
 
 		// The content is read again when the editor says that it changed, and when it may have changed elsewhere.
 		Content.Refresh(Editor, bForceContentRefresh);
 
-		FUiFrame Frame{Editor, Items, Textures, Workspace, Requests, Content, DroppedFiles, Imports};
+		FUiFrame Frame{Editor, Items, Textures, Workspace, Requests, Content, DroppedFiles, Imports, Thumbnails};
 		MenuBar.Draw(Frame);
 		Toolbar.Draw(Frame);
 		StatusBar.Draw(Frame);
@@ -215,6 +228,7 @@ struct FEditorUi::FImplementation
 	FUiContent Content;
 	FUiDroppedFiles DroppedFiles;
 	FImportQueue Imports;
+	FUiThumbnails Thumbnails;
 
 	/**
 	 * True while the window had the keyboard in the last frame. When it gets it back, the user was in another

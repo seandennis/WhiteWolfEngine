@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Assets/Asset.h"
+#include "Core/FileStamp.h"
 #include "Object/ObjectMacros.h"
 #include "Object/ObjectPtr.h"
 
@@ -37,6 +38,15 @@ public:
 	/** Returns what was left out or could not be read when the file was loaded, one line each. */
 	const std::vector<std::string>& GetWarnings() const;
 
+	/**
+	 * Returns the stamp that the file had just before the package was made from it, or, once the file was written from
+	 * the package's assets, the stamp of the file as it was then written (FAssetManager::NoteFileWritten): what tells
+	 * whoever shows the package's assets which state of the file they are. The assets are of that state or of a later
+	 * one, never of an earlier: a picture's textures are read when they are first asked for. Empty for what the engine
+	 * has built in.
+	 */
+	const FFileStamp& GetFileStamp() const;
+
 private:
 	friend class FAssetManager;
 
@@ -47,6 +57,9 @@ private:
 	void AddAsset(const std::string& Key, WAsset& Asset);
 
 	std::string File;
+
+	/** See GetFileStamp. */
+	FFileStamp FileStamp;
 
 	/** The keys, and at the same places the assets. */
 	std::vector<std::string> Keys;

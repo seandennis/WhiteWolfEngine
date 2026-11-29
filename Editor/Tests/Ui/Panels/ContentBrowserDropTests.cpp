@@ -79,7 +79,7 @@ namespace
 	template <typename PixelTestType>
 	int32 CountProgressPixels(const FEditorUiTest& Test, PixelTestType IsWanted)
 	{
-		const FUiRectangle Tasks = Test.RequireItem("StatusBar/Tasks");
+		const FUiRectangle Tasks = Test.RequireItem("StatusBar/Tasks/Importing");
 		const FImage Picture = Test.ReadPicture();
 		const int32 Row = static_cast<int32>((Tasks.Top + Tasks.Bottom) / 2.0f);
 		int32 Count = 0;
@@ -96,11 +96,11 @@ namespace
 	 */
 	void DrawUntilImported(FEditorUiTest& Test, int32 FileCount)
 	{
-		for (int32 Index = 0; Index <= FileCount && Test.HasItem("StatusBar/Tasks"); ++Index)
+		for (int32 Index = 0; Index <= FileCount && Test.HasItem("StatusBar/Tasks/Importing"); ++Index)
 		{
 			Test.DrawFrame();
 		}
-		REQUIRE_FALSE(Test.HasItem("StatusBar/Tasks"));
+		REQUIRE_FALSE(Test.HasItem("StatusBar/Tasks/Importing"));
 	}
 
 	/**
@@ -198,7 +198,7 @@ TEST_SUITE("FContentBrowserPanel drops")
 		CHECK(std::abs(DonePixelCount - CountProgressPixels(Test, IsRecess)) <= MaxHalfDifference);
 		Test.DrawFrame();
 		CHECK(std::filesystem::is_regular_file(Test.Content / "Textures" / "Pine.png"));
-		CHECK_FALSE(Test.HasItem("StatusBar/Tasks"));
+		CHECK_FALSE(Test.HasItem("StatusBar/Tasks/Importing"));
 
 		CHECK(Test.IsTileSelected("ContentBrowser/Tile/Textures/Pine.png"));
 		CHECK_FALSE(Test.Editor.GetHistory().CanUndo());
@@ -422,7 +422,7 @@ TEST_SUITE("FContentBrowserPanel drops")
 		CHECK(CountProgressPixels(Test, IsAccent) > CountProgressPixels(Test, IsRecess));
 		Test.DrawFrame();
 		CHECK(std::filesystem::is_regular_file(Test.Content / "Oak.png"));
-		CHECK_FALSE(Test.HasItem("StatusBar/Tasks"));
+		CHECK_FALSE(Test.HasItem("StatusBar/Tasks/Importing"));
 
 		CHECK(Test.IsTileSelected("ContentBrowser/Tile/Oak.png"));
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
@@ -446,7 +446,7 @@ TEST_SUITE("FContentBrowserPanel drops")
 		CHECK(std::filesystem::is_regular_file(Test.Content / "Models" / "Paint.png"));
 		CHECK(std::filesystem::is_regular_file(Test.Content / "Models" / "Oak.png"));
 		CHECK(std::filesystem::is_regular_file(Test.Content / "Textures" / "Paint.png"));
-		CHECK_FALSE(Test.HasItem("StatusBar/Tasks"));
+		CHECK_FALSE(Test.HasItem("StatusBar/Tasks/Importing"));
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
@@ -534,7 +534,7 @@ TEST_SUITE("FContentBrowserPanel drops")
 		CHECK_FALSE(std::filesystem::exists(Test.Content / "Models" / "B.png"));
 		Test.DrawFrame();
 		CHECK(std::filesystem::is_regular_file(Test.Content / "Models" / "B.png"));
-		CHECK_FALSE(Test.HasItem("StatusBar/Tasks"));
+		CHECK_FALSE(Test.HasItem("StatusBar/Tasks/Importing"));
 
 		// The view stays where it was: the files went where they were dropped.
 		CHECK(Test.HasItem("ContentBrowser/Folder/Models"));
@@ -648,7 +648,7 @@ TEST_SUITE("FContentBrowserPanel drops")
 		// The progress is at the right end of the bar, and the problem, cut short, fills the room before it: what is
 		// left between them is the room between items and less than a letter.
 		const FUiRectangle Bar = Test.RequireItem("StatusBar");
-		const FUiRectangle Tasks = Test.RequireItem("StatusBar/Tasks");
+		const FUiRectangle Tasks = Test.RequireItem("StatusBar/Tasks/Importing");
 		const FUiRectangle Problem = Test.RequireItem("StatusBar/Problem");
 		CHECK(Problem.Right <= Tasks.Left);
 		CHECK(Problem.Right > Tasks.Left - 2.0f * Bar.GetHeight());
@@ -722,7 +722,7 @@ TEST_SUITE("FContentBrowserPanel drops")
 			Test.Click("ContentBrowser/Menu/New Folder...");
 			REQUIRE(Test.HasItem("NewFolder/Path"));
 			Test.Type("Pro");
-			REQUIRE(Test.HasItem("StatusBar/Tasks"));
+			REQUIRE(Test.HasItem("StatusBar/Tasks/Importing"));
 
 			DrawUntilImported(Test, LongDropFileCount);
 			Test.Type("ps");
@@ -740,7 +740,7 @@ TEST_SUITE("FContentBrowserPanel drops")
 			Test.PressKey(EKey::F2);
 			REQUIRE(Test.HasItem("Outliner/Rename"));
 			Test.Type("Lamp");
-			REQUIRE(Test.HasItem("StatusBar/Tasks"));
+			REQUIRE(Test.HasItem("StatusBar/Tasks/Importing"));
 
 			DrawUntilImported(Test, LongDropFileCount);
 			Test.Type("Post");
@@ -769,6 +769,6 @@ TEST_SUITE("FContentBrowserPanel drops")
 		CHECK_FALSE(std::filesystem::exists(Test.Content / "B.png"));
 		CHECK(std::filesystem::is_empty(OtherContent));
 		CHECK(CountWarningsWith(Test.Capture, "2 of the files that were dropped were not imported") == 1);
-		CHECK_FALSE(Test.HasItem("StatusBar/Tasks"));
+		CHECK_FALSE(Test.HasItem("StatusBar/Tasks/Importing"));
 	}
 }

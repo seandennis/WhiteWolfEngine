@@ -136,13 +136,13 @@ void FImportQueue::ImportNext(FEditor& Editor, FUiRequests& Requests)
 	}
 }
 
-std::optional<FImportQueue::FProgress> FImportQueue::GetProgress() const
+std::optional<FUiProgress> FImportQueue::GetProgress() const
 {
 	if (FileCount == 0)
 	{
 		return std::nullopt;
 	}
-	return FProgress{DoneCount, FileCount};
+	return FUiProgress{DoneCount, FileCount};
 }
 
 void FImportQueue::LeaveOutBroughtAlong(const FImport& Model)

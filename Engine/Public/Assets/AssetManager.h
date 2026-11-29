@@ -124,6 +124,24 @@ public:
 	ENGINE_API static WAsset* FindLoaded(std::string_view AssetPath);
 
 	/**
+	 * Returns the package of a file if the file is loaded, and loads nothing. Null for a file that is not loaded or
+	 * whose package has been collected, and for text that is no file's name. Like FindLoaded, it does not look at the
+	 * file system: what it returns is the file as it was read (WAssetPackage::GetFileStamp), which another program may
+	 * have written since.
+	 *
+	 * @param File The file, relative to the content directory: an asset path without a key.
+	 */
+	ENGINE_API static WAssetPackage* FindLoadedPackage(std::string_view File);
+
+	/**
+	 * Says that the file of a package has just been written with what the package holds, as the editor writes a
+	 * material that it changed: the package's stamp becomes that of the file as it is now
+	 * (WAssetPackage::GetFileStamp), so that whoever compares the two finds the package to be of the file as it is. A
+	 * package of what the engine has built in has no file, and keeps no stamp.
+	 */
+	ENGINE_API static void NoteFileWritten(WAssetPackage& Package);
+
+	/**
 	 * Returns the loaded assets of a path under every spelling of its file: the asset with the path's key, compared
 	 * letter for letter, of each loaded file whose name is the path's file or the same but for the case of its
 	 * letters (FFileHelper::IsSameNameIgnoringCase), in the order of their paths. Where the file system does not tell

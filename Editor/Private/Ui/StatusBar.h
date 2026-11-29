@@ -3,10 +3,11 @@
 #include "CoreMinimal.h"
 
 #include "Logging/LogVerbosity.h"
-#include "Ui/ImportQueue.h"
+#include "Ui/UiProgress.h"
 
 #include <optional>
 #include <string>
+#include <string_view>
 
 class FEditor;
 struct FUiFrame;
@@ -19,9 +20,10 @@ struct FUiFrame;
  * A click on it brings the Output Log in front, opened if it was closed (FUiRequests::bShowOutputLog), and takes the
  * problem off the bar until a newer one is logged. Clearing the log clears the bar.
  *
- * While files that were dropped on the Content Browser wait to be imported (FImportQueue), the right end of the bar
- * says which of them is next, as "Importing 2 of 5", with a bar whose part that is done is in the accent, and the
- * problem has the room that is left.
+ * While work is done a part in each frame, the right end of the bar says which part is next, with a bar whose part
+ * that is done is in the accent, and the problem has the room that is left: the files that were dropped on the Content
+ * Browser and wait to be imported (FImportQueue), as "Importing 2 of 5", or else the pictures of its tiles that wait to
+ * be drawn (FUiThumbnails), as "Drawing pictures 3 of 12".
  */
 class FStatusBar
 {
@@ -55,8 +57,11 @@ private:
 	 */
 	void DrawProblem(FUiFrame& Frame, float Width);
 
-	/** Lays out how far the files that were dropped have got in being imported: a text and a bar that fills. */
-	static void DrawTasks(FUiFrame& Frame, const std::string& Text, const FImportQueue::FProgress& Progress);
+	/**
+	 * Lays out how far the work that is being done has got: a text and a bar that fills, named "StatusBar/Tasks/<Name>"
+	 * after the work, "Importing" or "Pictures".
+	 */
+	static void DrawTasks(FUiFrame& Frame, std::string_view Name, const std::string& Text, const FUiProgress& Progress);
 
 	/** The problem that is shown, or nothing. */
 	std::optional<FProblem> Problem;

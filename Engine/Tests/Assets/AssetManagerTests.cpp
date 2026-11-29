@@ -4,6 +4,7 @@
 #include "Assets/AssetPackage.h"
 #include "Assets/TestAssets.h"
 #include "Core/FileHelper.h"
+#include "Core/FileStamp.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/TestObjects.h"
 #include "Object/WeakObjectPtr.h"
@@ -16,6 +17,7 @@
 
 #include <doctest/doctest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <format>
 #include <initializer_list>
@@ -527,6 +529,89 @@ TEST_SUITE("FAssetManager")
 		const FScopedRoot Root(Cube);
 
 		CHECK(FAssetManager::FindLoaded(FAssetManager::CubeShape) == Cube);
+	}
+
+	TEST_CASE("FindLoadedPackage returns the package of a file only while the file is loaded, and loads nothing")
+	{
+		const FScopedObjectTest ObjectTest;
+		const FScopedContentDirectory Content;
+		Content.WriteSquare("Models/Square.gltf");
+
+		CHECK(FAssetManager::FindLoadedPackage("Models/Square.gltf") == nullptr);
+		// Asking loaded nothing.
+		CHECK(FAssetManager::FindLoaded("Models/Square.gltf#Materials/0") == nullptr);
+
+		std::string Error;
+		WAssetPackage* const Square = FAssetManager::LoadPackage("Models/Square.gltf", Error);
+		{
+			const FScopedRoot SquareRoot(Square);
+			CHECK(FAssetManager::FindLoadedPackage("Models/Square.gltf") == Square);
+			// Another file, one asset of the file, and text that is no name are the package of nothing.
+			CHECK(FAssetManager::FindLoadedPackage("Models/Other.gltf") == nullptr);
+			CHECK(FAssetManager::FindLoadedPackage("Models/Square.gltf#Materials/0") == nullptr);
+			CHECK(FAssetManager::FindLoadedPackage("") == nullptr);
+		}
+
+		CollectGarbage();
+		CHECK(FAssetManager::FindLoadedPackage("Models/Square.gltf") == nullptr);
+	}
+
+	TEST_CASE("A package has the stamp that its file had when it was read, and what the engine has built in has none")
+	{
+		const FScopedObjectTest ObjectTest;
+		const FScopedContentDirectory Content;
+		Content.WriteSquare("Models/Square.gltf");
+		const std::filesystem::path File = Content.GetPath() / "Models" / "Square.gltf";
+		const FFileStamp Written = FFileStamp::Read(File);
+		REQUIRE(Written != FFileStamp());
+		std::string Error;
+		WAssetPackage* const Square = FAssetManager::LoadPackage("Models/Square.gltf", Error);
+		const FScopedRoot SquareRoot(Square);
+
+		CHECK(Square->GetFileStamp() == Written);
+
+		// Another program writes the file later: the package stays what was read, and its stamp says which that was.
+		std::filesystem::last_write_time(File, Written.WriteTime + std::chrono::seconds(2));
+		REQUIRE(FFileStamp::Read(File) != Written);
+		CHECK(FAssetManager::LoadPackage("Models/Square.gltf", Error) == Square);
+		CHECK(Square->GetFileStamp() == Written);
+
+		WAsset* const Cube = FAssetManager::Load(FAssetManager::CubeShape, Error);
+		const FScopedRoot CubeRoot(Cube);
+		CHECK(Cube->GetPackage()->GetFileStamp() == FFileStamp());
+	}
+
+	TEST_CASE("A package whose file was written with what it holds has the stamp of the file as it is then")
+	{
+		const FScopedObjectTest ObjectTest;
+		const FScopedContentDirectory Content;
+		Content.WriteSquare("Models/Square.gltf");
+		Content.WriteSquare("Models/Other.gltf");
+		const std::filesystem::path File = Content.GetPath() / "Models" / "Square.gltf";
+		const std::filesystem::path OtherFile = Content.GetPath() / "Models" / "Other.gltf";
+		std::string Error;
+		WAssetPackage* const Square = FAssetManager::LoadPackage("Models/Square.gltf", Error);
+		const FScopedRoot SquareRoot(Square);
+		WAssetPackage* const Other = FAssetManager::LoadPackage("Models/Other.gltf", Error);
+		const FScopedRoot OtherRoot(Other);
+		const FFileStamp Read = Square->GetFileStamp();
+		const FFileStamp OtherRead = Other->GetFileStamp();
+
+		// Both files are written later; only one is said to have been written from its package.
+		std::filesystem::last_write_time(File, Read.WriteTime + std::chrono::seconds(2));
+		std::filesystem::last_write_time(OtherFile, OtherRead.WriteTime + std::chrono::seconds(2));
+		FAssetManager::NoteFileWritten(*Square);
+
+		CHECK(Square->GetFileStamp() == FFileStamp::Read(File));
+		CHECK(Square->GetFileStamp() != Read);
+		CHECK(Other->GetFileStamp() == OtherRead);
+
+		// What the engine has built in has no file to take a stamp from, even where the content has one of its name.
+		Content.WriteText(std::string(FAssetManager::ShapesFile), "Not the engine's shapes");
+		WAsset* const Cube = FAssetManager::Load(FAssetManager::CubeShape, Error);
+		const FScopedRoot CubeRoot(Cube);
+		FAssetManager::NoteFileWritten(*Cube->GetPackage());
+		CHECK(Cube->GetPackage()->GetFileStamp() == FFileStamp());
 	}
 
 	TEST_CASE("Without a content directory nothing of one can be loaded")

@@ -36,6 +36,11 @@ const std::vector<std::string>& WAssetPackage::GetWarnings() const
 	return Warnings;
 }
 
+const FFileStamp& WAssetPackage::GetFileStamp() const
+{
+	return FileStamp;
+}
+
 void WAssetPackage::AddAsset(const std::string& Key, WAsset& Asset)
 {
 	WW_CHECKF(FindAsset(Key) == nullptr, "The package of '{}' has an asset \"{}\" already", File, Key);

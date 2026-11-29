@@ -5,6 +5,7 @@
 #include "Assets/ContentFilter.h"
 #include "Assets/ContentIndex.h"
 #include "Assets/ContentKind.h"
+#include "Core/FileStamp.h"
 
 #include <filesystem>
 #include <optional>
@@ -116,6 +117,12 @@ private:
 		std::optional<EContentKind> Kind;
 
 		ETileOpening Opening = ETileOpening::Nothing;
+
+		/**
+		 * The stamp of the file that the tile is of, as the content was read, which the tile asks for its picture
+		 * with: of the model's file for an asset of a model. Empty for a folder and for what the engine has built in.
+		 */
+		FFileStamp FileStamp{};
 	};
 
 	/**

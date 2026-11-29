@@ -1,12 +1,17 @@
 #include "Ui/UiContent.h"
 
+#include "Assets/AssetManager.h"
+#include "Assets/AssetPackage.h"
+#include "Core/FileStamp.h"
 #include "Editor.h"
+#include "Object/GarbageCollector.h"
 #include "Project/Project.h"
 #include "Ui/UiCommands.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 namespace
@@ -16,6 +21,50 @@ namespace
 	{
 		const std::size_t Slash = Path.rfind('/');
 		return Slash == std::string::npos ? std::string() : Path.substr(0, Slash);
+	}
+}
+
+FUiContent::~FUiContent()
+{
+	LetGoOfAll();
+}
+
+void FUiContent::BeginFrame()
+{
+	for (auto Entry = HeldPackages.begin(); Entry != HeldPackages.end();)
+	{
+		FHeldPackage& Held = Entry->second;
+		if (!Held.bIsAsked)
+		{
+			// No view shows the file opened any longer: its package is let go of, and collected soon.
+			if (WAssetPackage* const Package = Held.Package.Get())
+			{
+				Package->RemoveFromRoot();
+				FGarbageCollector::RequestCollection();
+			}
+			// What was looked into was the package read from the file as it no longer is, which nothing watches for
+			// any longer: the file is looked into again when it is opened next, and a view that shows it again, as a
+			// panel that comes back in front, gathers its tiles anew.
+			if (Held.bHasOutdated)
+			{
+				OpenedFiles.erase(Entry->first);
+				++ReadCount;
+			}
+			Entry = HeldPackages.erase(Entry);
+			continue;
+		}
+		Held.bIsAsked = false;
+
+		// The package that was read from the file as it no longer is has been collected: the file is looked into
+		// again, as it is now, and the views gather their tiles anew.
+		if (Held.bHasOutdated && !Held.Outdated.IsValid())
+		{
+			Held.bHasOutdated = false;
+			Held.FileStamp = FFileStamp::Read(FAssetManager::GetPathOfAssetFile(Entry->first));
+			OpenedFiles.erase(Entry->first);
+			++ReadCount;
+		}
+		++Entry;
 	}
 }
 
@@ -29,8 +78,21 @@ void FUiContent::Refresh(FEditor& Editor, bool bForce)
 	ReadRevision = Editor.GetContentRevision();
 	++ReadCount;
 	const FProject* const Project = Editor.GetProject();
-	ContentDirectory = Project != nullptr ? Project->GetContentDirectory() : std::filesystem::path();
+	const std::filesystem::path NewContentDirectory =
+		Project != nullptr ? Project->GetContentDirectory() : std::filesystem::path();
+	if (NewContentDirectory != ContentDirectory)
+	{
+		// The packages of another project's files are of no use any longer.
+		LetGoOfAll();
+	}
+	ContentDirectory = NewContentDirectory;
 	Index = Project != nullptr ? FContentIndex::Read(ContentDirectory) : FContentIndex();
+
+	// The files that are held may have been written since: each is held from now on as the file is now.
+	for (auto& [File, Held] : HeldPackages)
+	{
+		Held.FileStamp = FFileStamp::Read(FAssetManager::GetPathOfAssetFile(File));
+	}
 
 	// What the files of several assets hold may have changed with them, and is looked into again when asked for.
 	ChildFolders.clear();
@@ -57,6 +119,13 @@ const std::vector<std::string>& FUiContent::GetChildFolders(const std::string& F
 	static const std::vector<std::string> NoFolders;
 	const auto Found = ChildFolders.find(Folder);
 	return Found != ChildFolders.end() ? Found->second : NoFolders;
+}
+
+const FContentIndex::FFile* FUiContent::FindFile(std::string_view Path) const
+{
+	const std::vector<FContentIndex::FFile>& Files = Index.GetFiles();
+	const auto Found = std::ranges::lower_bound(Files, Path, {}, &FContentIndex::FFile::Path);
+	return Found != Files.end() && Found->Path == Path ? &*Found : nullptr;
 }
 
 std::vector<const FContentIndex::FFile*> FUiContent::GetFiles(const std::string& Folder) const
@@ -89,4 +158,57 @@ const FUiContent::FOpenedFile& FUiContent::OpenFile(FEditor& Editor, const std::
 		std::ranges::sort(Opened.Assets, {}, &FUiAsset::Path);
 	}
 	return OpenedFiles.insert_or_assign(File, std::move(Opened)).first->second;
+}
+
+void FUiContent::HoldPackage(const std::string& File)
+{
+	const auto [Entry, bIsNew] = HeldPackages.try_emplace(File);
+	FHeldPackage& Held = Entry->second;
+	Held.bIsAsked = true;
+	if (bIsNew)
+	{
+		Held.FileStamp = FFileStamp::Read(FAssetManager::GetPathOfAssetFile(File));
+	}
+
+	// What the asset manager has of the file: what looking into the file loaded, or drawing the picture of one of its
+	// assets. Nothing is loaded for the hold: the pictures that were drawn of the assets are kept, and the file is read
+	// only for one that has to be drawn.
+	WAssetPackage* const Loaded = FAssetManager::FindLoadedPackage(File);
+
+	// Only the file as it is is held. A package that was read from the file as it no longer is is left to be
+	// collected, if nothing else uses it, so that the file can be read again.
+	const bool bIsCurrent = Loaded != nullptr && Loaded->GetFileStamp() == Held.FileStamp;
+	WAssetPackage* const Wanted = bIsCurrent ? Loaded : nullptr;
+	if (Held.Package.Get() != Wanted)
+	{
+		if (WAssetPackage* const Former = Held.Package.Get())
+		{
+			Former->RemoveFromRoot();
+		}
+		if (Wanted != nullptr)
+		{
+			// Nothing refers to the package but this, so this is what keeps it.
+			Wanted->AddToRoot();
+		}
+		Held.Package = Wanted;
+	}
+	const bool bIsOutdated = Loaded != nullptr && !bIsCurrent;
+	if (bIsOutdated && (!Held.bHasOutdated || Held.Outdated.Get() != Loaded))
+	{
+		Held.Outdated = Loaded;
+		Held.bHasOutdated = true;
+		FGarbageCollector::RequestCollection();
+	}
+}
+
+void FUiContent::LetGoOfAll()
+{
+	for (const auto& [File, Held] : HeldPackages)
+	{
+		if (WAssetPackage* const Package = Held.Package.Get())
+		{
+			Package->RemoveFromRoot();
+		}
+	}
+	HeldPackages.clear();
 }

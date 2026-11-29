@@ -1,12 +1,14 @@
 #include "Ui/ContentBrowser.h"
 
 #include "Assets/AssetManager.h"
+#include "Assets/AssetPictures.h"
 #include "Assets/ContentIndex.h"
 #include "Assets/EditedAssets.h"
 #include "Editor.h"
 #include "Math/Color.h"
 #include "Object/Class.h"
 #include "Rendering/EnvironmentMap.h"
+#include "Rendering/Image.h"
 #include "Rendering/Material.h"
 #include "Rendering/StaticMesh.h"
 #include "Rendering/Texture.h"
@@ -20,9 +22,12 @@
 #include "Ui/UiRectangle.h"
 #include "Ui/UiRequests.h"
 #include "Ui/UiText.h"
+#include "Ui/UiTextures.h"
 #include "Ui/UiTheme.h"
+#include "Ui/UiThumbnails.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -34,6 +39,9 @@ namespace
 {
 	/** How many lines the name of a tile has at most. */
 	constexpr int32 NameLineCount = 2;
+
+	/** How wide the tooltip of a tile is at most where it says why the tile has no picture, in heights of a letter. */
+	constexpr float TooltipWidth = 30.0f;
 
 	/** The flags of every row of the tree: a click on the arrow opens it, and a click beside goes to its place. */
 	constexpr ImGuiTreeNodeFlags RowFlags =
@@ -113,6 +121,16 @@ namespace
 			return EContentKind::Environment;
 		}
 		return std::nullopt;
+	}
+
+	/**
+	 * Returns true if a tile of a kind shows the picture of its asset (FAssetPictures): a picture, an environment, a
+	 * material or a mesh. A model file is not looked into for a picture (D-075), and a scene and a folder have none.
+	 */
+	bool HasPicture(const std::optional<EContentKind>& Kind)
+	{
+		return Kind == EContentKind::Picture || Kind == EContentKind::Environment || Kind == EContentKind::Material ||
+			Kind == EContentKind::Mesh;
 	}
 
 	/** The kinds that the list of kinds to show offers, in their order. */
@@ -229,6 +247,15 @@ void FContentBrowser::Draw(FUiFrame& Frame)
 {
 	Pending = FPending();
 	KeepPlaceValid(Frame);
+
+	// A model that is shown opened, and that can be looked into, stays loaded while it is shown, as its file is: the
+	// pictures of its assets are drawn from it, one in each frame, and it would otherwise be read again for each.
+	const bool bShowsFileOfContent = Place.Root == ERoot::Content && !Place.File.empty() && Frame.Content.HasProject();
+	if (bShowsFileOfContent && Frame.Content.OpenFile(Frame.Editor, Place.File).Error.empty())
+	{
+		Frame.Content.HoldPackage(Place.File);
+	}
+
 	DrawToolbar(Frame);
 
 	// The tree on the left, as wide as the user drags it, and the tiles beside it, both down to the bottom.
@@ -732,6 +759,11 @@ void FContentBrowser::GatherMatchingTiles(FUiFrame& Frame)
 		{
 			TilesError = Opened.Error;
 		}
+		// The assets of a model ask for their pictures with the stamp of the model's file, as the content was read:
+		// what a picture is drawn from while the model is not loaded. What the engine has built in has none.
+		const FContentIndex::FFile* const IndexFile = Content.FindFile(File);
+		const FFileStamp Stamp =
+			IndexFile != nullptr ? FFileStamp{IndexFile->Size, IndexFile->WriteTime} : FFileStamp();
 		for (const FUiAsset& Asset : Opened.Assets)
 		{
 			const std::optional<EContentKind> Kind = FindKindOfAsset(Asset);
@@ -739,7 +771,7 @@ void FContentBrowser::GatherMatchingTiles(FUiFrame& Frame)
 			const bool bIsShown = Kind.has_value() ? Filter.Matches(Name, *Kind) : !Filter.IsNarrowing();
 			if (bIsShown)
 			{
-				Tiles.push_back({Asset.Path, std::move(Name), Kind, ETileOpening::Nothing});
+				Tiles.push_back({Asset.Path, std::move(Name), Kind, ETileOpening::Nothing, Stamp});
 			}
 		}
 	};
@@ -779,7 +811,7 @@ FContentBrowser::FTile FContentBrowser::MakeFileTile(const FContentIndex::FFile&
 	{
 		Opening = ETileOpening::Scene;
 	}
-	return {File.Path, GetStem(File.Path), File.Kind, Opening};
+	return {File.Path, GetStem(File.Path), File.Kind, Opening, FFileStamp{File.Size, File.WriteTime}};
 }
 
 void FContentBrowser::DrawTile(FUiFrame& Frame, const FTile& Tile)
@@ -824,6 +856,16 @@ void FContentBrowser::DrawTile(FUiFrame& Frame, const FTile& Tile)
 		}
 	}
 	Frame.Items.NameLastItem(ItemName);
+	// Only a tile in sight asks for its picture: the others would have pictures made that nobody sees.
+	FUiThumbnails::FFound Picture;
+	if (HasPicture(Tile.Kind) && ImGui::IsItemVisible())
+	{
+		FUiThumbnails::FRequest Request;
+		Request.AssetPath = Tile.Path;
+		Request.FileStamp = Tile.FileStamp;
+		Request.Size = std::clamp(static_cast<int32>(std::lround(Width)), 1, FAssetPictures::MaxSize);
+		Picture = Frame.Thumbnails.Find(Frame.Editor, Request);
+	}
 	if (Tile.Opening == ETileOpening::Folder)
 	{
 		DrawFolderMenu(Frame, Tile.Path);
@@ -841,20 +883,54 @@ void FContentBrowser::DrawTile(FUiFrame& Frame, const FTile& Tile)
 			ImGui::TextUnformatted("It can be opened once the game has stopped.");
 			Frame.Items.NameLastItem(ItemName + "/Tooltip/Playing");
 		}
+		if (!Picture.Error.empty())
+		{
+			ImGui::PushTextWrapPos(ImGui::GetFontSize() * TooltipWidth);
+			ImGui::TextUnformatted(Picture.Error.c_str());
+			Frame.Items.NameLastItem(ItemName + "/Tooltip/Unreadable");
+			ImGui::PopTextWrapPos();
+		}
 		ImGui::EndTooltip();
 	}
 
-	// Where the picture of the asset will be, the word that says what it is, and a band in the colour of its kind.
+	// The picture of the asset: once it is made, as large as fits its square; until then, the word that says what the
+	// asset is; and if it cannot be made, that it cannot be read. Along the bottom edge of the square, over what is
+	// there of the picture, a band in the colour of the asset's kind.
 	ImDrawList& DrawList = *ImGui::GetWindowDrawList();
 	const ImVec2 PictureMax(Corner.x + Width, Corner.y + Width);
 	DrawList.AddRectFilled(Corner, PictureMax, ImGui::GetColorU32(ImGuiCol_FrameBg));
-	DrawList.PushClipRect(Corner, PictureMax, true);
-	WriteCentered(DrawList,
-		ImVec2(Corner.x, Corner.y + (Width - LineHeight) * 0.5f),
-		Width,
-		GetKindWord(Tile.Kind),
-		ImGui::GetColorU32(ImGuiCol_TextDisabled));
-	DrawList.PopClipRect();
+	FUiRectangle PictureArea;
+	PictureArea.Left = Corner.x;
+	PictureArea.Top = Corner.y;
+	PictureArea.Right = PictureMax.x;
+	PictureArea.Bottom = PictureMax.y;
+	const ImVec2 WordCorner(Corner.x, Corner.y + (Width - LineHeight) * 0.5f);
+	if (Picture.Texture != nullptr)
+	{
+		const FImage& Image = Picture.Texture->GetImage();
+		const float Scale = Width / static_cast<float>(std::max(Image.GetWidth(), Image.GetHeight()));
+		const ImVec2 Shown(static_cast<float>(Image.GetWidth()) * Scale, static_cast<float>(Image.GetHeight()) * Scale);
+		const ImVec2 ShownMin(Corner.x + (Width - Shown.x) * 0.5f, Corner.y + (Width - Shown.y) * 0.5f);
+		DrawList.AddImage(ImTextureRef(Frame.Textures.AddTexture(*Picture.Texture)),
+			ShownMin,
+			ImVec2(ShownMin.x + Shown.x, ShownMin.y + Shown.y));
+		Frame.Items.NamePart(ItemName + "/Picture", PictureArea);
+	}
+	else
+	{
+		const bool bIsUnreadable = !Picture.Error.empty();
+		DrawList.PushClipRect(Corner, PictureMax, true);
+		WriteCentered(DrawList,
+			WordCorner,
+			Width,
+			bIsUnreadable ? "Cannot be read" : GetKindWord(Tile.Kind),
+			bIsUnreadable ? ToImColor(FUiTheme::GetErrorColor()) : ImGui::GetColorU32(ImGuiCol_TextDisabled));
+		DrawList.PopClipRect();
+		if (bIsUnreadable)
+		{
+			Frame.Items.NamePart(ItemName + "/Unreadable", PictureArea);
+		}
+	}
 	const float BandHeight = FUiTheme::GetContentBandHeight();
 	DrawList.AddRectFilled(
 		ImVec2(Corner.x, PictureMax.y - BandHeight), PictureMax, ToImColor(FUiTheme::GetContentKindColor(Tile.Kind)));
@@ -880,7 +956,7 @@ void FContentBrowser::DrawTile(FUiFrame& Frame, const FTile& Tile)
 		Mark.Top = Center.y - Radius;
 		Mark.Right = Center.x + Radius;
 		Mark.Bottom = Center.y + Radius;
-		Frame.Items.Add(ItemName + "/Unsaved", Mark);
+		Frame.Items.NamePart(ItemName + "/Unsaved", Mark);
 	}
 	ImGui::PopID();
 }

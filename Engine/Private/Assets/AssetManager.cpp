@@ -3,6 +3,7 @@
 #include "Assets/AssetPackage.h"
 #include "Assets/AssetPath.h"
 #include "Core/FileHelper.h"
+#include "Core/FileStamp.h"
 #include "Math/Vector.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/WeakObjectPtr.h"
@@ -288,6 +289,21 @@ WAsset* FAssetManager::FindLoaded(std::string_view AssetPath)
 	return Package != nullptr ? Package->FindAsset(Path->Key) : nullptr;
 }
 
+WAssetPackage* FAssetManager::FindLoadedPackage(std::string_view File)
+{
+	const FAssetManagerState& State = GetState();
+	const auto Found = State.Packages.find(std::string(File));
+	return Found != State.Packages.end() ? Found->second.Get() : nullptr;
+}
+
+void FAssetManager::NoteFileWritten(WAssetPackage& Package)
+{
+	if (!IsBuiltInFile(Package.File))
+	{
+		Package.FileStamp = FFileStamp::Read(GetPathOfAssetFile(Package.File));
+	}
+}
+
 std::vector<WAsset*> FAssetManager::FindLoadedIgnoringCase(std::string_view AssetPath)
 {
 	std::vector<WAsset*> Found;
@@ -541,12 +557,16 @@ WAssetPackage* FAssetManager::FindOrLoadPackage(const std::string& File, std::st
 
 	std::vector<std::pair<std::string, WAsset*>> Assets;
 	std::vector<std::string> Warnings;
+	FFileStamp FileStamp;
 	if (bIsBuiltIn)
 	{
 		MakeShapes(Assets);
 	}
 	else
 	{
+		// The stamp is taken before the file is read: what is read is then of that state of the file or of a later
+		// one, and whoever compares the stamp with the file's finds a file that was written since.
+		FileStamp = FFileStamp::Read(GetPathOfAssetFile(File));
 		const FFileBeingRead BeingRead(State.FilesBeingRead, File);
 		if (!ReadAssetFile(File, Assets, Warnings, OutError))
 		{
@@ -556,6 +576,7 @@ WAssetPackage* FAssetManager::FindOrLoadPackage(const std::string& File, std::st
 
 	WAssetPackage* const Package = NewObject<WAssetPackage>();
 	Package->File = File;
+	Package->FileStamp = FileStamp;
 	Package->Warnings = std::move(Warnings);
 	for (const std::pair<std::string, WAsset*>& Asset : Assets)
 	{

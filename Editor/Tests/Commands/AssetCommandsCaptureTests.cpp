@@ -140,21 +140,6 @@ namespace
 		REQUIRE(FAssetManager::FindLoaded(AssetPath) != nullptr);
 	}
 
-	/**
-	 * Lets the collector run the collection that something asked for, as frames do, with ticks of no time: they start
-	 * no collection of their own.
-	 */
-	void RunRequestedCollection()
-	{
-		constexpr int32 MaxTickCount = 1000;
-		FGarbageCollector::Tick(0.0);
-		for (int32 Tick = 0; Tick < MaxTickCount && FGarbageCollector::IsCollectionInProgress(); ++Tick)
-		{
-			FGarbageCollector::Tick(0.0);
-		}
-		REQUIRE_FALSE(FGarbageCollector::IsCollectionInProgress());
-	}
-
 	/** Returns true if every pixel of a picture is within one of a colour. */
 	bool IsAll(const FImage& Picture, FColor Color)
 	{

@@ -28,7 +28,16 @@ public:
 	 */
 	void NameLastItem(std::string Name);
 
-	/** Gives a name to a rectangle that the caller has worked out, for an item that is not the last one laid out. */
+	/**
+	 * Gives a name to a part of the window that is being laid out, which is no item of its own, such as the picture
+	 * on a tile, if any of it can be seen. What is recorded is the part that can be seen, as of an item.
+	 */
+	void NamePart(std::string Name, const FUiRectangle& Rectangle);
+
+	/**
+	 * Gives a name to a rectangle that the caller has worked out, as it is: for what is no part of the window that is
+	 * being laid out, or is known to be in sight.
+	 */
 	void Add(std::string Name, const FUiRectangle& Rectangle);
 
 	/** Returns where the item with the given name is, or nothing if no item of the current frame has that name. */

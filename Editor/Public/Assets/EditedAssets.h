@@ -75,7 +75,8 @@ public:
 
 	/**
 	 * Writes an asset to its file if it has changes that are not saved, or if its file is not there. An asset that
-	 * the editor does not keep is what its file says, and is written only if the file is gone.
+	 * the editor does not keep is what its file says, and is written only if the file is gone. Once the file is
+	 * written, the asset's package is of the file as it is (FAssetManager::NoteFileWritten).
 	 *
 	 * @param Asset An asset that the editor can change (CanChange), and the object that the editor keeps for its path
 	 * if it keeps one. Anything else is a fatal error.
@@ -94,6 +95,15 @@ public:
 	/** Returns the paths of the assets that have changes that are not saved, in the order of the paths. */
 	EDITOR_API std::vector<std::string> GetUnsaved() const;
 
+	/**
+	 * Returns a number for the values that the asset of a path has while the editor keeps it: another one whenever
+	 * its saved properties change, through SetProperty or through undo and redo, and never one that it had before.
+	 * Zero for an asset that the editor does not keep, which is what its file says as its package was read or last
+	 * written (WAssetPackage::GetFileStamp). What shows an asset compares the number, with that stamp, with what it
+	 * last showed the asset at.
+	 */
+	EDITOR_API int64 GetRevision(std::string_view AssetPath) const;
+
 private:
 	friend class FEditor;
 
@@ -108,6 +118,9 @@ private:
 
 		/** What the asset's properties were when it last agreed with its file. */
 		std::string Saved;
+
+		/** See GetRevision: what ChangeCount was made when the asset's properties last changed. */
+		int64 Revision = 0;
 	};
 
 	/**
@@ -141,4 +154,7 @@ private:
 
 	/** The assets that the editor keeps, by asset path. */
 	std::map<std::string, FKeptAsset, std::less<>> KeptAssets;
+
+	/** How many times the properties of a kept asset have changed: the next change makes it the asset's revision. */
+	int64 ChangeCount = 0;
 };

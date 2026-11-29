@@ -24,7 +24,7 @@ struct FUiPicture
  * Dear ImGui refers to every picture it draws with a number. Some are its own: the textures in which it keeps the
  * shapes of the characters of its fonts, which it asks to have created, updated and destroyed. Those become
  * WTexture objects that this class keeps alive. The others are pictures that a panel shows for the length of one
- * frame, such as the render target of the viewport.
+ * frame, such as the render target of the viewport and the pictures of assets on the tiles of the Content Browser.
  */
 class FUiTextures
 {
@@ -42,6 +42,12 @@ public:
 
 	/** Returns the identifier under which widgets show a render target during the current frame. */
 	ImTextureID AddRenderTarget(const FRenderTarget& Target);
+
+	/**
+	 * Returns the identifier under which widgets show a texture during the current frame. Whatever gives it keeps the
+	 * texture until the frame is drawn.
+	 */
+	ImTextureID AddTexture(const WTexture& Texture);
 
 	/**
 	 * Does what Dear ImGui asks for the textures it owns: creates, updates and destroys them. Call it after

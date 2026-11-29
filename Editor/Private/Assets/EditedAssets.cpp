@@ -2,6 +2,7 @@
 
 #include "Assets/Asset.h"
 #include "Assets/AssetManager.h"
+#include "Assets/AssetPackage.h"
 #include "Assets/AssetPath.h"
 #include "Assets/AssetReferenceContext.h"
 #include "Core/FileHelper.h"
@@ -107,17 +108,23 @@ bool FEditedAssets::SetProperty(
 		// Kept before it is changed: from now on it may differ from its file, and the history may change it again.
 		Asset.AddToRoot();
 		const std::string Now = WriteProperties(Asset);
-		Entry = KeptAssets.emplace(AssetPath, FKeptAsset{TWeakObjectPtr<WAsset>(&Asset), Now, Now}).first;
+		Entry = KeptAssets.emplace(AssetPath, FKeptAsset{TWeakObjectPtr<WAsset>(&Asset), Now, Now, 0}).first;
 	}
 
+	const std::string Before = bWasKept ? WriteProperties(Asset) : Entry->second.Baseline;
 	FAssetReferenceContext Context;
 	const bool bIsSet = Property.ImportJson(Property.GetValuePtr(&Asset), Value, Context, OutError);
+	const bool bHasChanged = WriteProperties(Asset) != Before;
 
 	// Taken into keeping for a value that was refused, or that it had already: it is what its file says.
-	if (!bWasKept && WriteProperties(Asset) == Entry->second.Baseline)
+	if (!bWasKept && !bHasChanged)
 	{
 		Asset.RemoveFromRoot();
 		KeptAssets.erase(Entry);
+	}
+	else if (bHasChanged)
+	{
+		Entry->second.Revision = ++ChangeCount;
 	}
 	return bIsSet;
 }
@@ -157,6 +164,11 @@ bool FEditedAssets::Save(WAsset& Asset, bool& bOutWritten, std::string& OutError
 	{
 		return false;
 	}
+	// The asset is now what its file says: its package is of the file as it is, which whoever shows it compares.
+	if (WAssetPackage* const Package = Asset.GetPackage())
+	{
+		FAssetManager::NoteFileWritten(*Package);
+	}
 	bOutWritten = true;
 	if (bIsKept)
 	{
@@ -168,6 +180,12 @@ bool FEditedAssets::Save(WAsset& Asset, bool& bOutWritten, std::string& OutError
 bool FEditedAssets::IsKept(std::string_view AssetPath) const
 {
 	return KeptAssets.contains(AssetPath);
+}
+
+int64 FEditedAssets::GetRevision(std::string_view AssetPath) const
+{
+	const auto Entry = KeptAssets.find(AssetPath);
+	return Entry != KeptAssets.end() ? Entry->second.Revision : 0;
 }
 
 bool FEditedAssets::HasUnsavedChanges(std::string_view AssetPath) const
@@ -215,7 +233,7 @@ void FEditedAssets::RestoreState(std::string_view State)
 			Member.first);
 	}
 
-	for (const auto& [AssetPath, Kept] : KeptAssets)
+	for (auto& [AssetPath, Kept] : KeptAssets)
 	{
 		WAsset& Asset = GetAsset(AssetPath, Kept);
 		const FJsonValue* const Named = Changed.FindMember(AssetPath);
@@ -232,6 +250,7 @@ void FEditedAssets::RestoreState(std::string_view State)
 		{
 			PutBack(Asset, ParseWritten(Kept.Baseline));
 		}
+		Kept.Revision = ++ChangeCount;
 	}
 }
 

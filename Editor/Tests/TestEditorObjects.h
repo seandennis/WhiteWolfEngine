@@ -10,6 +10,7 @@
 #include "Math/Quat.h"
 #include "Math/Transform.h"
 #include "Math/Vector.h"
+#include "Object/GarbageCollector.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/ObjectMacros.h"
 #include "Object/ObjectPtr.h"
@@ -219,4 +220,20 @@ inline FJsonValue ParseTestJson(std::string_view Text)
 inline std::string WriteTestJson(const FJsonValue& Value)
 {
 	return FJsonWriter::Write(Value, EJsonFormat::Compact);
+}
+
+/**
+ * Lets the collector run the collection that something asked for, as the frames of the editor's window do, with
+ * ticks of no time: they start no collection of their own. A test that expects something to be collected because the
+ * code under test asked for a collection uses this, and not CollectGarbage, which collects whoever asked or did not.
+ */
+inline void RunRequestedCollection()
+{
+	constexpr int32 MaxTickCount = 1000;
+	FGarbageCollector::Tick(0.0);
+	for (int32 Tick = 0; Tick < MaxTickCount && FGarbageCollector::IsCollectionInProgress(); ++Tick)
+	{
+		FGarbageCollector::Tick(0.0);
+	}
+	REQUIRE_FALSE(FGarbageCollector::IsCollectionInProgress());
 }

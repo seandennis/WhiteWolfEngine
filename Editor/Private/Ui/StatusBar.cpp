@@ -12,6 +12,7 @@
 #include "Ui/UiRectangle.h"
 #include "Ui/UiRequests.h"
 #include "Ui/UiText.h"
+#include "Ui/UiThumbnails.h"
 
 #include <algorithm>
 #include <format>
@@ -35,6 +36,35 @@ namespace
 	float MeasureText(std::string_view Text)
 	{
 		return ImGui::CalcTextSize(Text.data(), Text.data() + Text.size()).x;
+	}
+
+	/** Work that the user interface does a part of in each frame, as the bar says it. */
+	struct FTask
+	{
+		/** What the item of the work is named after: "Importing" or "Pictures". */
+		std::string_view Name;
+		std::string Text;
+		FUiProgress Progress;
+	};
+
+	/**
+	 * Returns the work that is being done: the files that were dropped, which are imported first, or else the pictures
+	 * of the tiles of the Content Browser. Nothing while there is none.
+	 */
+	std::optional<FTask> FindTask(const FUiFrame& Frame)
+	{
+		if (const std::optional<FUiProgress> Imports = Frame.Imports.GetProgress())
+		{
+			return FTask{
+				"Importing", std::format("Importing {} of {}", Imports->DoneCount + 1, Imports->Count), *Imports};
+		}
+		if (const std::optional<FUiProgress> Pictures = Frame.Thumbnails.GetProgress())
+		{
+			return FTask{"Pictures",
+				std::format("Drawing pictures {} of {}", Pictures->DoneCount + 1, Pictures->Count),
+				*Pictures};
+		}
+		return std::nullopt;
 	}
 }
 
@@ -63,32 +93,29 @@ void FStatusBar::Draw(FUiFrame& Frame)
 		Refresh(Frame.Editor);
 		const ImVec2 Start = ImGui::GetCursorScreenPos();
 		const float Room = ImGui::GetContentRegionAvail().x;
-		const std::optional<FImportQueue::FProgress> Progress = Frame.Imports.GetProgress();
-		const std::string TasksText = Progress.has_value()
-			? std::format("Importing {} of {}", Progress->DoneCount + 1, Progress->FileCount)
-			: std::string();
-		const float TasksWidth = Progress.has_value()
-			? MeasureText(TasksText) + Style.ItemSpacing.x + ImGui::GetFontSize() * ProgressBarWidth
+		const std::optional<FTask> Task = FindTask(Frame);
+		const float TasksWidth = Task.has_value()
+			? MeasureText(Task->Text) + Style.ItemSpacing.x + ImGui::GetFontSize() * ProgressBarWidth
 			: 0.0f;
-		DrawProblem(Frame, Progress.has_value() ? std::max(0.0f, Room - TasksWidth - Style.ItemSpacing.x) : Room);
-		if (Progress.has_value())
+		DrawProblem(Frame, Task.has_value() ? std::max(0.0f, Room - TasksWidth - Style.ItemSpacing.x) : Room);
+		if (Task.has_value())
 		{
 			ImGui::SetCursorScreenPos(ImVec2(Start.x + Room - TasksWidth, Start.y));
-			DrawTasks(Frame, TasksText, *Progress);
+			DrawTasks(Frame, Task->Name, Task->Text, Task->Progress);
 		}
 	}
 	ImGui::End();
 }
 
-void FStatusBar::DrawTasks(FUiFrame& Frame, const std::string& Text, const FImportQueue::FProgress& Progress)
+void FStatusBar::DrawTasks(FUiFrame& Frame, std::string_view Name, const std::string& Text, const FUiProgress& Progress)
 {
 	ImGui::BeginGroup();
 	ImGui::TextUnformatted(Text.c_str());
 	ImGui::SameLine();
-	const float Fraction = static_cast<float>(Progress.DoneCount) / static_cast<float>(Progress.FileCount);
+	const float Fraction = static_cast<float>(Progress.DoneCount) / static_cast<float>(Progress.Count);
 	ImGui::ProgressBar(Fraction, ImVec2(ImGui::GetFontSize() * ProgressBarWidth, ImGui::GetTextLineHeight()), "");
 	ImGui::EndGroup();
-	Frame.Items.NameLastItem("StatusBar/Tasks");
+	Frame.Items.NameLastItem(std::format("StatusBar/Tasks/{}", Name));
 }
 
 void FStatusBar::Refresh(const FEditor& Editor)
@@ -133,9 +160,9 @@ void FStatusBar::DrawProblem(FUiFrame& Frame, float Width)
 		ShownFontSize = FontSize;
 	}
 
-	// The item has no text of its own, because a message may have in it what the library takes for the end of a label
-	// (D-076): the line is written over it, in the colour that the Output Log writes it in. The bar shows warnings and
-	// errors only, which have colours of their own.
+	// The item has no text of its own, because a message may have in it what the library takes for the end of a
+	// label (D-076): the line is written over it, in the colour that the Output Log writes it in. The bar shows
+	// warnings and errors only, which have colours of their own.
 	const ImVec2 TextCorner = ImGui::GetCursorScreenPos();
 	const bool bWasClicked =
 		ImGui::Selectable("##Problem", false, ImGuiSelectableFlags_None, ImVec2(MeasureText(ShownLine), 0.0f));
