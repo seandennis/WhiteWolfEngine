@@ -209,6 +209,45 @@ TEST_SUITE("WScene play")
 		Scene->EndPlay();
 	}
 
+	TEST_CASE("A component that ticks and is attached during a game ticks from the frame in which it begins")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		WEntity* const Entity = Scene->CreateEntity("Entity");
+		AddLabelled<WTestPlayComponent>(*Entity, "Spawner");
+		FTestComponentStats::Get().OnTick = [](WTestComponent& Component)
+		{
+			if (Component.Label == "Spawner" && Component.GetScene()->GetPlayedFrameCount() == 1)
+			{
+				AddLabelled<WTestPlayComponent>(*Component.GetOwner(), "Spawned");
+			}
+		};
+		Scene->BeginPlay(QuarterSecond);
+		TakeEvents();
+
+		// One attached between two frames, and one attached by a Tick in the frame that follows.
+		const WTestPlayComponent* const Between = AddLabelled<WTestPlayComponent>(*Entity, "Between");
+		Scene->StepFrame();
+		CHECK(TakeEvents() ==
+			FEvents{"Attached Unnamed",
+				"BeginPlay Between",
+				"Tick Spawner 1 0.25",
+				"Attached Unnamed",
+				"Tick Between 1 0.25"});
+		Scene->StepFrame();
+		CHECK(TakeEvents() ==
+			FEvents{"BeginPlay Spawned", "Tick Spawner 2 0.25", "Tick Between 2 0.25", "Tick Spawned 2 0.25"});
+		Scene->StepFrame();
+
+		CHECK(Between->TickCount == 3);
+		const WTestPlayComponent* const Spawned = Cast<WTestPlayComponent>(Entity->GetComponents().back().Get());
+		REQUIRE(Spawned != nullptr);
+		CHECK(Spawned->Label == "Spawned");
+		CHECK(Spawned->TickCount == 2);
+		FTestComponentStats::Get().OnTick = nullptr;
+		Scene->EndPlay();
+	}
+
 	TEST_CASE("A component added during a frame begins in the next one")
 	{
 		const FScopedSceneTest SceneTest;
@@ -899,6 +938,62 @@ TEST_SUITE("WScene play")
 				CHECK(TakeEvents() == FEvents{"BeginPlay Inside", "EndPlay Inside PlayEnded"});
 			}
 		}
+	}
+
+	TEST_CASE("A component cannot begin, step or end its game after a play call that it caused has returned")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		FTestComponentStats& Stats = FTestComponentStats::Get();
+		for (const FPlayCall& PlayCall : PlayCalls)
+		{
+			CAPTURE(PlayCall.Name);
+			const FScopedTestScene Scene;
+			AddLabelled<WTestPlayComponent>(*Scene->CreateEntity("Entity"), "Inside");
+			AddLabelled<WTestComponent>(*Scene->CreateEntity("Victim"), "Victim");
+			Scene->BeginPlay(QuarterSecond);
+			TakeEvents();
+			// The Tick first destroys an entity whose component plays: that component's EndPlay runs inside the Tick,
+			// and returns before the play call is made.
+			Stats.OnTick = [PlayCall](WTestComponent& Component)
+			{
+				if (WEntity* const Victim = Component.GetScene()->FindEntityByName("Victim"))
+				{
+					Victim->Destroy();
+				}
+				PlayCall.Call(*Component.GetScene());
+			};
+
+			CHECK_THROWS_AS(Scene->StepFrame(), FFatalErrorException);
+
+			CHECK(LastMessageMentions(Capture, FromInsideMessage));
+			Stats.OnTick = nullptr;
+			CHECK(TakeEvents() == FEvents{"Tick Inside 1 0.25", "EndPlay Victim Destroyed", "Detached Victim"});
+			CHECK_NOTHROW(Scene->EndPlay());
+		}
+	}
+
+	TEST_CASE("A component cannot destroy the scene it plays in, also after a play call that it caused has returned")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		const FScopedTestScene Scene;
+		AddLabelled<WTestPlayComponent>(*Scene->CreateEntity("Entity"), "Inside");
+		AddLabelled<WTestComponent>(*Scene->CreateEntity("Victim"), "Victim");
+		Scene->BeginPlay(QuarterSecond);
+		FTestComponentStats::Get().OnTick = [](WTestComponent& Component)
+		{
+			if (WEntity* const Victim = Component.GetScene()->FindEntityByName("Victim"))
+			{
+				Victim->Destroy();
+			}
+			Component.GetScene()->Destroy();
+		};
+
+		CHECK_THROWS_AS(Scene->StepFrame(), FFatalErrorException);
+
+		CHECK(LastMessageMentions(Capture, "cannot be destroyed from inside a component's BeginPlay, Tick or EndPlay"));
+		FTestComponentStats::Get().OnTick = nullptr;
 	}
 
 	TEST_CASE("A component cannot destroy the scene it plays in")
