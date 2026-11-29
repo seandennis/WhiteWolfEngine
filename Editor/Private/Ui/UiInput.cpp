@@ -226,21 +226,74 @@ namespace
 		}
 	}
 
-	/** Returns true if a mouse button went down or came up in a frame, or the wheel turned. */
-	bool HasMouseChanged(const FInputState& Input)
+	/** Tells the library where the mouse was at the end of a frame, or that it was not over the user interface. */
+	void ReportPosition(const FInputState& Input, ImGuiIO& Io)
 	{
-		const FVector2D& Scroll = Input.GetScrollDelta();
-		bool bHasChanged = Scroll.x != 0.0 || Scroll.y != 0.0;
-		for (const FMouseButtonPair& Pair : MouseButtonPairs)
+		if (Input.HasMousePosition())
 		{
-			bHasChanged =
-				bHasChanged || Input.WasMouseButtonPressed(Pair.Button) || Input.WasMouseButtonReleased(Pair.Button);
+			const FVector2D& Position = Input.GetMousePosition();
+			Io.AddMousePosEvent(static_cast<float>(Position.x), static_cast<float>(Position.y));
 		}
-		return bHasChanged;
+		else
+		{
+			// Dear ImGui's way of saying that there is no mouse over the user interface.
+			Io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+		}
 	}
 }
 
 void FUiInput::Feed(const FInputState& Input, ImGuiIO& Io, const FFileDrop* TakenDrop)
+{
+	// A frame that takes dropped files tells the library that the mouse is where they were dropped, and nothing else:
+	// the drop is laid out on the picture that the user saw when dropping it, and the frame's input, which may change
+	// that picture, waits for the first frame that takes no drop. A drop changes nothing that the user sees until it
+	// is imported, so the input that waits lands on the picture that the user saw as well. Such a frame comes once the
+	// library has taken in what it was given before (FEditorUi::Draw), so that it takes the place of the drop in.
+	if (TakenDrop != nullptr)
+	{
+		if (TakenDrop->Position.has_value())
+		{
+			const FVector2D& Position = *TakenDrop->Position;
+			Io.AddMousePosEvent(static_cast<float>(Position.x), static_cast<float>(Position.y));
+		}
+		else
+		{
+			ReportPosition(Input, Io);
+		}
+		WaitingInputs.push_back(Input);
+		return;
+	}
+
+	// What waits is given first, in the order it came, and the frame's own input after it: a key that was pressed after
+	// a click is taken in after it. A frame in which the window got or lost the keyboard is given only before anything
+	// else in a frame, once the library has taken in what it was given before, and what comes after it waits behind it.
+	// Dear ImGui takes a gain or a loss in with whatever else it takes in in that frame, and after a frame in which it
+	// took a loss forgets every key and button: the press or the release of a click taken in with the loss would be
+	// lost. And a loss and a gain taken in together undo each other, which would leave the keys that the loss let go of
+	// to be taken for a hand letting go of them.
+	bool bHasGiven = false;
+	const auto CanGive = [this, &bHasGiven](const FInputState& Frame)
+	{
+		const bool bChangesFocus = Frame.HasFocus() != bHasToldFocus;
+		return !bChangesFocus || (!bHasGiven && IsAllInputTaken());
+	};
+	while (!WaitingInputs.empty() && CanGive(WaitingInputs.front()))
+	{
+		Give(WaitingInputs.front(), Io);
+		WaitingInputs.pop_front();
+		bHasGiven = true;
+	}
+	if (WaitingInputs.empty() && CanGive(Input))
+	{
+		Give(Input, Io);
+	}
+	else
+	{
+		WaitingInputs.push_back(Input);
+	}
+}
+
+void FUiInput::Give(const FInputState& Input, ImGuiIO& Io)
 {
 	// Whether the window has the keyboard comes first of all. A window that loses it lets go of every key, and
 	// Dear ImGui must not take that for a hand letting go of them: Alt that is let go of by itself takes the
@@ -256,37 +309,8 @@ void FUiInput::Feed(const FInputState& Input, ImGuiIO& Io, const FFileDrop* Take
 
 	// Where the mouse is comes before the keys, and before what its buttons did there. Dear ImGui takes in nothing
 	// more of a frame once a position follows a key that has changed, so a key that it was given before the
-	// position would reach it a frame before the button that went down with it, whenever the mouse had moved. In a
-	// frame that takes dropped files the mouse is where they were dropped, and what its buttons and its wheel did in
-	// that frame comes in the first frame after that takes no drop, after where the mouse is then: drops are taken
-	// first, where they were dropped, and a click after them where it was made, all on the picture that the user saw,
-	// which a drop does not change. Such a frame comes once the library has taken in what it was given before
-	// (FEditorUi::Draw), so that it takes the place of the drop in.
-	if (TakenDrop != nullptr && TakenDrop->Position.has_value())
-	{
-		const FVector2D& Position = *TakenDrop->Position;
-		Io.AddMousePosEvent(static_cast<float>(Position.x), static_cast<float>(Position.y));
-	}
-	else if (Input.HasMousePosition())
-	{
-		const FVector2D& Position = Input.GetMousePosition();
-		Io.AddMousePosEvent(static_cast<float>(Position.x), static_cast<float>(Position.y));
-	}
-	else
-	{
-		// Dear ImGui's way of saying that there is no mouse over the user interface.
-		Io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
-	}
-
-	// What the mouse did in the frames of drops came before what the keyboard has done since.
-	if (TakenDrop == nullptr)
-	{
-		for (const FInputState& Kept : KeptMouseInputs)
-		{
-			ReportMouse(Kept, Io);
-		}
-		KeptMouseInputs.clear();
-	}
+	// position would reach it a frame before the button that went down with it, whenever the mouse had moved.
+	ReportPosition(Input, Io);
 
 	// The keys and the typed characters, in the order they came: a text field takes a letter and the Enter after it
 	// in one frame, as they were typed, where Enter before the letter would leave the field without it. Each key
@@ -329,16 +353,13 @@ void FUiInput::Feed(const FInputState& Input, ImGuiIO& Io, const FFileDrop* Take
 		}
 	}
 
-	// A frame that takes a drop has no button that is held from before (FEditorUi::Draw): what is not kept for later
-	// changes nothing.
-	if (TakenDrop == nullptr)
-	{
-		ReportMouse(Input, Io);
-	}
-	else if (HasMouseChanged(Input))
-	{
-		KeptMouseInputs.push_back(Input);
-	}
+	// The mouse buttons and the wheel last: the library takes in no key that has changed once a button has.
+	ReportMouse(Input, Io);
+}
+
+bool FUiInput::HasWaitingInput() const
+{
+	return !WaitingInputs.empty() || !IsAllInputTaken();
 }
 
 bool FUiInput::IsAllInputTaken()

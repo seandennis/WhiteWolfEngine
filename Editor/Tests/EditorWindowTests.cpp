@@ -372,7 +372,7 @@ TEST_SUITE("FEditorWindow")
 		CHECK(CountLoggedErrors(Test.Capture) == 0);
 	}
 
-	TEST_CASE("A drop that waits to be taken holds the imports up while the window is minimised")
+	TEST_CASE("A drop that waits, or the input of its frame, holds the imports up while the window is minimised")
 	{
 		FEditorWindowTest Test;
 		const FScopedTempDirectory Directory;
@@ -395,8 +395,9 @@ TEST_SUITE("FEditorWindow")
 		FInputState& Input = Test.Window->GetWindow().GetInput();
 
 		// A picture is dropped beside the tiles, and waits to be imported past the frame that shows it waiting: it
-		// would be imported in the next frame that may import. Then another is dropped on the row of a folder, in a
-		// frame that cannot take it, and the window is minimised.
+		// would be imported in the next frame that may import. Then another is dropped on the row of a folder, and the
+		// window is minimised before a frame that is drawn has taken it, or has taken in the input of its frame, in
+		// which the window lost the keyboard.
 		FPlatform::PollEvents();
 		Input.HandleMouseMove(Tiles->GetCenter());
 		Input.HandleFilesDropped({FFileHelper::PathToUtf8(Downloads[0])});
@@ -420,7 +421,7 @@ TEST_SUITE("FEditorWindow")
 		}
 		Test.RunFrames(4);
 
-		// An import would change what the drop is aimed at.
+		// An import would change what the drop, and the input of its frame, are aimed at.
 		CHECK_FALSE(std::filesystem::exists(Content / "Wood.png"));
 		CHECK_FALSE(std::filesystem::exists(Content / "Textures" / "Oak.png"));
 

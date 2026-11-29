@@ -97,8 +97,8 @@ bool FEditorWindow::RunFrame(double DeltaSeconds, std::string& OutError)
 	if (!HasArea())
 	{
 		// Nothing is drawn, and the files that were dropped on the window go on being imported all the same, as a game
-		// goes on, unless a drop waits to be taken (FEditorUi::WorkWhileHidden): the user may well have minimised the
-		// window to wait for them.
+		// goes on, unless a drop waits to be taken or input waits to be taken in (FEditorUi::WorkWhileHidden): the user
+		// may well have minimised the window to wait for them.
 		Ui->WorkWhileHidden(Window->GetInput());
 		return true;
 	}

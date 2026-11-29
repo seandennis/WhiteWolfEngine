@@ -17,6 +17,7 @@
 #include "TestSupport/ScopedLogCapture.h"
 #include "TestSupport/ScopedTempDirectory.h"
 #include "TestSupport/TestDirectoryListing.h"
+#include "Ui/EditorUi.h"
 #include "Ui/Panels/TestContentBrowser.h"
 #include "Ui/Panels/TestViewport.h"
 #include "Ui/TestEditorUi.h"
@@ -589,6 +590,7 @@ TEST_SUITE("FContentBrowserPanel drops")
 		Test.DropFiles("ContentBrowser/Tiles", {Model[0]});
 		Test.DrawFrame();
 		const FVector2D Models = Test.RequireItem("ContentBrowser/Folder/Models").GetCenter();
+		const FVector2D ModelsRow = Test.RequireItem("ContentBrowser/Tree/Content/Models").GetCenter();
 
 		// In the frame that would have imported the model.
 		SUBCASE("A drop")
@@ -598,7 +600,7 @@ TEST_SUITE("FContentBrowserPanel drops")
 			CHECK(std::filesystem::is_regular_file(Test.Content / "Models" / "Oak.png"));
 			CHECK_FALSE(std::filesystem::exists(Test.Content / "Maps" / "Oak.png"));
 		}
-		SUBCASE("A drop in the frame in which the window loses the keyboard, which the frame after takes")
+		SUBCASE("A drop in the frame in which the window loses the keyboard")
 		{
 			Test.Input.HandleFocusLost();
 			Test.DropFiles("ContentBrowser/Folder/Models", {Test.WriteDownload("Oak.png")});
@@ -617,6 +619,20 @@ TEST_SUITE("FContentBrowserPanel drops")
 				Test.DrawFrame();
 			}
 			Test.DrawFrames(3);
+			// The view went into Models, which is empty, and not into the folder that the model brought.
+			CHECK(Test.HasItem("ContentBrowser/Empty"));
+			CHECK_FALSE(Test.HasItem("ContentBrowser/Tile/Maps/Paint.png"));
+		}
+		SUBCASE("A click in the frame in which a key was tapped, which the library takes in a frame after the key")
+		{
+			// The library takes in where the mouse is and the key going down in one frame, and the key coming up and
+			// the press of the click in the next.
+			Test.Input.HandleMouseMove(ModelsRow);
+			Test.Input.HandleKeyEvent(EKey::F9, EInputEvent::Pressed);
+			Test.Input.HandleKeyEvent(EKey::F9, EInputEvent::Released);
+			Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Pressed);
+			Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Released);
+			Test.DrawFrames(4);
 			// The view went into Models, which is empty, and not into the folder that the model brought.
 			CHECK(Test.HasItem("ContentBrowser/Empty"));
 			CHECK_FALSE(Test.HasItem("ContentBrowser/Tile/Maps/Paint.png"));
@@ -656,9 +672,24 @@ TEST_SUITE("FContentBrowserPanel drops")
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
+	TEST_CASE("Files dropped while the mouse is not over the window are taken by nothing, which says so")
+	{
+		FContentBrowserTest Test;
+		MakeFolders(Test);
+		// The library's mouse is on the tile of Textures when the mouse leaves the window, and then files are dropped.
+		Test.MoveMouse(Test.RequireItem("ContentBrowser/Folder/Textures").GetCenter());
+		Test.Input.HandleMouseLeave();
+		Test.Input.HandleFilesDropped({FFileHelper::PathToUtf8(Test.WriteDownload("Oak.png"))});
+		Test.DrawFrames(4);
+
+		CHECK(ListTestDirectory(Test.Content / "Textures").empty());
+		CHECK_FALSE(std::filesystem::exists(Test.Content / "Oak.png"));
+		CHECK(CountWarningsWith(Test.Capture, "What was dropped on the window was not imported") == 1);
+	}
+
 	TEST_CASE(
-		"Drops that come together, or while another waits, are taken one in a frame, in their order, each where it "
-		"was dropped")
+		"Drops that come together, or one after another, are taken one in a frame, in their order, each where it was "
+		"dropped")
 	{
 		FContentBrowserTest Test;
 		MakeFolders(Test);
@@ -683,7 +714,7 @@ TEST_SUITE("FContentBrowserPanel drops")
 			Test.Input.HandleMouseMove(Materials);
 			Test.DrawFrame();
 		}
-		SUBCASE("A drop while one of the frame in which the keyboard went waits")
+		SUBCASE("A drop in the frame in which the keyboard went, and another in the frame after")
 		{
 			Test.Input.HandleFocusLost();
 			Test.Input.HandleMouseMove(Models);
@@ -694,7 +725,8 @@ TEST_SUITE("FContentBrowserPanel drops")
 			Test.DrawFrame();
 			Test.Input.HandleMouseMove(Materials);
 		}
-		// A frame after, a drop still waits: nothing is imported while one waits or is taken.
+		// Nothing is imported in the frame after: in it, the second drop is taken, or the files of both are shown
+		// waiting.
 		Test.DrawFrame();
 		CHECK_FALSE(std::filesystem::exists(Test.Content / "Elm.png"));
 
@@ -731,9 +763,12 @@ TEST_SUITE("FContentBrowserPanel drops")
 		const FVector2D Textures = Test.RequireItem("ContentBrowser/Folder/Textures").GetCenter();
 		const FVector2D MaterialsTile = Test.RequireItem("ContentBrowser/Folder/Materials").GetCenter();
 		const FVector2D Models = Test.RequireItem("ContentBrowser/Tree/Content/Models").GetCenter();
+		const FVector2D MaterialsRow = Test.RequireItem("ContentBrowser/Tree/Content/Materials").GetCenter();
 		const float TilesTop = Test.RequireItem("ContentBrowser/Folder/Materials").Top;
 
-		Test.Input.HandleMouseMove(Textures);
+		// The library's mouse is on the tile already, so that the frame of the drop moves it nowhere: what that frame
+		// gave the library besides would be taken in before the drop is laid out.
+		Test.MoveMouse(Textures);
 		Test.Input.HandleFilesDropped({FFileHelper::PathToUtf8(Oak)});
 		SUBCASE("A click on the row of another folder")
 		{
@@ -752,11 +787,27 @@ TEST_SUITE("FContentBrowserPanel drops")
 			Test.DrawFrame();
 			Test.Input.HandleMouseMove(MaterialsTile);
 			Test.Input.HandleFilesDropped({FFileHelper::PathToUtf8(Test.WriteDownload("Pine.png"))});
-			Test.Input.HandleMouseMove(Models);
 			Test.DrawFrames(8);
-			// Both drops landed on the picture that the user saw, and then the click went into Models.
+			// Both drops landed on the picture that the user saw, and then the click went into Models, where it was
+			// made, though the mouse was on the tile of Materials by then.
 			CHECK(std::filesystem::is_regular_file(Test.Content / "Materials" / "Pine.png"));
 			CHECK(Test.HasItem("ContentBrowser/Empty"));
+		}
+		SUBCASE("Clicks on the rows of two folders, each in the frame of a drop")
+		{
+			Test.Input.HandleMouseMove(Models);
+			Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Pressed);
+			Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Released);
+			Test.DrawFrame();
+			Test.Input.HandleMouseMove(MaterialsTile);
+			Test.Input.HandleFilesDropped({FFileHelper::PathToUtf8(Test.WriteDownload("Pine.png"))});
+			Test.Input.HandleMouseMove(MaterialsRow);
+			Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Pressed);
+			Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Released);
+			Test.DrawFrames(12);
+			// The clicks were taken in in the order they came: the view went into Models, and then into Materials,
+			// where it shows the file dropped there.
+			CHECK(Test.HasItem("ContentBrowser/Tile/Materials/Pine.png"));
 		}
 		SUBCASE("A turn of the wheel over the tiles")
 		{
@@ -771,6 +822,113 @@ TEST_SUITE("FContentBrowserPanel drops")
 		CHECK(std::filesystem::is_regular_file(Test.Content / "Textures" / "Oak.png"));
 		CHECK_FALSE(std::filesystem::exists(Test.Content / "Models" / "Oak.png"));
 		CHECK_FALSE(std::filesystem::exists(Test.Content / "Oak.png"));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("What is typed in the frame after one that took dropped files goes to the field clicked in that frame")
+	{
+		FContentBrowserTest Test;
+		MakeFolders(Test);
+		const int64 First = AddBox(Test, "First", Test.Editor.GetViewportCamera().GetFocusPoint());
+		const int64 Second = AddBox(Test, "Second", Test.Editor.GetViewportCamera().GetFocusPoint());
+		Test.DrawFrame();
+		const FVector2D Search = Test.RequireItem("Outliner/Search").GetCenter();
+		const FVector2D Textures = Test.RequireItem("ContentBrowser/Folder/Textures").GetCenter();
+		const FVector2D Models = Test.RequireItem("ContentBrowser/Folder/Models").GetCenter();
+
+		// In one frame, files are dropped on two tiles, which takes two frames, and the outliner's field to search with
+		// is clicked. In the frame after, which takes the second drop, text is typed.
+		Test.Input.HandleMouseMove(Textures);
+		Test.Input.HandleFilesDropped({FFileHelper::PathToUtf8(Test.WriteDownload("Oak.png"))});
+		Test.Input.HandleMouseMove(Models);
+		Test.Input.HandleFilesDropped({FFileHelper::PathToUtf8(Test.WriteDownload("Pine.png"))});
+		Test.Input.HandleMouseMove(Search);
+		Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Pressed);
+		Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Released);
+		Test.DrawFrame();
+		for (const char32_t Character : std::u32string_view(U"Sec"))
+		{
+			Test.Input.HandleTypedCharacter(Character);
+		}
+		Test.DrawFrames(10);
+
+		// The click gave the field the keyboard before the text was taken in: the field holds it, and only the second
+		// entity is shown.
+		CHECK(Test.HasItem(std::format("Outliner/{}", Second)));
+		CHECK_FALSE(Test.HasItem(std::format("Outliner/{}", First)));
+		CHECK(std::filesystem::is_regular_file(Test.Content / "Textures" / "Oak.png"));
+		CHECK(std::filesystem::is_regular_file(Test.Content / "Models" / "Pine.png"));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE(
+		"A click that came with dropped files is taken in before the window loses the keyboard in the frame after")
+	{
+		FContentBrowserTest Test;
+		MakeFolders(Test);
+		const FVector2D Textures = Test.RequireItem("ContentBrowser/Folder/Textures").GetCenter();
+
+		// In one frame, files are dropped on the tile of Textures and something is clicked. Before the next, the window
+		// loses the keyboard, as it does when the user goes back to Explorer for more.
+		Test.Input.HandleMouseMove(Textures);
+		Test.Input.HandleFilesDropped({FFileHelper::PathToUtf8(Test.WriteDownload("Oak.png"))});
+		const auto ClickAndLeave = [&Test](std::string_view Name)
+		{
+			Test.Input.HandleMouseMove(Test.RequireItem(Name).GetCenter());
+			Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Pressed);
+			Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Released);
+			Test.DrawFrame();
+			Test.Input.HandleFocusLost();
+			Test.DrawFrames(6);
+		};
+		SUBCASE("The row of a folder, which acts when the button goes down")
+		{
+			ClickAndLeave("ContentBrowser/Tree/Content/Models");
+			// The click went into Models, which is empty.
+			CHECK(Test.HasItem("ContentBrowser/Empty"));
+		}
+		SUBCASE("A button, which acts when the button comes up")
+		{
+			ClickAndLeave("ContentBrowser/Import");
+			CHECK(Test.HasItem("Import/Source"));
+		}
+
+		// The files went where they were dropped.
+		CHECK(std::filesystem::is_regular_file(Test.Content / "Textures" / "Oak.png"));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("Input that came with dropped files holds the imports up while the window is minimised")
+	{
+		FContentBrowserTest Test;
+		std::filesystem::create_directories(Test.Content / "Models");
+		std::filesystem::create_directories(Test.Content / "Textures");
+		Test.Refresh();
+		// The model brings a picture in a folder of its own, whose row comes before that of Models once it is there.
+		const std::vector<std::filesystem::path> Model = WriteDownloadedModel(Test, "Kit", "Maps/Paint.png");
+		const FVector2D Tiles = Test.RequireItem("ContentBrowser/Tiles").GetCenter();
+		const FVector2D Models = Test.RequireItem("ContentBrowser/Tree/Content/Models").GetCenter();
+
+		// In one frame, the model is dropped beside the tiles and the row of Models is clicked.
+		Test.Input.HandleMouseMove(Tiles);
+		Test.Input.HandleFilesDropped({FFileHelper::PathToUtf8(Model[0])});
+		Test.Input.HandleMouseMove(Models);
+		Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Pressed);
+		Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Released);
+		Test.DrawFrame();
+		// The window is minimised: frames that are not drawn, which import what was dropped while nothing waits.
+		for (int32 Frame = 0; Frame < 4; ++Frame)
+		{
+			Test.Ui->WorkWhileHidden(Test.Input);
+			Test.Input.BeginFrame();
+		}
+		CHECK_FALSE(std::filesystem::exists(Test.Content / "Square.gltf"));
+
+		// Restored, the click goes into Models, which is empty, and not into the folder that the model brings.
+		Test.DrawFrames(6);
+		CHECK(Test.HasItem("ContentBrowser/Empty"));
+		CHECK_FALSE(Test.HasItem("ContentBrowser/Tile/Maps/Paint.png"));
+		CHECK(std::filesystem::is_regular_file(Test.Content / "Maps" / "Paint.png"));
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 

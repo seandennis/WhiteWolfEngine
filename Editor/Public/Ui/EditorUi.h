@@ -113,13 +113,14 @@ public:
 	/**
 	 * Does in a frame in which the user interface is not drawn, as while its window is minimised, the work that goes on
 	 * out of sight: the next of the files that were dropped on the Content Browser is imported, as in a frame that is
-	 * drawn, unless a drop waits to be taken, which is aimed at the picture that was shown last. Files dropped in the
-	 * frame wait to be taken by the first frame that is drawn. The pictures of tiles, which nobody sees then, wait.
+	 * drawn, unless a drop waits to be taken or input waits to be taken in, which are aimed at the picture that was
+	 * shown last. Files dropped in the frame wait to be taken by the first frame that is drawn. The pictures of tiles,
+	 * which nobody sees then, wait.
 	 *
 	 * @param Input What the window's keyboard and mouse did since the last frame, of which only the drops of files
 	 * are kept.
 	 */
-	void WorkWhileHidden(const FInputState& Input);
+	EDITOR_API void WorkWhileHidden(const FInputState& Input);
 
 private:
 	std::unique_ptr<FImplementation> Implementation;

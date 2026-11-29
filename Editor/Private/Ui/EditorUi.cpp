@@ -5,7 +5,6 @@
 #include "Input/InputState.h"
 #include "Input/MouseButton.h"
 #include "Math/LinearColor.h"
-#include "Math/Vector.h"
 #include "Rendering/RenderDevice.h"
 #include "Rendering/RenderTarget.h"
 #include "Rendering/SceneRenderer.h"
@@ -170,10 +169,10 @@ struct FEditorUi::FImplementation
 		// One piece of work in each frame, before the content is read for the frame, which then has it, and before the
 		// status bar says how far the work has got: a file that was dropped on the Content Browser and waits to be
 		// imported, or else a picture of a tile. Not in a frame in which files are taken, nor while a drop waits to be
-		// taken, nor while the mouse is in use: what the user does is aimed at what the frame before showed, and a
-		// file that is imported first, with a tile or a row that comes before what the user aimed at, would have it
-		// land on something else; and a picture would hold a drag up.
-		if (DroppedFiles.Files.empty() && WaitingDrops.empty() && !IsMouseInUse())
+		// taken or input waits to be taken in, nor while the mouse is in use: what the user does is aimed at what the
+		// user saw, and a file that is imported first, with a tile or a row that comes before what the user aimed at,
+		// would have it land on something else; and a picture would hold a drag up.
+		if (DroppedFiles.Files.empty() && WaitingDrops.empty() && !UiInput.HasWaitingInput() && !IsMouseInUse())
 		{
 			if (Imports.GetProgress().has_value())
 			{
@@ -342,18 +341,15 @@ bool FEditorUi::Draw(FRenderTarget& Target, const FInputState& Input, double Del
 	FImplementation& Ui = *Implementation;
 	ImGui::SetCurrentContext(Ui.Context);
 
-	// Files are taken where they were dropped, one drop in a frame, which Dear ImGui is told the mouse is at, before
-	// what the mouse buttons and the wheel did in that frame, which it is told once a frame takes no drop
-	// (FUiInput::Feed): the files and a click land on the picture that the user saw. A drop waits for a later frame
-	// while it cannot be taken: in
-	// the frame in which the window loses the keyboard, as it can while files are dragged from another program, Dear
-	// ImGui forgets where the mouse is when it is told of the loss; while a mouse button is held from a frame before,
-	// the drag that it makes would be taken to the place of the drop; and while Dear ImGui has yet to take in input
-	// that it was given before, as the release of a click it took the press of, the place of the drop would wait behind
-	// that. A drop that comes while another waits is taken after it.
+	// Files are taken where they were dropped, one drop in a frame, which Dear ImGui is told the mouse is at and
+	// nothing else; the rest of the frame's input waits for the first frame that takes no drop (FUiInput::Feed): the
+	// files and what the user did besides land on the picture that the user saw. A drop waits for a later frame while
+	// it cannot be taken: while a mouse button is held from a frame before, the drag that it makes would be taken to
+	// the place of the drop; and while Dear ImGui has yet to take in input that it was given before, as the release of
+	// a click it took the press of, the place of the drop would wait behind that. A drop that comes while another
+	// waits is taken after it.
 	Ui.HoldDrops(Input);
-	const bool bHasLostFocus = !Input.HasFocus() && Ui.bHadFocus;
-	const bool bCanTakeDrop = !bHasLostFocus && !IsMouseButtonHeld(Input) && FUiInput::IsAllInputTaken();
+	const bool bCanTakeDrop = !IsMouseButtonHeld(Input) && FUiInput::IsAllInputTaken();
 	std::optional<FFileDrop> Taken;
 	if (bCanTakeDrop && !Ui.WaitingDrops.empty())
 	{
@@ -435,10 +431,11 @@ const FUiStatistics& FEditorUi::GetStatistics() const
 
 void FEditorUi::WorkWhileHidden(const FInputState& Input)
 {
-	// Files dropped in a frame that is not drawn wait for the first that is. A drop that waits to be taken is aimed at
-	// the picture that was shown last, which an import would change.
+	// Files dropped in a frame that is not drawn wait for the first that is. A drop that waits to be taken, and input
+	// that waits to be taken in, are aimed at the picture that was shown last, which an import would change.
 	Implementation->HoldDrops(Input);
-	if (Implementation->WaitingDrops.empty())
+	ImGui::SetCurrentContext(Implementation->Context);
+	if (Implementation->WaitingDrops.empty() && !Implementation->UiInput.HasWaitingInput())
 	{
 		Implementation->Imports.ImportNext(Implementation->Editor, Implementation->Requests);
 	}
