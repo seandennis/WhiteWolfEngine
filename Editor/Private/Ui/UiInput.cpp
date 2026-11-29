@@ -225,8 +225,9 @@ void FUiInput::Feed(const FInputState& Input, ImGuiIO& Io, const std::optional<F
 	// Where the mouse is comes before the keys, and before what its buttons did there. Dear ImGui takes in nothing
 	// more of a frame once a position follows a key that has changed, so a key that it was given before the
 	// position would reach it a frame before the button that went down with it, whenever the mouse had moved. In a
-	// frame that takes dropped files the mouse is where they were dropped: no button is down in a drop, which
-	// another program's drag ends.
+	// frame that takes dropped files the mouse is where they were dropped: such a frame uses no mouse button and not
+	// the wheel, and comes once the library has taken in what it was given before (FEditorUi::Draw), so that it takes
+	// the place of the drop in, and nothing that the mouse did elsewhere is taken to have been done there.
 	if (DropPosition.has_value())
 	{
 		Io.AddMousePosEvent(static_cast<float>(DropPosition->x), static_cast<float>(DropPosition->y));
@@ -296,4 +297,10 @@ void FUiInput::Feed(const FInputState& Input, ImGuiIO& Io, const std::optional<F
 	{
 		Io.AddMouseWheelEvent(static_cast<float>(Scroll.x), static_cast<float>(Scroll.y));
 	}
+}
+
+bool FUiInput::IsAllInputTaken()
+{
+	// What the library has not taken in by the end of a frame stays in its queue for the next.
+	return ImGui::GetCurrentContext()->InputEventsQueue.empty();
 }

@@ -372,7 +372,7 @@ TEST_SUITE("FEditorWindow")
 		CHECK(CountLoggedErrors(Test.Capture) == 0);
 	}
 
-	TEST_CASE("A drop that waits for the frame after the loss of the keyboard holds the imports up while minimised")
+	TEST_CASE("A drop that waits to be taken holds the imports up while the window is minimised")
 	{
 		FEditorWindowTest Test;
 		const FScopedTempDirectory Directory;
@@ -395,17 +395,27 @@ TEST_SUITE("FEditorWindow")
 		FInputState& Input = Test.Window->GetWindow().GetInput();
 
 		// A picture is dropped beside the tiles, and waits to be imported. Then another is dropped on the row of a
-		// folder, in a frame in which the window loses the keyboard, and the window is minimised before the next.
+		// folder, in a frame that cannot take it, and the window is minimised.
 		FPlatform::PollEvents();
 		Input.HandleMouseMove(Tiles->GetCenter());
 		Input.HandleFilesDropped({FFileHelper::PathToUtf8(Downloads[0])});
 		Test.DrawFrame();
 		FPlatform::PollEvents();
-		Input.HandleFocusLost();
-		Input.HandleMouseMove(Textures->GetCenter());
-		Input.HandleFilesDropped({FFileHelper::PathToUtf8(Downloads[1])});
-		Test.DrawFrame();
-		Test.Window->GetWindow().Minimize();
+		SUBCASE("In the frame in which the window loses the keyboard, minimised before the next")
+		{
+			Input.HandleFocusLost();
+			Input.HandleMouseMove(Textures->GetCenter());
+			Input.HandleFilesDropped({FFileHelper::PathToUtf8(Downloads[1])});
+			Test.DrawFrame();
+			Test.Window->GetWindow().Minimize();
+		}
+		SUBCASE("In the frame in which the window is minimised, which draws nothing")
+		{
+			Input.HandleMouseMove(Textures->GetCenter());
+			Input.HandleFilesDropped({FFileHelper::PathToUtf8(Downloads[1])});
+			Test.Window->GetWindow().Minimize();
+			Test.DrawFrame();
+		}
 		Test.RunFrames(4);
 
 		// An import would change what the drop is aimed at.

@@ -61,7 +61,8 @@ public:
 	 * (FEditor::AdvancePlay), then lays the user interface out for the window's size, with what the window's keyboard
 	 * and mouse did since the last frame, draws it and shows the picture. Call FPlatform::PollEvents before it, once
 	 * per frame. A window without an area, as when it is minimised, is drawn nothing; a game goes on all the same, and
-	 * so do the imports of files that were dropped on it (FEditorUi::WorkWhileHidden).
+	 * so do the imports of files that were dropped on it (FEditorUi::WorkWhileHidden), unless a drop waits to be taken,
+	 * which is aimed at the picture that was shown last and is taken once the window is drawn again.
 	 *
 	 * @param DeltaSeconds The time since the last frame.
 	 * @param OutError Receives the reason on failure.

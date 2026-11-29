@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Input/FileDrop.h"
 #include "Input/InputEvent.h"
 #include "Input/Key.h"
 #include "Input/KeyboardEvent.h"
@@ -9,7 +10,6 @@
 
 #include <bitset>
 #include <cstddef>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -85,10 +85,11 @@ public:
 
 	/**
 	 * Records that files were dropped on the window, as the operating system reports a drag from another program that
-	 * ends there. The mouse position is where they were dropped: the window reports it first.
+	 * ends there: a drop of its own (FFileDrop), after the drops that came before it in the frame. The mouse position
+	 * is where they were dropped: the window reports it first.
 	 *
-	 * @param Paths The files and folders, each its whole path in UTF-8, in the order the system gives them. They are
-	 * added after those dropped before in the same frame; an empty list adds nothing.
+	 * @param Paths The files and folders, each its whole path in UTF-8, in the order the system gives them. An empty
+	 * list is no drop.
 	 */
 	ENGINE_API void HandleFilesDropped(const std::vector<std::string>& Paths);
 
@@ -132,24 +133,14 @@ public:
 	}
 
 	/**
-	 * Returns the files that were dropped on the window during the current frame, in the order they came: whole paths
-	 * in UTF-8. Letting go of the keys and buttons, or losing the keyboard, keeps them: a drag from another program
-	 * ends while that program has the keyboard.
+	 * Returns the drops of files on the window during the current frame, in the order they came, each with its files
+	 * and where they were dropped, which the mouse may have left since within the frame. Letting go of the keys and
+	 * buttons, or losing the keyboard, keeps them: a drag from another program ends while that program has the
+	 * keyboard.
 	 */
-	const std::vector<std::string>& GetDroppedFiles() const
+	const std::vector<FFileDrop>& GetFileDrops() const
 	{
-		return DroppedFiles;
-	}
-
-	/**
-	 * Returns where the files that were dropped during the current frame were dropped: where the mouse was when they
-	 * were, which the window reports first. The mouse may have gone on since, within the same frame. Nothing in a
-	 * frame in which nothing was dropped, or where it was not known where the mouse was; where several drops came in
-	 * one frame, where the last of them came.
-	 */
-	const std::optional<FVector2D>& GetDropPosition() const
-	{
-		return DropPosition;
+		return FileDrops;
 	}
 
 	/**
@@ -194,8 +185,7 @@ private:
 
 	std::string TypedText;
 	std::vector<FKeyboardEvent> KeyboardEvents;
-	std::vector<std::string> DroppedFiles;
-	std::optional<FVector2D> DropPosition;
+	std::vector<FFileDrop> FileDrops;
 
 	FVector2D MousePosition = FVector2D(0.0);
 	FVector2D MouseDelta = FVector2D(0.0);

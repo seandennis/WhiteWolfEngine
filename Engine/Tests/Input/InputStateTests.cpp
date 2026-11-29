@@ -1,5 +1,6 @@
 #include "Input/InputState.h"
 
+#include "Input/FileDrop.h"
 #include "Input/InputEvent.h"
 #include "Input/Key.h"
 #include "Input/KeyboardEvent.h"
@@ -443,19 +444,32 @@ TEST_SUITE("FInputState")
 		CHECK(Input.HasFocus());
 	}
 
-	TEST_CASE("Files dropped on the window are kept for that frame, in the order they came")
+	TEST_CASE("Drops of files are kept for their frame, each with its files and where they were dropped, in order")
 	{
 		FInputState Input;
-		CHECK(Input.GetDroppedFiles().empty());
+		CHECK(Input.GetFileDrops().empty());
 
+		Input.HandleMouseMove(FVector2D(10.0, 20.0));
 		Input.HandleFilesDropped({"C:/Downloads/Oak.png", "C:/Downloads/Crate.glb"});
+		// The mouse goes on, and the next drop is where it is then; an empty one is no drop.
+		Input.HandleMouseMove(FVector2D(50.0, 60.0));
 		Input.HandleFilesDropped({});
 		Input.HandleFilesDropped({"D:/Sky.hdr"});
+		Input.HandleMouseMove(FVector2D(70.0, 80.0));
 
-		CHECK(Input.GetDroppedFiles() ==
-			std::vector<std::string>{"C:/Downloads/Oak.png", "C:/Downloads/Crate.glb", "D:/Sky.hdr"});
+		const std::vector<FFileDrop> Expected = {
+			{{"C:/Downloads/Oak.png", "C:/Downloads/Crate.glb"}, FVector2D(10.0, 20.0)},
+			{{"D:/Sky.hdr"}, FVector2D(50.0, 60.0)},
+		};
+		CHECK(Input.GetFileDrops() == Expected);
 		Input.BeginFrame();
-		CHECK(Input.GetDroppedFiles().empty());
+		CHECK(Input.GetFileDrops().empty());
+
+		// Where the mouse is not known, neither is where files were dropped.
+		Input.HandleMouseLeave();
+		Input.HandleFilesDropped({"C:/Downloads/Oak.png"});
+		REQUIRE(Input.GetFileDrops().size() == 1);
+		CHECK_FALSE(Input.GetFileDrops()[0].Position.has_value());
 	}
 
 	TEST_CASE("Letting go of everything and losing the keyboard keep what was dropped, and a drop moves nothing")
@@ -469,44 +483,17 @@ TEST_SUITE("FInputState")
 		Input.HandleFocusLost();
 		Input.HandleMouseMove(FVector2D(30.0, 40.0));
 		Input.HandleFilesDropped({"C:/Downloads/Oak.png"});
-		const std::vector<std::string> Dropped{"C:/Downloads/Oak.png"};
-		CHECK(Input.GetDroppedFiles() == Dropped);
+		const std::vector<FFileDrop> Dropped = {{{"C:/Downloads/Oak.png"}, FVector2D(30.0, 40.0)}};
+		CHECK(Input.GetFileDrops() == Dropped);
 
 		// Losing the keyboard, and letting go of everything, after the drop in the same frame.
 		Input.HandleFocusLost();
-		CHECK(Input.GetDroppedFiles() == Dropped);
+		CHECK(Input.GetFileDrops() == Dropped);
 		Input.ReleaseAll();
-		CHECK(Input.GetDroppedFiles() == Dropped);
+		CHECK(Input.GetFileDrops() == Dropped);
 
 		CHECK_FALSE(Input.HasFocus());
 		CHECK(Input.GetMousePosition() == FVector2D(30.0, 40.0));
 		CHECK_FALSE(Input.WasMouseButtonPressed(EMouseButton::Left));
-		CHECK(Input.GetDropPosition() == FVector2D(30.0, 40.0));
-	}
-
-	TEST_CASE("Where files were dropped is kept for that frame, wherever the mouse goes after")
-	{
-		FInputState Input;
-		CHECK_FALSE(Input.GetDropPosition().has_value());
-
-		Input.HandleMouseMove(FVector2D(10.0, 20.0));
-		Input.HandleFilesDropped({"C:/Downloads/Oak.png"});
-		Input.HandleMouseMove(FVector2D(50.0, 60.0));
-		CHECK(Input.GetDropPosition() == FVector2D(10.0, 20.0));
-
-		// A second drop in the frame is where the mouse is then; an empty one is no drop.
-		Input.HandleFilesDropped({"D:/Sky.hdr"});
-		Input.HandleMouseMove(FVector2D(70.0, 80.0));
-		Input.HandleFilesDropped({});
-		CHECK(Input.GetDropPosition() == FVector2D(50.0, 60.0));
-
-		Input.BeginFrame();
-		CHECK_FALSE(Input.GetDropPosition().has_value());
-
-		// Where the mouse is not known, neither is where files were dropped.
-		Input.HandleMouseLeave();
-		Input.HandleFilesDropped({"C:/Downloads/Oak.png"});
-		CHECK_FALSE(Input.GetDropPosition().has_value());
-		CHECK(Input.GetDroppedFiles().size() == 1);
 	}
 }

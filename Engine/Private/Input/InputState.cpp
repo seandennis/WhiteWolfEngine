@@ -48,8 +48,7 @@ void FInputState::BeginFrame()
 	MouseButtonsReleased.reset();
 	TypedText.clear();
 	KeyboardEvents.clear();
-	DroppedFiles.clear();
-	DropPosition.reset();
+	FileDrops.clear();
 	MouseDelta = FVector2D(0.0);
 	ScrollDelta = FVector2D(0.0);
 }
@@ -139,8 +138,7 @@ void FInputState::HandleFilesDropped(const std::vector<std::string>& Paths)
 	{
 		return;
 	}
-	DroppedFiles.insert(DroppedFiles.end(), Paths.begin(), Paths.end());
-	DropPosition = bHasMousePosition ? std::optional<FVector2D>(MousePosition) : std::nullopt;
+	FileDrops.push_back({Paths, bHasMousePosition ? std::optional<FVector2D>(MousePosition) : std::nullopt});
 }
 
 bool FInputState::IsKeyDown(EKey Key) const

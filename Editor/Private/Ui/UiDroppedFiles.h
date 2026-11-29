@@ -6,11 +6,12 @@
 #include <vector>
 
 /**
- * The files that the frame being laid out takes as dropped on the editor's window, which the mouse is told to be
- * where they were dropped for (FEditorUi::Draw): those that the operating system said were dropped in the frame
- * (FInputState::GetDroppedFiles), or in a frame before, as in the frame in which the window lost the keyboard, which
- * takes none. Also whether a part of the user interface has taken them: a view of the Content Browser that the mouse
- * was over, which imports them or says why it does not. What nothing takes, the user interface says was not imported.
+ * The files that the frame being laid out takes as dropped on the editor's window, one drop of them, which the mouse
+ * is told to be where they were dropped for (FEditorUi::Draw): a drop that the operating system said came in the
+ * frame (FInputState::GetFileDrops), or in a frame before that could not take it, as the frame in which the window
+ * lost the keyboard. Also whether a part of the user interface has taken them: a view of the Content Browser that the
+ * mouse was over, which imports them or says why it does not. What nothing takes, the user interface says was not
+ * imported.
  */
 struct FUiDroppedFiles
 {

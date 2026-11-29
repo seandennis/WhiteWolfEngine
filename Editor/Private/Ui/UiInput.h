@@ -27,6 +27,14 @@ public:
 	 */
 	void Feed(const FInputState& Input, ImGuiIO& Io, const std::optional<FVector2D>& DropPosition);
 
+	/**
+	 * Returns true if the current Dear ImGui context has taken in all the input that it was given for the frames
+	 * before. Where much came in one frame, as the press and the release of a click, or the mouse moving and the wheel
+	 * turning, the library takes a part of it in each frame, and what the next frame gives it waits behind the rest:
+	 * where the mouse is, among it.
+	 */
+	static bool IsAllInputTaken();
+
 private:
 	/** Whether the library was last told that the window has the keyboard. It begins with it, as the library does. */
 	bool bHasToldFocus = true;
