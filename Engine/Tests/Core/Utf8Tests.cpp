@@ -235,7 +235,13 @@ TEST_SUITE("FUtf8")
 				 std::u16string{Low, High},
 				 std::u16string{Low, Low},
 				 // Two high halves: the first has none after it, though the second has.
-				 std::u16string{High, High, Low}})
+				 std::u16string{High, High, Low},
+				 // The halves at both ends of their ranges, alone, and a low half where a pair would begin.
+				 std::u16string{char16_t{0xD800}},
+				 std::u16string{char16_t{0xDBFF}},
+				 std::u16string{char16_t{0xDC00}},
+				 std::u16string{char16_t{0xDFFF}},
+				 std::u16string{char16_t{0xDC00}, char16_t{0xDC00}}})
 		{
 			INFO("Units: ", Text.size());
 			CHECK_FALSE(FUtf8::FromUtf16(Text).has_value());
@@ -253,5 +259,7 @@ TEST_SUITE("FUtf8")
 		CHECK(FUtf8::FromUtf16Mended(std::u16string{Low, High}) == Replacement + Replacement);
 		CHECK(FUtf8::FromUtf16Mended(std::u16string{High, High, Low}) == Replacement + "\xF0\x9F\x90\xBA");
 		CHECK(FUtf8::FromUtf16Mended(std::u16string{u'a', High}) == "a" + Replacement);
+		CHECK(FUtf8::FromUtf16Mended(std::u16string{u'a', char16_t{0xDFFF}}) == "a" + Replacement);
+		CHECK(FUtf8::FromUtf16Mended(std::u16string{char16_t{0xDC00}, char16_t{0xDC00}}) == Replacement + Replacement);
 	}
 }

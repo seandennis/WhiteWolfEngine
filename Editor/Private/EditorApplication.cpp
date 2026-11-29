@@ -223,3 +223,23 @@ int32 FEditorApplication::Run(
 	ErrorOutput << "The editor does not understand its command line.\n\n" << Usage;
 	return UsageErrorExitCode;
 }
+
+int32 FEditorApplication::RunUtf16(
+	const std::vector<std::u16string>& Arguments, std::istream& Input, std::ostream& Output, std::ostream& ErrorOutput)
+{
+	std::vector<std::string> Utf8Arguments;
+	Utf8Arguments.reserve(Arguments.size());
+	for (const std::u16string& Argument : Arguments)
+	{
+		std::optional<std::string> Converted = FUtf8::FromUtf16(Argument);
+		if (!Converted.has_value())
+		{
+			ErrorOutput << std::format("The editor cannot read its command line: \"{}\" holds half of a surrogate pair "
+									   "without the other half.\n",
+				FUtf8::FromUtf16Mended(Argument));
+			return UsageErrorExitCode;
+		}
+		Utf8Arguments.push_back(std::move(*Converted));
+	}
+	return Run(Utf8Arguments, Input, Output, ErrorOutput);
+}

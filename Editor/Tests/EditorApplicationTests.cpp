@@ -31,6 +31,13 @@ namespace
 			ExitCode = FEditorApplication::Run(Arguments, Input, Output, ErrorOutput);
 		}
 
+		/** Runs it with a command line of UTF-16, as Windows keeps one. */
+		FEditorApplicationRun(const std::vector<std::u16string>& Arguments, const std::string& InputText)
+		{
+			std::istringstream Input(InputText);
+			ExitCode = FEditorApplication::RunUtf16(Arguments, Input, Output, ErrorOutput);
+		}
+
 		FScopedEditorTest EditorTest;
 		std::ostringstream Output;
 		std::ostringstream ErrorOutput;
@@ -231,6 +238,41 @@ TEST_SUITE("FEditorApplication")
 		CHECK(Run.ErrorOutput.str() ==
 			std::format(
 				"The editor cannot read its command line: \"{}/Editor\xEF\xBF\xBD.png\" is not UTF-8.\n", Folder));
+		CHECK(std::filesystem::is_empty(Directory.GetPath()));
+		CHECK_FALSE(FPlatform::IsInitialized());
+	}
+
+	TEST_CASE("A command line of UTF-16, as Windows keeps it, is read as UTF-8")
+	{
+		const FEditorApplicationRun Help({u"--help"}, "");
+
+		CHECK(Help.ExitCode == FEditorApplication::SuccessExitCode);
+		CHECK(Help.Output.str().find("--screenshot") != std::string::npos);
+
+		// A character of a surrogate pair is read whole, into an option that the editor does not have.
+		const FEditorApplicationRun Wolf({std::u16string(u"--help\U0001F43A")}, "");
+
+		CHECK(Wolf.ExitCode == FEditorApplication::UsageErrorExitCode);
+		CHECK(Wolf.ErrorOutput.str().starts_with("The editor does not understand its command line."));
+	}
+
+	TEST_CASE(
+		"An argument of UTF-16 with half of a surrogate pair without the other half is refused, and nothing is saved")
+	{
+		const FScopedTempDirectory Directory;
+		// Windows lets a name hold such a half, which no text can: a path made of what can be read of it would name
+		// another file, which the screenshot would be saved as.
+		const std::u16string File = Directory.GetPath().u16string() + u"/Editor" + char16_t{0xD800} + u".png";
+
+		const FEditorApplicationRun Run({u"--screenshot", File}, "");
+
+		CHECK(Run.ExitCode == FEditorApplication::UsageErrorExitCode);
+		CHECK(Run.Output.str().empty());
+		CHECK(Run.ErrorOutput.str() ==
+			std::format(
+				"The editor cannot read its command line: \"{}/Editor\xEF\xBF\xBD.png\" holds half of a surrogate "
+				"pair without the other half.\n",
+				FFileHelper::PathToUtf8(Directory.GetPath())));
 		CHECK(std::filesystem::is_empty(Directory.GetPath()));
 		CHECK_FALSE(FPlatform::IsInitialized());
 	}

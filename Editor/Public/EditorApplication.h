@@ -51,4 +51,15 @@ public:
 		std::istream& Input,
 		std::ostream& Output,
 		std::ostream& ErrorOutput);
+
+	/**
+	 * Runs the editor with a command line of UTF-16, as Windows keeps it and gives it to wmain: Run, once every
+	 * argument is UTF-8. An argument that holds half of a surrogate pair without the other half, which no text can hold
+	 * and Windows lets a name hold, is refused with UsageErrorExitCode and nothing done: a path made of what can be
+	 * read of it would name another file (D-099).
+	 */
+	EDITOR_API static int32 RunUtf16(const std::vector<std::u16string>& Arguments,
+		std::istream& Input,
+		std::ostream& Output,
+		std::ostream& ErrorOutput);
 };
