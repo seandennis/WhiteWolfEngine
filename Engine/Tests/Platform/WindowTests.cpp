@@ -1,5 +1,8 @@
 #include "Platform/Window.h"
 
+#include "Input/InputEvent.h"
+#include "Input/InputState.h"
+#include "Input/Key.h"
 #include "Platform/Platform.h"
 #include "Platform/ScopedHeadlessPlatform.h"
 #include "TestSupport/ScopedLogCapture.h"
@@ -215,6 +218,25 @@ TEST_SUITE("FWindow")
 		CHECK_FALSE(Second->GetInput().IsKeyDown(EKey::Space));
 		const FWindow& ConstFirst = *First;
 		CHECK(ConstFirst.GetInput().IsKeyDown(EKey::Space));
+	}
+
+	TEST_CASE("A window that loses the focus to another tells its input state, which lets go of its keys")
+	{
+		const FScopedHeadlessPlatform Platform;
+		std::string Error;
+		const std::unique_ptr<FWindow> First = FWindow::Create(FWindowDescription(), Error);
+		REQUIRE(First != nullptr);
+		First->GetInput().HandleKeyEvent(EKey::Space, EInputEvent::Pressed);
+		REQUIRE(First->GetInput().HasFocus());
+		REQUIRE(First->GetInput().IsKeyDown(EKey::Space));
+
+		// The window system in memory gives the focus to the window that was made last, as a desktop gives it to a
+		// window that opens.
+		const std::unique_ptr<FWindow> Second = FWindow::Create(FWindowDescription(), Error);
+		REQUIRE(Second != nullptr);
+
+		CHECK_FALSE(First->GetInput().HasFocus());
+		CHECK_FALSE(First->GetInput().IsKeyDown(EKey::Space));
 	}
 
 	TEST_CASE("Windows can be destroyed in any order")

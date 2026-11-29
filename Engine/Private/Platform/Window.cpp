@@ -113,14 +113,14 @@ struct FWindow::FImplementation
 	{
 		// Keys released while another window has the focus are never reported to this one, so losing the focus
 		// lets go of them all.
-		FInputState& Input = From(WindowHandle).Input;
+		FInputState& WindowInput = From(WindowHandle).Input;
 		if (Focused == GLFW_FALSE)
 		{
-			Input.HandleFocusLost();
+			WindowInput.HandleFocusLost();
 		}
 		else
 		{
-			Input.HandleFocusGained();
+			WindowInput.HandleFocusGained();
 		}
 	}
 };
