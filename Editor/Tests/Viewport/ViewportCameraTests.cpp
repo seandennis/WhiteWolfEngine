@@ -499,7 +499,7 @@ TEST_SUITE("FViewportCamera")
 
 	TEST_CASE("The ray through the middle of a picture goes the way the camera looks, from its near plane")
 	{
-		FViewportCamera Camera;
+		const FViewportCamera Camera;
 
 		const FRay Ray = Camera.GetPixelRay(FVector2f(100.0f, 50.0f), FVector2f(200.0f, 100.0f));
 
@@ -526,7 +526,7 @@ TEST_SUITE("FViewportCamera")
 		}
 	}
 
-	TEST_CASE("A ray through a picture that is not at least a pixel either way is a fatal error")
+	TEST_CASE("A ray through a picture whose size is not above zero either way is a fatal error")
 	{
 		const FScopedLogCapture Capture;
 		const FViewportCamera Camera;

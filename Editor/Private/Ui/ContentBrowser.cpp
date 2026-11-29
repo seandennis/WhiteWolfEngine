@@ -315,6 +315,15 @@ void FContentBrowser::Draw(FUiFrame& Frame)
 		TakeDrop(Frame, bIsFolder ? std::optional<std::string>(Place.Folder) : std::nullopt);
 	}
 
+	// A tile that is let go of in this frame, wherever, is dragged no more: the viewport, laid out before the view, has
+	// taken it if it was let go of there. The library would keep what the drag carries until the end of the next
+	// frame, and in that frame ask for Escape for a drag that is over, ahead of the menu bar, which a game would not
+	// stop for.
+	if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && FUiDraggedContent::FindDragged().has_value())
+	{
+		ImGui::ClearDragDrop();
+	}
+
 	CarryOut(Frame);
 }
 
@@ -906,6 +915,7 @@ void FContentBrowser::DrawTile(FUiFrame& Frame, const FTile& Tile)
 		ImGui::TextUnformatted(Tile.WholeName.c_str());
 		Frame.Items.NameLastItem(ItemName + "/Tooltip");
 		ImGui::TextDisabled("%s", GetKindWord(Tile.Kind));
+		Frame.Items.NameLastItem(ItemName + "/Tooltip/Kind");
 		ImGui::TextDisabled("%s", Tile.Path.c_str());
 		if (Tile.Opening == ETileOpening::Scene && Frame.Editor.IsPlaying())
 		{
@@ -1007,6 +1017,7 @@ bool FContentBrowser::DragTile(FUiFrame& Frame, const FTile& Tile)
 	ImGui::TextUnformatted(Tile.WholeName.c_str());
 	Frame.Items.NameLastItem(ItemPrefix + "/Drag");
 	ImGui::TextDisabled("%s", GetKindWord(Tile.Kind));
+	Frame.Items.NameLastItem(ItemPrefix + "/Drag/Kind");
 	if (Frame.Requests.ContentDrop.has_value())
 	{
 		const FViewportDrop& Drop = *Frame.Requests.ContentDrop;

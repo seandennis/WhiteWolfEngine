@@ -7,6 +7,7 @@
 #include "Editor.h"
 #include "Json/JsonValue.h"
 #include "Math/Vector.h"
+#include "Object/ObjectGlobals.h"
 #include "Reflection/PropertyValueTraits.h"
 #include "Rendering/EnvironmentMap.h"
 #include "Rendering/SkyLightComponent.h"
@@ -22,6 +23,8 @@
 
 #include <cmath>
 #include <format>
+#include <initializer_list>
+#include <limits>
 #include <optional>
 #include <ostream>
 #include <string>
@@ -145,6 +148,41 @@ TEST_SUITE("FViewportDrop")
 		REQUIRE(Drop.Normal.has_value());
 		CHECK(*Drop.Normal == FVector3f(0.0f, 1.0f, 0.0f));
 		CHECK(Drop.Sentence == "Place Cube on the ground");
+	}
+
+	TEST_CASE("A mesh is taken however far it is, also where the ray goes through the ground before it meets the mesh")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		SUBCASE("Below the ground")
+		{
+			// The middle ray goes through the ground at the origin and meets the top of the box two metres lower.
+			LookDownAtOrigin(Editor);
+			AddCube(Editor, "Pit", FVector(0.0, -2.5, -2.0));
+
+			const FViewportDrop Drop =
+				FViewportDrop::Find(Editor, EContentKind::Mesh, "Engine/Shapes#Cube", Middle, PictureSize);
+
+			CHECK(Drop.Location == FVector(0.0, -2.0, -2.0));
+			REQUIRE(Drop.Normal.has_value());
+			CheckNear(*Drop.Normal, FVector3f(0.0f, 1.0f, 0.0f));
+			CHECK(Drop.Sentence == "Place Cube on \"Pit\"");
+		}
+		SUBCASE("Farther away than the ground is taken")
+		{
+			// The ground is taken ten focus distances away, ten metres here; the box is met twenty metres out.
+			LookFromFront(Editor);
+			FViewportCamera Camera = Editor.GetViewportCamera();
+			Camera.FocusDistance = 1.0;
+			Editor.SetViewportCamera(Camera);
+			AddCube(Editor, "Far", FVector(0.0, 0.0, -10.5));
+
+			const FViewportDrop Drop =
+				FViewportDrop::Find(Editor, EContentKind::Mesh, "Engine/Shapes#Cube", Middle, PictureSize);
+
+			CHECK(Drop.Location == FVector(0.0, 0.0, -10.0));
+			CHECK(Drop.Sentence == "Place Cube on \"Far\"");
+		}
 	}
 
 	TEST_CASE("Ground farther away than its reach in focus distances is not taken, and the drop goes into the air")
@@ -320,8 +358,7 @@ TEST_SUITE("FViewportDrop")
 		CHECK(Drop.Sentence == ExpectedSentence);
 	}
 
-	TEST_CASE(
-		"An environment goes to the sky light that lights the scene, else to the first that could, else into a new one")
+	TEST_CASE("An environment goes to the sky light that lights the scene, else to the first that could")
 	{
 		FAssetCommandTest Test;
 		REQUIRE(Test.Import(Test.WriteEnvironment("Evening.hdr")).HasSucceeded());
@@ -349,6 +386,42 @@ TEST_SUITE("FViewportDrop")
 		{
 			AddSkyLight(Test.Editor, "Dark").Intensity = 0.0f;
 			Expected = &AddSkyLight(Test.Editor, "Bright");
+		}
+		// Each of these has an environment and does not light the scene, as the renderer does not light it with them.
+		SUBCASE("One with an environment that is not visible before one that lights it")
+		{
+			WSkyLightComponent& Hidden = AddSkyLight(Test.Editor, "Hidden");
+			Hidden.bVisible = false;
+			Hidden.Environment = LoadEnvironment("Night.hdr");
+			WSkyLightComponent& Lighting = AddSkyLight(Test.Editor, "Lighting");
+			Lighting.Environment = LoadEnvironment("Night.hdr");
+			Expected = &Lighting;
+		}
+		SUBCASE("One with an environment that gives no light before one that lights it")
+		{
+			WSkyLightComponent& Dark = AddSkyLight(Test.Editor, "Dark");
+			Dark.Intensity = 0.0f;
+			Dark.Environment = LoadEnvironment("Night.hdr");
+			WSkyLightComponent& Lighting = AddSkyLight(Test.Editor, "Lighting");
+			Lighting.Environment = LoadEnvironment("Night.hdr");
+			Expected = &Lighting;
+		}
+		SUBCASE("One with an environment and a light of no number before one that lights it")
+		{
+			WSkyLightComponent& Blinding = AddSkyLight(Test.Editor, "Blinding");
+			Blinding.Intensity = std::numeric_limits<float>::infinity();
+			Blinding.Environment = LoadEnvironment("Night.hdr");
+			WSkyLightComponent& Lighting = AddSkyLight(Test.Editor, "Lighting");
+			Lighting.Environment = LoadEnvironment("Night.hdr");
+			Expected = &Lighting;
+		}
+		SUBCASE("One with an environment that has no picture before one that lights it")
+		{
+			WSkyLightComponent& Blank = AddSkyLight(Test.Editor, "Blank");
+			Blank.Environment = NewObject<WEnvironmentMap>();
+			WSkyLightComponent& Lighting = AddSkyLight(Test.Editor, "Lighting");
+			Lighting.Environment = LoadEnvironment("Night.hdr");
+			Expected = &Lighting;
 		}
 
 		const FViewportDrop Drop =
@@ -379,12 +452,13 @@ TEST_SUITE("FViewportDrop")
 			AddSkyLight(Test.Editor, "Dark").Intensity = 0.0f;
 		}
 
-		const FViewportDrop Drop =
-			FViewportDrop::Find(Test.Editor, EContentKind::Environment, "Evening.hdr", Middle, PictureSize);
+		// At the right edge of the picture, in the air at the depth of the focus point.
+		const FViewportDrop Drop = FViewportDrop::Find(
+			Test.Editor, EContentKind::Environment, "Evening.hdr", FVector2f(200.0f, 50.0f), PictureSize);
 
 		CHECK(Drop.Action == EViewportDropAction::Place);
 		CHECK(Drop.EntityName == "Sky Light");
-		CHECK(Drop.Location == FVector(0.0));
+		CHECK(Drop.Location == FVector(11.55, 0.0, 0.0));
 		CHECK_FALSE(Drop.Normal.has_value());
 		CHECK(Drop.Sentence == "Place a Sky Light that lights the scene with it");
 	}

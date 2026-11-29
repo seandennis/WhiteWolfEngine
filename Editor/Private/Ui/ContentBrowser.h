@@ -61,8 +61,9 @@ struct FUiFrame;
  * "<Prefix>/Search" is the field, "<Prefix>/Filters" the button that opens the list of kinds and
  * "<Prefix>/Filters/Pictures" a line of it, "<Prefix>/Import" the button that imports, and
  * "<Prefix>/Menu/New Folder..." an entry of the menu of a folder. "<Prefix>/Drag" is the name in the tooltip of the
- * tile that is dragged, "<Prefix>/Drag/Drop" its line that says what letting go of it would do and
- * "<Prefix>/Drag/Refused" its line that says why nothing would be done.
+ * tile that is dragged, "<Prefix>/Drag/Kind" its kind, "<Prefix>/Drag/Drop" its line that says what letting go of it
+ * would do and "<Prefix>/Drag/Refused" its line that says why nothing would be done; the kind in the tile's own
+ * tooltip is ".../Tooltip/Kind".
  */
 class FContentBrowser
 {

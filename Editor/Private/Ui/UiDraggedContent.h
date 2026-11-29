@@ -25,6 +25,9 @@ struct FUiDraggedContent
 	/** Hands the tile to Dear ImGui as what the drag under way carries: between BeginDragDropSource and its end. */
 	void SetAsPayload() const;
 
-	/** Returns the tile that a drag under way carries: nothing while nothing is dragged, or something else is. */
+	/**
+	 * Returns the tile that a drag under way carries: nothing while nothing is dragged, or something else is. In the
+	 * frame in which the tile is let go of, it is still carried, until the Content Browser ends the drag.
+	 */
 	static std::optional<FUiDraggedContent> FindDragged();
 };

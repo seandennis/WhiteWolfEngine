@@ -151,46 +151,46 @@ namespace
 
 FViewportDrop FViewportDrop::Find(const FEditor& Editor,
 	EContentKind Kind,
-	const std::string& Path,
+	const std::string& InPath,
 	const FVector2f& Pixel,
 	const FVector2f& PictureSize)
 {
 	// A scene's file need not be an asset path, and is no asset.
 	if (Kind == EContentKind::Scene)
 	{
-		return MakeRefusal(Path, "A scene is not placed in another: a double click on its tile opens it.");
+		return MakeRefusal(InPath, "A scene is not placed in another: a double click on its tile opens it.");
 	}
 	std::string Error;
-	const std::optional<FAssetPath> AssetPath = FAssetPath::Parse(Path, Error);
+	const std::optional<FAssetPath> AssetPath = FAssetPath::Parse(InPath, Error);
 	if (!AssetPath.has_value())
 	{
-		return MakeRefusal(Path, Error + ".");
+		return MakeRefusal(InPath, Error + ".");
 	}
 	if (Editor.GetProject() == nullptr && !FAssetManager::IsBuiltInFile(AssetPath->File))
 	{
-		return MakeRefusal(Path, "No project is open, and without one only what the engine has built in is placed.");
+		return MakeRefusal(InPath, "No project is open, and without one only what the engine has built in is placed.");
 	}
 	if (Kind == EContentKind::Picture)
 	{
-		return MakeRefusal(Path, "A picture is not placed by itself: a material shows it, as one of its textures.");
+		return MakeRefusal(InPath, "A picture is not placed by itself: a material shows it, as one of its textures.");
 	}
 
 	const FRay Ray = Editor.GetViewportCamera().GetPixelRay(Pixel, PictureSize);
 	const FDropPoint Point = FindDropPoint(Editor, Ray);
 	FViewportDrop Drop;
-	Drop.Path = Path;
+	Drop.Path = InPath;
 
 	if (Kind == EContentKind::Material)
 	{
 		if (Point.Component == nullptr)
 		{
-			return MakeRefusal(Path, "A material is given to a mesh: let go of it where one is seen.");
+			return MakeRefusal(InPath, "A material is given to a mesh: let go of it where one is seen.");
 		}
 		Drop.EntityName = GetEntityName(*Point.Component);
 		const WMaterial* const Material = Point.Component->Material.Get();
-		if (IsValid(Material) && Material->GetAssetPath() == Path)
+		if (IsValid(Material) && Material->GetAssetPath() == InPath)
 		{
-			return MakeRefusal(Path, std::format("\"{}\" has this material already.", Drop.EntityName));
+			return MakeRefusal(InPath, std::format("\"{}\" has this material already.", Drop.EntityName));
 		}
 		Drop.Action = EViewportDropAction::SetMaterial;
 		Drop.ComponentId = Point.Component->GetId();
@@ -204,10 +204,10 @@ FViewportDrop FViewportDrop::Find(const FEditor& Editor,
 		{
 			Drop.EntityName = GetEntityName(*Light);
 			const WEnvironmentMap* const Environment = Light->Environment.Get();
-			if (IsValid(Environment) && Environment->GetAssetPath() == Path)
+			if (IsValid(Environment) && Environment->GetAssetPath() == InPath)
 			{
 				return MakeRefusal(
-					Path, std::format("\"{}\" lights the scene with this environment already.", Drop.EntityName));
+					InPath, std::format("\"{}\" lights the scene with this environment already.", Drop.EntityName));
 			}
 			Drop.Action = EViewportDropAction::SetEnvironment;
 			Drop.ComponentId = Light->GetId();
@@ -231,8 +231,8 @@ FViewportDrop FViewportDrop::Find(const FEditor& Editor,
 	return Drop;
 }
 
-FVector FViewportDrop::RoundToCentimetre(const FVector& Location)
+FVector FViewportDrop::RoundToCentimetre(const FVector& InLocation)
 {
 	// Rounding something just below zero leaves a zero with a minus sign, which adding zero takes away.
-	return glm::round(Location * PlacesPerMetre) / PlacesPerMetre + FVector(0.0);
+	return glm::round(InLocation * PlacesPerMetre) / PlacesPerMetre + FVector(0.0);
 }

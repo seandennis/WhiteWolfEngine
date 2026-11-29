@@ -32,7 +32,7 @@ struct FViewportDrop
 	/** What letting go does. */
 	EViewportDropAction Action = EViewportDropAction::None;
 
-	/** The asset path of what is dropped. */
+	/** The path of the tile that is dropped: an asset path, or the file of a scene. */
 	std::string Path;
 
 	/** The name of the entity that is placed, as Asset.Place names it, or of the one whose component is given it. */
@@ -55,13 +55,13 @@ struct FViewportDrop
 	 * shows: during a game, the game's copy. It changes nothing and loads nothing.
 	 *
 	 * @param Kind What the tile is.
-	 * @param Path The tile's path: an asset path, or the file of a scene.
+	 * @param InPath The tile's path: an asset path, or the file of a scene.
 	 * @param Pixel Where on the picture, in pixels from its top left corner.
-	 * @param PictureSize How large the picture is, in pixels: above zero either way.
+	 * @param PictureSize How large the picture is, in pixels. Both must be greater than zero.
 	 */
 	EDITOR_API static FViewportDrop Find(const FEditor& Editor,
 		EContentKind Kind,
-		const std::string& Path,
+		const std::string& InPath,
 		const FVector2f& Pixel,
 		const FVector2f& PictureSize);
 
@@ -69,5 +69,5 @@ struct FViewportDrop
 	 * Returns a place rounded to the centimetre, as the user interface puts things down where nothing more exact is
 	 * meant: with no minus sign on zero, and exact however far from the origin of the world.
 	 */
-	EDITOR_API static FVector RoundToCentimetre(const FVector& Location);
+	EDITOR_API static FVector RoundToCentimetre(const FVector& InLocation);
 };

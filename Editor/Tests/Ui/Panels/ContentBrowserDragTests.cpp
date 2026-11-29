@@ -94,10 +94,11 @@ TEST_SUITE("FContentBrowserPanel drags")
 		Test.WriteOneOfEach();
 		Test.Refresh();
 
-		// The tile's own tooltip names it whole, with what its file ends in.
+		// The tile's own tooltip names it whole, with what its file ends in, and says what kind of asset it is.
 		Test.MoveMouse(Test.RequireItem(BrickTile).GetCenter());
 		Test.DrawFrames(TileRestingFrameCount);
 		const float NameWidth = Test.RequireItem(BrickTile + "/Tooltip").GetWidth();
+		const float KindWidth = Test.RequireItem(BrickTile + "/Tooltip/Kind").GetWidth();
 		REQUIRE_FALSE(Test.IsTileSelected(BrickTile));
 		REQUIRE_FALSE(Test.HasItem("ContentBrowser/Drag"));
 
@@ -108,6 +109,9 @@ TEST_SUITE("FContentBrowserPanel drags")
 		// Below the mouse and to its right, where it hides nothing that the mouse points at.
 		const FUiRectangle Name = Test.RequireItem("ContentBrowser/Drag");
 		CHECK(Name.GetWidth() == doctest::Approx(NameWidth));
+		const FUiRectangle Kind = Test.RequireItem("ContentBrowser/Drag/Kind");
+		CHECK(Kind.GetWidth() == doctest::Approx(KindWidth));
+		CHECK(Kind.Top >= Name.Bottom);
 		CHECK(static_cast<double>(Name.Left) > Outliner.x);
 		CHECK(static_cast<double>(Name.Left) < Outliner.x + 60.0);
 		CHECK(static_cast<double>(Name.Top) > Outliner.y);

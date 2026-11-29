@@ -33,8 +33,10 @@ struct FUiFrame;
  * drags to move, turn and size it.
  *
  * A tile of the Content Browser that is let go of on the picture puts down what it is there (FViewportDrop, D-102):
- * a model, a mesh or an environment is placed where the mouse is, resting on what is seen there, and selected, and a
- * material is given to the mesh that is seen there. While a tile is held, the mouse steers, selects and drags nothing.
+ * a model or a mesh is placed where the mouse is, resting on what is seen there, and selected; a material is given to
+ * the mesh that is seen there; and an environment goes to the sky light that lights the scene, or could, or else is
+ * placed as a new Sky Light where the mouse is, which is selected. Giving a material or an environment leaves what is
+ * selected as it was. While a tile is held, the mouse steers, selects and drags nothing.
  *
  * Over the top of the picture lies a toolbar (FViewportToolbar) that sets what the gizmo does, how fast the camera
  * flies and how the scene is shaded.

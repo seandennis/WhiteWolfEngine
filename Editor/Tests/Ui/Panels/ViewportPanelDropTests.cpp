@@ -492,6 +492,55 @@ TEST_SUITE("FViewportPanel drops")
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
+	TEST_CASE("What is let go of on the viewport has the gizmo on it in the frame in which it is let go of")
+	{
+		FContentBrowserTest Test;
+		ShowShapes(Test);
+		LookDownAtOrigin(Test.Editor);
+		// Something else is selected, which has the gizmo until the drop.
+		WEntity* const Marker = Test.Editor.GetScene().CreateEntity("Marker");
+		REQUIRE(Marker != nullptr);
+		Marker->SetWorldLocation(FVector(-2.0, 0.0, -1.0));
+		Test.Editor.SetSelection({Marker->GetId()});
+		Test.DrawFrame();
+		Test.HoldDragBetween(Test.RequireItem(CubeTile).GetCenter(), FindInViewport(Test, FVector(2.0, 0.0, 1.0)));
+
+		// The button comes up, and that frame alone is drawn before the gizmo is looked at.
+		Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Released);
+		Test.DrawFrame();
+
+		const WEntity& Cube = GetSelectedEntity(Test);
+		REQUIRE(Cube.GetName() == "Cube");
+		const FVector2D Gizmo = Test.RequireItem("Viewport/Gizmo").GetCenter();
+		const FVector2D OnCube = FindInViewport(Test, Cube.GetWorldLocation());
+		CHECK(std::abs(Gizmo.x - OnCube.x) <= 1.5);
+		CHECK(std::abs(Gizmo.y - OnCube.y) <= 1.5);
+		Test.DrawFrames(3);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("During a game, Escape two frames after a tile is let go of stops the game")
+	{
+		FContentBrowserTest Test;
+		ShowShapes(Test);
+		LookDownAtOrigin(Test.Editor);
+		Test.Editor.StartPlay();
+		Test.DrawFrames(3);
+		Test.HoldDragBetween(Test.RequireItem(CubeTile).GetCenter(), Test.RequireItem("Viewport").GetCenter());
+
+		// The frame in which the button comes up, and the one after it, in which no key does anything (D-102).
+		Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Released);
+		Test.DrawFrames(2);
+		REQUIRE(Test.Editor.IsPlaying());
+		Test.Input.HandleKeyEvent(EKey::Escape, EInputEvent::Pressed);
+		Test.DrawFrame();
+		Test.Input.HandleKeyEvent(EKey::Escape, EInputEvent::Released);
+		Test.DrawFrames(3);
+
+		CHECK_FALSE(Test.Editor.IsPlaying());
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
 	TEST_CASE("A tile let go of in the frame in which the mouse comes onto the picture is placed there, and only once")
 	{
 		FContentBrowserTest Test;
@@ -528,12 +577,15 @@ TEST_SUITE("FViewportPanel drops")
 
 		for (const EMouseButton Button : {EMouseButton::Right, EMouseButton::Middle})
 		{
+			CAPTURE(static_cast<int32>(Button));
 			Test.Input.HandleMouseButtonEvent(Button, EInputEvent::Pressed);
 			Test.DrawFrame();
+			// Looked at before the mouse goes back: a turn or a pan there and back would end where it began.
 			MoveBy(Test, FVector2D(40.0, 30.0));
-			MoveBy(Test, FVector2D(-40.0, -30.0));
+			CHECK(Test.Editor.GetViewportCamera() == Camera);
 			Test.Input.HandleMouseButtonEvent(Button, EInputEvent::Released);
 			Test.DrawFrame();
+			MoveBy(Test, FVector2D(-40.0, -30.0));
 			CHECK(Test.Editor.GetViewportCamera() == Camera);
 		}
 		Test.Input.HandleScroll(FVector2D(0.0, 3.0));
