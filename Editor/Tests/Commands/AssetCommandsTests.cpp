@@ -10,7 +10,6 @@
 #include "Object/ObjectGlobals.h"
 #include "Rendering/Image.h"
 #include "Rendering/ImageFile.h"
-#include "Rendering/Material.h"
 #include "Rendering/StaticMesh.h"
 #include "Rendering/StaticMeshComponent.h"
 #include "Rendering/TestGltfFiles.h"
@@ -27,7 +26,6 @@
 #include <fstream>
 #include <initializer_list>
 #include <ios>
-#include <optional>
 #include <ostream>
 #include <string>
 #include <string_view>

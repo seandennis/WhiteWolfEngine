@@ -29,7 +29,7 @@ public:
 	 *
 	 * @param Name The argument, which the command has to have been given: a Json parameter.
 	 * @param OutError Receives the command's failure, a whole sentence that names the argument, if it is no direction.
-	 * @return False if the argument is no direction, leaving OutDirection as it was or with part of the argument.
+	 * @return False if the argument is no direction, leaving OutDirection as it was.
 	 */
 	static bool ReadDirection(
 		const FCommandArguments& Arguments, std::string_view Name, FVector& OutDirection, std::string& OutError);

@@ -819,7 +819,9 @@ namespace
 		{
 			return FPlaceable{EContentKind::Model, nullptr};
 		}
-		if (Path.Key.empty() && !FAssetManager::IsOneAsset(Path.File))
+		// The one other file of several assets that is no model is a file that the engine has built in. A file that is
+		// no kind of asset file at all is refused by the loader, which says so.
+		if (Path.Key.empty() && FAssetManager::IsBuiltInFile(Path.File))
 		{
 			OutError = std::format(
 				"\"{}\" holds several assets, and one of them is placed: give its path, as Asset.Describe lists them.",
@@ -1140,11 +1142,13 @@ void FAssetCommands::Register(FCommandRegistry& Registry)
 			"is an entity named after the file, with the model's nodes as its descendants and its meshes and "
 			"materials on their components; a mesh, of a model or one that the engine has built in, is an entity with "
 			"a WStaticMeshComponent that shows it, named after the model's file or after the shape; an environment, "
-			"an .hdr file, is an entity called \"Sky Light\" with a WSkyLightComponent that lights the scene with it. "
-			"The entity's origin goes to Location. With Normal as well, the entity rests on the surface there instead: "
-			"it is moved along Normal until the box of what it shows touches the surface at Location, with the middle "
-			"of the box over Location, as a thing put down on a floor, against a wall or below a ceiling is. Pictures, "
-			"materials and scenes are not placed.",
+			"an .hdr file, is an entity called \"Sky Light\" with a WSkyLightComponent whose Environment it is. "
+			"A scene is lit by the first of its sky lights that is visible, brighter than nothing and has an "
+			"environment: placed after one that lights the scene already, the new one changes nothing, and "
+			"Object.SetProperty gives that one the environment instead. The entity's origin goes to Location. With "
+			"Normal as well, the entity rests on the surface there instead: it is moved along Normal until the box of "
+			"what it shows touches the surface at Location, with the middle of the box over Location, as a thing put "
+			"down on a floor, against a wall or below a ceiling is. Pictures, materials and scenes are not placed.",
 			{FCommandParameter::Required("Asset",
 				 ECommandArgumentType::String,
 				 "The asset's path, as Asset.List and Asset.Describe give it: \"Models/Crate.glb\" for a whole model, "

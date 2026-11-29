@@ -4,6 +4,7 @@
 #include "Editor.h"
 #include "History/UndoHistory.h"
 #include "Json/JsonValue.h"
+#include "Math/Quat.h"
 #include "Math/Transform.h"
 #include "Math/Vector.h"
 #include "Object/ObjectGlobals.h"
@@ -22,6 +23,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/trigonometric.hpp>
 
+#include <filesystem>
 #include <format>
 #include <optional>
 #include <ostream>
@@ -188,7 +190,7 @@ TEST_SUITE("Asset commands for placing")
 		CHECK(Component->Mesh->GetAssetPath() == "Engine/Shapes#Cube");
 	}
 
-	TEST_CASE("Asset.Place puts an environment into the scene as a Sky Light that lights the scene with it")
+	TEST_CASE("Asset.Place puts an environment into the scene as a Sky Light whose environment it is")
 	{
 		FAssetCommandTest Test;
 		REQUIRE(Test.Import(Test.WriteEnvironment("Evening.hdr"), "Skies").HasSucceeded());
@@ -201,6 +203,26 @@ TEST_SUITE("Asset commands for placing")
 		REQUIRE(Light != nullptr);
 		REQUIRE(Light->Environment != nullptr);
 		CHECK(Light->Environment->GetAssetPath() == "Skies/Evening.hdr");
+	}
+
+	TEST_CASE("Asset.Place puts a second Sky Light after one that lights the scene, and leaves that one as it was")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteEnvironment("Noon.hdr")).HasSucceeded());
+		REQUIRE(Test.Import(Test.WriteEnvironment("Evening.hdr")).HasSucceeded());
+		const int64 First = Place(Test, R"({"Asset": "Noon.hdr"})").GetId();
+
+		const WEntity& Second = Place(Test, R"({"Asset": "Evening.hdr"})");
+
+		// The renderer lights the scene with the first sky light that can, which is still the one of noon.
+		const std::vector<WSkyLightComponent*> Lights = Test.Editor.GetScene().GetComponents<WSkyLightComponent>();
+		REQUIRE(Lights.size() == 2);
+		CHECK(Lights[0]->GetOwner()->GetId() == First);
+		REQUIRE(Lights[0]->Environment != nullptr);
+		CHECK(Lights[0]->Environment->GetAssetPath() == "Noon.hdr");
+		CHECK(Lights[1]->GetOwner() == &Second);
+		REQUIRE(Lights[1]->Environment != nullptr);
+		CHECK(Lights[1]->Environment->GetAssetPath() == "Evening.hdr");
 	}
 
 	TEST_CASE("Asset.Place puts the origin of what it places at Location, unturned and at its own size")
@@ -248,6 +270,16 @@ TEST_SUITE("Asset commands for placing")
 		{
 			Surface = R"("Location": [0, 0, 0], "Normal": [3, 4, 0])";
 			Expected = FVector(0.42, 0.56, 0.0);
+		}
+		SUBCASE("On a slope given by a normal so long that the square of its length is no double")
+		{
+			Surface = R"("Location": [0, 0, 0], "Normal": [1e200, 1e200, 0])";
+			Expected = FVector(0.5, 0.5, 0.0);
+		}
+		SUBCASE("Against a wall given by a normal so short that the square of its length is zero")
+		{
+			Surface = R"("Location": [1, 0, 0], "Normal": [1e-200, 0, 0])";
+			Expected = FVector(1.5, 0.0, 0.0);
 		}
 
 		// The cube of a metre that the engine has built in, whose box reaches half a metre from its origin each way.
@@ -311,28 +343,36 @@ TEST_SUITE("Asset commands for placing")
 		RoomTransform.Scale = FVector3f(2.0f);
 		Room->SetRelativeTransform(RoomTransform);
 
+		// Against the wall of the room that faces along the room's X, which its turn makes the world's -Z.
 		const WEntity& Placed = Place(Test,
 			std::format(
-				R"({{"Asset": "Engine/Shapes#Cube", "Parent": {}, "Location": [0, 0, 0], "Normal": [0, 1, 0]}})",
+				R"({{"Asset": "Engine/Shapes#Cube", "Parent": {}, "Location": [1, 0, 0], "Normal": [1, 0, 0]}})",
 				Room->GetId()));
 
 		CHECK(Placed.GetParent() == Test.Editor.GetScene().FindEntityById(Room->GetId()));
 		const FTransform& Transform = Placed.GetRelativeTransform();
-		CheckNear(Transform.Location, FVector(0.0, 0.5, 0.0));
+		CheckNear(Transform.Location, FVector(1.5, 0.0, 0.0));
 		CHECK(Transform.Rotation == FQuat(1.0f, 0.0f, 0.0f, 0.0f));
 		CHECK(Transform.Scale == FVector3f(1.0f));
-		// In the world, the room makes the cube twice as large, and so a metre above the room's floor.
-		CheckNear(Placed.GetWorldLocation(), FVector(10.0, 1.0, 0.0));
+		// In the world, the room makes the cube twice as large, and so three metres out from the room's middle. The
+		// turn is a float quaternion, which leaves a part in some millions of that.
+		const FVector World = Placed.GetWorldLocation();
+		CHECK(World.x == doctest::Approx(10.0).epsilon(1.0e-6));
+		CHECK(World.y == doctest::Approx(0.0).epsilon(1.0e-6));
+		CHECK(World.z == doctest::Approx(-3.0).epsilon(1.0e-6));
 	}
 
 	TEST_CASE("Asset.Place far from the origin of the world puts things exactly where it is told")
 	{
 		FAssetCommandTest Test;
 
-		const WEntity& Placed =
-			Place(Test, R"({"Asset": "Engine/Shapes#Cube", "Location": [1e10, 0, -1e10], "Normal": [0, 1, 0]})");
+		// Ten million kilometres out, single precision counts in steps of a kilometre and double precision in steps of
+		// two millionths of a millimetre: the quarter metre of the place, and the half metre that the cube rests by,
+		// would be lost in the one and are kept in the other.
+		const WEntity& Placed = Place(Test,
+			R"({"Asset": "Engine/Shapes#Cube", "Location": [10000000000.25, 0, -10000000000.25], "Normal": [1, 0, 0]})");
 
-		CHECK(Placed.GetRelativeTransform().Location == FVector(1.0e10, 0.5, -1.0e10));
+		CHECK(Placed.GetRelativeTransform().Location == FVector(1.0e10 + 0.75, 0.0, -1.0e10 - 0.25));
 	}
 
 	TEST_CASE("Asset.Place is one step, which one undo takes back, for a model, a mesh and an environment alike")
@@ -386,7 +426,7 @@ TEST_SUITE("Asset commands for placing")
 		REQUIRE(Test.Import(Test.WriteMaterial("Red.wwmaterial")).HasSucceeded());
 		std::string ArgumentText;
 		std::string ExpectedError;
-		// Of a failure to read a file, the sentence is known as far as the reason, which is the importer's own.
+		// Of the failure to read a model, the sentence is known as far as the reason, which is the importer's own.
 		bool bIsWholeSentence = true;
 
 		SUBCASE("A picture")
@@ -431,11 +471,22 @@ TEST_SUITE("Asset commands for placing")
 			ExpectedError = "\"Engine/Shapes\" holds several assets, and one of them is placed: give its path, as "
 							"Asset.Describe lists them.";
 		}
+		SUBCASE("A file of the project's that is no asset file, without a key")
+		{
+			// The buffer that the model keeps its data in.
+			ArgumentText = R"({"Asset": "Square.bin"})";
+			ExpectedError = "The asset could not be loaded: \"Square.bin\" is not a kind of file that holds assets.";
+		}
+		SUBCASE("A name of no asset file that the project does not have")
+		{
+			ArgumentText = R"({"Asset": "Notes.txt"})";
+			ExpectedError = "The asset could not be loaded: \"Notes.txt\" is not a kind of file that holds assets.";
+		}
 		SUBCASE("A mesh that the model does not have")
 		{
 			ArgumentText = R"({"Asset": "Square.gltf#Meshes/7/Primitives/0"})";
-			ExpectedError = "The asset could not be loaded: ";
-			bIsWholeSentence = false;
+			ExpectedError =
+				"The asset could not be loaded: the file \"Square.gltf\" has no asset \"Meshes/7/Primitives/0\".";
 		}
 		SUBCASE("A model that the project does not have")
 		{
@@ -483,11 +534,6 @@ TEST_SUITE("Asset commands for placing")
 		SUBCASE("A Normal that is a word")
 		{
 			ArgumentText = R"({"Asset": "Square.gltf", "Location": [0, 0, 0], "Normal": "up"})";
-			ExpectedError = "Normal must be a direction: three finite numbers that are not all zero, as [x, y, z].";
-		}
-		SUBCASE("A Normal so long that its length is no number")
-		{
-			ArgumentText = R"({"Asset": "Square.gltf", "Location": [0, 0, 0], "Normal": [1e308, 1e308, 0]})";
 			ExpectedError = "Normal must be a direction: three finite numbers that are not all zero, as [x, y, z].";
 		}
 		// What the imports loaded to say which assets the files are is let go of.

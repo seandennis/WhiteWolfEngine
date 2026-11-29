@@ -5,6 +5,7 @@
 
 #include <glm/geometric.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 
@@ -36,15 +37,18 @@ bool FCommandVectors::ReadDirection(
 	std::string Reason;
 	FVector Direction(0.0);
 	const bool bIsVector = TPropertyValueTraits<FVector>::FromJson(Arguments.GetJson(Name), Direction, Reason);
-	// The length too has to be a finite number above zero: of coordinates near the largest doubles, it overflows.
-	const double Length = bIsVector && IsFinite(Direction) ? glm::length(Direction) : 0.0;
-	const bool bIsDirection = std::isfinite(Length) && Length > 0.0;
-	if (!bIsDirection)
+	const double Largest = bIsVector && IsFinite(Direction)
+		? std::max({std::abs(Direction.x), std::abs(Direction.y), std::abs(Direction.z)})
+		: 0.0;
+	if (Largest <= 0.0)
 	{
 		OutError =
 			std::format("{} must be a direction: three finite numbers that are not all zero, as [x, y, z].", Name);
 		return false;
 	}
-	OutDirection = Direction / Length;
+	// Divided by its largest coordinate first, the vector is from one to the root of three long, so that its length
+	// neither overflows nor underflows, whatever length the direction was given with.
+	const FVector Scaled = Direction / Largest;
+	OutDirection = Scaled / glm::length(Scaled);
 	return true;
 }
