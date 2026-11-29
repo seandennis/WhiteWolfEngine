@@ -249,4 +249,24 @@ TEST_SUITE("FGltfImporter in the content directory")
 		CHECK(Files.empty());
 		CHECK(Error.ends_with("Square.gltf' refers to a file whose name, \"Paint\xEF\xBF\xBD.png\", is not UTF-8"));
 	}
+
+	TEST_CASE("GetExternalFiles reads the escapes of JSON in an address before those such as %20")
+	{
+		const FScopedTempDirectory Directory;
+		const FTestGltfBuffer Buffer = MakeTestSquareBuffer();
+		WriteTestGltfFile(Directory.GetPath() / "Data" / "Square.bin",
+			std::string_view(reinterpret_cast<const char*>(Buffer.Bytes.data()), Buffer.Bytes.size()));
+		FTestGltf Gltf;
+		// An escape of JSON can write the % of another escape, which is read after it.
+		Gltf.More = R"("images": [{"uri": "Textures\/Gr\u00fcn%20Leaf.png"}, {"uri": "Rust\u002520Red.jpg"}], )";
+		WriteTestGltfFile(
+			Directory.GetPath() / "Square.gltf", Gltf.Build(R"({"byteLength": 140, "uri": "Data\/Sq\u0075are.bin"})"));
+		std::vector<std::string> Files;
+		std::string Error;
+
+		INFO("Error: ", Error);
+		REQUIRE(FGltfImporter::GetExternalFiles(Directory.GetPath() / "Square.gltf", Files, Error));
+
+		CHECK(Files == std::vector<std::string>{"Data/Square.bin", "Textures/Gr\xC3\xBCn Leaf.png", "Rust Red.jpg"});
+	}
 }

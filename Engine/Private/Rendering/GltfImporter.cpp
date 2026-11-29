@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstddef>
 #include <format>
 #include <map>
@@ -37,6 +38,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
@@ -121,6 +123,107 @@ namespace
 		std::string FileName(Address);
 		FileName.resize(cgltf_decode_uri(FileName.data()));
 		return FileName;
+	}
+
+	/** Returns the character that a JSON escape of one letter stands for: a new line for n, and so on. */
+	char DecodeShortEscape(char Escape)
+	{
+		switch (Escape)
+		{
+			case 'b':
+				return '\b';
+			case 'f':
+				return '\f';
+			case 'n':
+				return '\n';
+			case 'r':
+				return '\r';
+			case 't':
+				return '\t';
+			default:
+				// A quote, a backslash and a slash stand for themselves. JSON has no other escape, which cgltf refuses.
+				return Escape;
+		}
+	}
+
+	/**
+	 * Reads the four hexadecimal digits of a \u escape at a place in text, and moves the place past them.
+	 *
+	 * @return Their value, or nothing, with the place left where it was, where there are not four.
+	 */
+	std::optional<char32_t> ReadHexQuad(std::string_view Text, std::size_t& Index)
+	{
+		constexpr std::size_t DigitCount = 4;
+		if (Text.size() - Index < DigitCount)
+		{
+			return std::nullopt;
+		}
+		uint32 Value = 0;
+		const char* const First = Text.data() + Index;
+		const std::from_chars_result Result = std::from_chars(First, First + DigitCount, Value, 16);
+		if (Result.ec != std::errc() || Result.ptr != First + DigitCount)
+		{
+			return std::nullopt;
+		}
+		Index += DigitCount;
+		return static_cast<char32_t>(Value);
+	}
+
+	/**
+	 * Reads the escapes of a string of a glTF file in place. cgltf leaves the strings of the file's JSON text as they
+	 * are written there: a quote as \", a slash as \/, a letter such as ü as a \u escape. A surrogate pair, written as
+	 * two \u escapes, is one character; half of a pair without the other half, which is no character, and U+0000,
+	 * which would end the string where cgltf keeps it, become the replacement character. Bytes that are not UTF-8 are
+	 * left as they are, for whoever uses the string to mend or refuse. What the escapes stand for is never longer than
+	 * they are, so it fits where they were.
+	 */
+	void DecodeJsonEscapes(char* Text)
+	{
+		if (Text == nullptr)
+		{
+			return;
+		}
+		const std::string_view Escaped(Text);
+		std::string Decoded;
+		Decoded.reserve(Escaped.size());
+		for (std::size_t Index = 0; Index < Escaped.size();)
+		{
+			const char Character = Escaped[Index];
+			++Index;
+			if (Character != '\\' || Index == Escaped.size())
+			{
+				Decoded.push_back(Character);
+				continue;
+			}
+			const char Escape = Escaped[Index];
+			++Index;
+			const std::optional<char32_t> Unit = Escape == 'u' ? ReadHexQuad(Escaped, Index) : std::nullopt;
+			if (!Unit.has_value())
+			{
+				Decoded.push_back(DecodeShortEscape(Escape));
+				continue;
+			}
+
+			// A high half of a pair followed by the escape of a low half is one character.
+			char32_t Value = *Unit;
+			const bool bIsHighHalf = Value >= 0xD800 && Value <= 0xDBFF;
+			if (bIsHighHalf && Escaped.substr(Index).starts_with("\\u"))
+			{
+				std::size_t AfterLowHalf = Index + 2;
+				const std::optional<char32_t> LowHalf = ReadHexQuad(Escaped, AfterLowHalf);
+				if (LowHalf.has_value() && *LowHalf >= 0xDC00 && *LowHalf <= 0xDFFF)
+				{
+					Value = static_cast<char32_t>(0x10000 + ((Value - 0xD800) << 10) + (*LowHalf - 0xDC00));
+					Index = AfterLowHalf;
+				}
+			}
+			const bool bIsText = Value != U'\0' && FUtf8::IsCharacter(Value);
+			FUtf8::AppendCharacter(Decoded, bIsText ? Value : FUtf8::ReplacementCharacter);
+		}
+
+		WW_CHECKF(Decoded.size() <= Escaped.size(), "the escapes of \"{}\" stand for more than they are", Escaped);
+		std::ranges::copy(Decoded, Text);
+		Text[Decoded.size()] = '\0';
 	}
 
 	std::string_view DescribeResult(cgltf_result Result)
@@ -899,6 +1002,30 @@ namespace
 					Extension);
 				return false;
 			}
+		}
+
+		// cgltf leaves the strings of the JSON text with their escapes. Those that an import reads are read here: the
+		// addresses of the buffers before cgltf loads the buffers from them.
+		cgltf_data& Data = *OutParsed.Data;
+		for (cgltf_size Index = 0; Index < Data.buffers_count; ++Index)
+		{
+			DecodeJsonEscapes(Data.buffers[Index].uri);
+		}
+		for (cgltf_size Index = 0; Index < Data.images_count; ++Index)
+		{
+			DecodeJsonEscapes(Data.images[Index].uri);
+		}
+		for (cgltf_size Index = 0; Index < Data.nodes_count; ++Index)
+		{
+			DecodeJsonEscapes(Data.nodes[Index].name);
+		}
+		for (cgltf_size Index = 0; Index < Data.meshes_count; ++Index)
+		{
+			DecodeJsonEscapes(Data.meshes[Index].name);
+		}
+		for (cgltf_size Index = 0; Index < Data.materials_count; ++Index)
+		{
+			DecodeJsonEscapes(Data.materials[Index].name);
 		}
 
 		Result = cgltf_load_buffers(&Options, OutParsed.Data.get(), PathText.c_str());

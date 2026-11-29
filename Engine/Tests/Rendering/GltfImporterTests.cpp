@@ -625,6 +625,96 @@ TEST_SUITE("FGltfImporter")
 			"is not UTF-8");
 	}
 
+	TEST_CASE("Names written with the escapes of JSON are read with them")
+	{
+		FGltfImportTest Test;
+		FTestGltf Gltf;
+		Gltf.Scenes = R"([{"nodes": [0, 1, 2, 3, 4]}])";
+		Gltf.Nodes = R"([{"name": "Schl\u00fcssel", "mesh": 0}, {"name": "Wolf \ud83d\udc3a"},
+			{"name": "Say \"Hi\" \\ \/ \b\f\n\r\t."}, {"name": "Half \ud83d alone \udc3a, \ud83d\u0041"},
+			{"name": "Null\u0000end"}])";
+		// A mesh whose first part is lines, which a warning names the mesh for, and whose second part has a material
+		// that a warning names, being double-sided.
+		Gltf.Meshes = R"([{"name": "M\u00e9sh", "primitives": [
+			{"attributes": {"POSITION": 0}, "indices": 3, "mode": 1},
+			{"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 3, "material": 0}]}])";
+		Gltf.Materials = R"([{"name": "Br\u00e8que", "doubleSided": true}])";
+
+		const WEntity* const Root = Test.Import("Escapes.gltf", Gltf.BuildWithEmbeddedBuffer(MakeTestSquareBuffer()));
+
+		INFO("Error: ", Test.Error);
+		REQUIRE(Root != nullptr);
+		REQUIRE(Root->GetChildren().size() == 5);
+		CHECK(Root->GetChildren()[0]->GetName() == "Schl\xC3\xBCssel");
+		CHECK(Root->GetChildren()[1]->GetName() == "Wolf \xF0\x9F\x90\xBA");
+		CHECK(Root->GetChildren()[2]->GetName() == "Say \"Hi\" \\ / \b\f\n\r\t.");
+		CHECK(Root->GetChildren()[3]->GetName() ==
+			"Half \xEF\xBF\xBD alone \xEF\xBF\xBD, \xEF\xBF\xBD"
+			"A");
+		CHECK(Root->GetChildren()[4]->GetName() ==
+			"Null\xEF\xBF\xBD"
+			"end");
+		REQUIRE(Test.Warnings.size() == 2);
+		CHECK(Test.Warnings[0].starts_with("a part of mesh 'M\xC3\xA9sh' is not imported"));
+		CHECK(Test.Warnings[1] ==
+			"material 'Br\xC3\xA8que' is double-sided, which is not supported; only its front is drawn");
+	}
+
+	TEST_CASE("A buffer and a picture beside the file are found where their addresses are written with escapes of JSON")
+	{
+		FGltfImportTest Test;
+		WriteTestGltfFile(Test.TempDirectory.GetPath() / "Data" / "Square.bin", AsText(MakeTestSquareBuffer().Bytes));
+		WriteTestGltfFile(Test.TempDirectory.GetPath() / "Textures" / std::filesystem::path(u8"Gr\u00FCn.png"),
+			AsText(MakeTestPng()));
+		FTestGltf Gltf;
+		Gltf.Materials = R"([{"name": "Paint", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}])";
+		Gltf.More = R"("images": [{"uri": "Textures\/Gr\u00fcn.png"}], "textures": [{"source": 0}], )";
+
+		const WEntity* const Node =
+			Test.ImportSingleNode("Escaped.gltf", Gltf.Build(R"({"byteLength": 140, "uri": "Data\/Sq\u0075are.bin"})"));
+
+		const WMaterial* const Material = GetOnlyMeshComponent(*Node)->Material.Get();
+		REQUIRE(Material != nullptr);
+		REQUIRE(Material->BaseColorTexture != nullptr);
+		CHECK(Material->BaseColorTexture->GetImage().GetPixel(15, 0) == Green);
+		CHECK(Test.Warnings.empty());
+	}
+
+	TEST_CASE("A buffer and a picture written into the file as base64 text are read where its slashes are escaped")
+	{
+		// JSON lets a slash be written as \/, which base64 text has among its letters.
+		const auto EscapeSlashes = [](const std::string& Text)
+		{
+			std::string Escaped;
+			for (const char Character : Text)
+			{
+				Escaped += Character == '/' ? std::string("\\/") : std::string(1, Character);
+			}
+			return Escaped;
+		};
+		const FTestGltfBuffer Buffer = MakeTestSquareBuffer();
+		const std::string BufferAddress = MakeTestDataUri(Buffer.Bytes);
+		const std::string PictureAddress = MakeTestDataUri(MakeTestPng(), "image/png");
+		// Each has a slash in its base64 text, after the comma, and not only in the type of its data.
+		REQUIRE(BufferAddress.find('/', BufferAddress.find(',')) != std::string::npos);
+		REQUIRE(PictureAddress.find('/', PictureAddress.find(',')) != std::string::npos);
+		FGltfImportTest Test;
+		FTestGltf Gltf;
+		Gltf.Materials = R"([{"name": "Paint", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}])";
+		Gltf.More =
+			"\"images\": [{\"uri\": \"" + EscapeSlashes(PictureAddress) + "\"}], \"textures\": [{\"source\": 0}], ";
+
+		const WEntity* const Node = Test.ImportSingleNode(
+			"Embedded.gltf", Gltf.Build("{\"byteLength\": 140, \"uri\": \"" + EscapeSlashes(BufferAddress) + "\"}"));
+
+		CHECK(GetOnlyMeshComponent(*Node)->Mesh->GetTriangleCount() == 2);
+		const WMaterial* const Material = GetOnlyMeshComponent(*Node)->Material.Get();
+		REQUIRE(Material != nullptr);
+		REQUIRE(Material->BaseColorTexture != nullptr);
+		CHECK(Material->BaseColorTexture->GetImage().GetPixel(15, 0) == Green);
+		CHECK(Test.Warnings.empty());
+	}
+
 	TEST_CASE("Lights arrive with glTF's colours, intensities and ranges")
 	{
 		FGltfImportTest Test;
