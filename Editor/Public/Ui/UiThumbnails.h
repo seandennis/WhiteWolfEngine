@@ -30,14 +30,15 @@ class WTexture;
  * another program has written to the file since: its picture is what the editor has of it, as the viewport shows it.
  * The same holds for a model whose whole file is asked for, which is drawn from what is loaded of it, and for a key of
  * a picture whose other key is loaded, which is drawn of the pixels read for that
- * (FAssetPictures::FindPackageDrawnFrom). For one that is not loaded, it is the file as the tile says it is. And for an
+ * (FAssetPictures::FindPackageDrawnFrom). For any other asset, it is the file as the tile says it is. And for an
  * asset that the editor keeps changed, it is also the editor's changes (FEditedAssets::GetRevision), taken as they were
  * for as long as a step of the history is open: what is changed over many frames is drawn once, when it is done.
  *
- * Drawing reads an asset that is not loaded from its file as it is then, which may be later than the tile knew of: it
- * loads the asset, or reads a picture or an environment without loading it (FAssetPictures). A picture so drawn is of
- * both states, the one it was asked for and the one it was drawn from, and is drawn again for neither: the asset has
- * the second while what drawing loaded stays loaded, and the tile asks with it once the content is read again.
+ * Drawing reads an asset that is drawn from no package from its file as it is then, which may be later than the tile
+ * knew of: it loads the asset, or reads a picture or an environment without loading it (FAssetPictures). A picture so
+ * drawn is of both states, the one it was asked for and the one it was drawn from, and is drawn again for neither:
+ * the asset has the second while what drawing loaded stays loaded, and the tile asks with it once the content is read
+ * again. A key of a picture whose other key is loaded is drawn of that texture's pixels, which reads nothing.
  *
  * Pictures are kept while they are not asked for, as the user may come back to them. Once all of them together have
  * more than a number of pixels, those that were not asked for in the frame that ended are given up, the ones asked for
@@ -64,7 +65,9 @@ public:
 
 		/**
 		 * The stamp of the asset's file as the content was last read: of the model's file for an asset of a model, and
-		 * empty for what the engine has built in. What the picture is drawn from while the asset is not loaded.
+		 * empty for what the engine has built in. What the picture is drawn from while
+		 * FAssetPictures::FindPackageDrawnFrom names no package for the asset; while it names one, the package's stamp
+		 * is what counts.
 		 */
 		FFileStamp FileStamp{};
 
@@ -135,8 +138,8 @@ private:
 		std::string AssetPath;
 
 		/**
-		 * The file that the picture is drawn from: as it was read or last written by the editor for an asset that is
-		 * loaded, as the tile says it is for another.
+		 * The file that the picture is drawn from: as the package that FAssetPictures::FindPackageDrawnFrom names has
+		 * it, as it was read or last written by the editor, while there is one, and as the tile says it is otherwise.
 		 */
 		FFileStamp FileStamp{};
 

@@ -492,6 +492,31 @@ TEST_SUITE("FUiThumbnails")
 		CHECK(GetOnlyColor(*After) == Blue);
 	}
 
+	TEST_CASE(
+		"A picture whose package holds no texture, as after a key failed to load, is of its file as the tile says")
+	{
+		FAssetCommandTest Test;
+		WriteContentPicture(Test, "Paint.png", Red);
+		std::string Error;
+		CHECK(FAssetManager::Load("Paint.png#Other", Error) == nullptr);
+		const WAssetPackage* const Package = FAssetManager::FindLoadedPackage("Paint.png");
+		REQUIRE(Package != nullptr);
+		REQUIRE(Package->GetAssets().empty());
+		FUiThumbnails Thumbnails;
+		const FUiThumbnails::FRequest Request = MakeRequest(Test, "Paint.png");
+
+		RunFrame(Thumbnails, Test.Editor, {Request});
+		const WTexture* const Drawn = RunFrame(Thumbnails, Test.Editor, {Request})[0].Texture;
+
+		REQUIRE(Drawn != nullptr);
+		CHECK(GetOnlyColor(*Drawn) == Red);
+		for (int32 Frame = 0; Frame < 3; ++Frame)
+		{
+			CHECK(RunFrame(Thumbnails, Test.Editor, {Request}).front().Texture == Drawn);
+			CHECK_FALSE(Thumbnails.GetProgress().has_value());
+		}
+	}
+
 	TEST_CASE("An asset loaded only to be drawn is drawn once, also from a file written after the tile looked at it")
 	{
 		FAssetCommandTest Test;

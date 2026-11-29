@@ -1,4 +1,5 @@
 #include "Assets/AssetManager.h"
+#include "Assets/AssetPackage.h"
 #include "Commands/CommandResult.h"
 #include "Commands/TestAssetCommands.h"
 #include "Core/FileHelper.h"
@@ -232,6 +233,35 @@ TEST_SUITE("Asset commands capture")
 		// Loaded, the colour texture is of those pixels, and so is its picture.
 		LoadOrFail("Bumps.png");
 		CHECK(IsAll(CapturePicture(Test, "Bumps.png", 2), FColor(255, 0, 0, 255)));
+	}
+
+	TEST_CASE("A picture whose package holds no texture, as after a key failed to load, is read from its file")
+	{
+		FAssetCommandTest Test;
+		std::string Error;
+		SUBCASE("A key that a picture does not have")
+		{
+			WriteContentPicture(Test, "Wood.png", FImage(2, 2, FColor(255, 0, 0, 255)));
+			CHECK(FAssetManager::Load("Wood.png#Other", Error) == nullptr);
+			const WAssetPackage* const Package = FAssetManager::FindLoadedPackage("Wood.png");
+			REQUIRE(Package != nullptr);
+			REQUIRE(Package->GetAssets().empty());
+
+			CHECK(IsAll(CapturePicture(Test, "Wood.png", 2), FColor(255, 0, 0, 255)));
+			CHECK(FAssetManager::FindLoaded("Wood.png") == nullptr);
+		}
+		SUBCASE("A file that is no picture")
+		{
+			REQUIRE(FFileHelper::SaveStringToFile("not a picture", Test.GetContentDirectory() / "Broken.png", Error));
+			CHECK(FAssetManager::Load("Broken.png#Linear", Error) == nullptr);
+			const WAssetPackage* const Package = FAssetManager::FindLoadedPackage("Broken.png");
+			REQUIRE(Package != nullptr);
+			REQUIRE(Package->GetAssets().empty());
+
+			const FCommandResult Result = Test.Execute("Asset.Capture", R"({"Asset": "Broken.png", "Size": 2})");
+			CHECK_FALSE(Result.HasSucceeded());
+			CHECK(Result.GetError().starts_with("The asset could not be loaded: "));
+		}
 	}
 
 	TEST_CASE("A larger picture is made smaller to fit, its colours averaged as light, and a data texture's as stored")

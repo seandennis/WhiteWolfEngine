@@ -130,8 +130,8 @@ FUiThumbnails::FKey FUiThumbnails::MakeKey(const FEditor& Editor, const FRequest
 	Key.AssetPath = Request.AssetPath;
 	Key.Size = Request.Size;
 
-	// What FAssetPictures draws an asset from: the asset as it is loaded, whatever its file has become since, or
-	// else the file.
+	// What FAssetPictures draws an asset from: the package that FindPackageDrawnFrom names, whatever its file has
+	// become since, or else the file.
 	Key.FileStamp = FindLoadedStamp(Request.AssetPath).value_or(Request.FileStamp);
 
 	// What is changed over many frames is drawn once, when it is done.
@@ -183,9 +183,10 @@ void FUiThumbnails::MakeNext(FEditor& Editor)
 
 	const FKey Key = Next->WantedKey;
 	++MadeCount;
-	// Drawing reads an asset that is not loaded from its file as it is now, which the tile may not have known of: it
-	// loads it, or reads a picture or an environment without loading it. The stamp is taken before the file is read,
-	// so that a file that another program writes meanwhile is drawn again.
+	// Drawing reads an asset that is drawn from no package from its file as it is now, which the tile may not have
+	// known of: it loads it, or reads a picture or an environment without loading it. The stamp is taken before the
+	// file is read, so that a file that another program writes meanwhile is drawn again; the stamp of a package that
+	// the asset is drawn from comes first below.
 	const FFileStamp StampBeforeDrawing = ReadFileStamp(Key.AssetPath);
 	FImage Image;
 	std::string Error;
