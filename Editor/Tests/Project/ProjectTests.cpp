@@ -7,6 +7,8 @@
 #include <doctest/doctest.h>
 
 #include <filesystem>
+#include <format>
+#include <initializer_list>
 #include <optional>
 #include <ostream>
 #include <string>
@@ -105,6 +107,25 @@ TEST_SUITE("FProject")
 
 		CHECK(Error.find("cannot be the name of a project") != std::string::npos);
 		CHECK_FALSE(std::filesystem::exists(ProjectDirectory));
+	}
+
+	TEST_CASE("Create refuses a name that Windows takes for a device, on every system, and creates nothing")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path ProjectDirectory = Directory.GetPath() / "Game";
+
+		for (const char* const Name : {"aux", "NUL", "Com1"})
+		{
+			CAPTURE(Name);
+			std::string Error;
+			CHECK_FALSE(FProject::Create(ProjectDirectory, Name, Error).has_value());
+			CHECK(Error.starts_with(std::format("\"{}\" cannot be the name of a project: it is the device ", Name)));
+			CHECK_FALSE(std::filesystem::exists(ProjectDirectory));
+		}
+
+		// A name that only begins like a device's is a name like any other.
+		std::string Error;
+		CHECK(FProject::Create(ProjectDirectory, "Auxiliary", Error).has_value());
 	}
 
 	TEST_CASE("Create refuses a directory that it cannot use")

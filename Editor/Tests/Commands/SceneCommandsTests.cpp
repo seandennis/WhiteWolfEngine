@@ -184,6 +184,31 @@ TEST_SUITE("Scene commands")
 		CHECK(Editor.GetScenePath() == GoodPath);
 	}
 
+	TEST_CASE("Scene.Save makes no file or folder under a name that Windows takes for a device")
+	{
+		const FScopedEditorTest EditorTest;
+		const FScopedTempDirectory Directory;
+		FEditor Editor;
+		REQUIRE(Editor.GetScene().CreateEntity("Player") != nullptr);
+		std::filesystem::path Path;
+		SUBCASE("The file")
+		{
+			Path = Directory.GetPath() / "Levels" / "aux.wwscene";
+		}
+		SUBCASE("A folder that it would make")
+		{
+			Path = Directory.GetPath() / "Levels" / "COM1" / "Level.wwscene";
+		}
+
+		const FCommandResult Result = Editor.ExecuteCommand("Scene.Save", MakePathArguments(Path));
+
+		CHECK_FALSE(Result.HasSucceeded());
+		CHECK(Result.GetError().starts_with("The scene was not saved: cannot write '"));
+		CHECK(Result.GetError().find("to Windows, which keeps no file or folder under it") != std::string::npos);
+		CHECK_FALSE(std::filesystem::exists(Directory.GetPath() / "Levels"));
+		CHECK(Editor.GetScenePath().empty());
+	}
+
 	TEST_CASE("Scene.Open replaces the scene with the one in a file")
 	{
 		const FScopedEditorTest EditorTest;

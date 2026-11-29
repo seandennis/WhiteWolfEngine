@@ -202,6 +202,19 @@ TEST_SUITE("Asset commands for folders")
 			Path = "Models /Props";
 			Expected = "The folder was not made: the name \"Models \" ends in a space, which Windows does not keep.";
 		}
+		SUBCASE("A name that Windows takes for a device, which it says is there in every folder")
+		{
+			Path = "NUL";
+			Expected = "The folder was not made: the name \"NUL\" is the device NUL to Windows, which keeps no file or "
+					   "folder under it.";
+		}
+		SUBCASE("A device's name with something after a period, below a folder that is not there")
+		{
+			Path = "Stuff/aux.props";
+			Expected =
+				"The folder was not made: the name \"aux.props\" is the device AUX to Windows, which keeps no file "
+				"or folder under it.";
+		}
 		SUBCASE("A file where the folder would be")
 		{
 			Path = "Textures/Wood.png";
@@ -290,6 +303,23 @@ TEST_SUITE("Asset commands for folders")
 			"The file was not imported: the content directory has no folder "
 			"\"Models/Textures\", only one whose name is spelt differently.");
 		CHECK(ListContent(Test) == ContentBefore);
+	}
+
+	TEST_CASE("Asset.Import refuses a folder whose name Windows takes for a device, and makes nothing")
+	{
+		FAssetCommandTest Test;
+		const std::filesystem::path Picture = Test.WritePicture("Wood.png");
+
+		const FCommandResult AtTheTop = Test.Import(Picture, "AUX");
+		const FCommandResult Below = Test.Import(Picture, "Textures/lpt1");
+
+		CHECK(AtTheTop.GetError() ==
+			"The file was not imported: the name \"AUX\" is the device AUX to Windows, which keeps no file or folder "
+			"under it.");
+		CHECK(Below.GetError() ==
+			"The file was not imported: the name \"lpt1\" is the device LPT1 to Windows, which keeps no file or folder "
+			"under it.");
+		CHECK(ListContent(Test).empty());
 	}
 
 	TEST_CASE("Asset.CreateFolder needs a project, is no step of the history, and can be given during a game")

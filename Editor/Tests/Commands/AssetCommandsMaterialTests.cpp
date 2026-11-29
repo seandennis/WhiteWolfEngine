@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <initializer_list>
 #include <ostream>
 #include <string>
@@ -239,6 +240,18 @@ TEST_SUITE("Asset commands for materials")
 		{
 			Path = "New/Sub /Brick.wwmaterial";
 			Expected = "The material was not created: the name \"Sub \" ends in a space, which Windows does not keep.";
+		}
+		SUBCASE("A name that Windows takes for a device")
+		{
+			Path = "Materials/con.wwmaterial";
+			Expected = "The material was not created: the name \"con.wwmaterial\" is the device CON to Windows, which "
+					   "keeps no file or folder under it.";
+		}
+		SUBCASE("A folder with the name of a device")
+		{
+			Path = "COM1/Brick.wwmaterial";
+			Expected = "The material was not created: the name \"COM1\" is the device COM1 to Windows, which keeps no "
+					   "file or folder under it.";
 		}
 		SUBCASE("A file that is there")
 		{
@@ -798,6 +811,36 @@ TEST_SUITE("Asset commands for materials")
 			"The material \"Materials/Brick.wwmaterial\" was not saved: cannot replace '"));
 		CHECK(IsUnsaved(Test, "Materials/Brick.wwmaterial"));
 		CHECK(GetPropertyValue(Test, "Materials/Brick.wwmaterial", "Metallic") == FJsonValue(1.0));
+	}
+
+	TEST_CASE("A material file whose name Windows takes for a device is saved in place where the system keeps it")
+	{
+		FAssetCommandTest Test;
+		const std::filesystem::path File = Test.GetContentDirectory() / "Materials" / "NUL.wwmaterial";
+		std::filesystem::create_directories(File.parent_path());
+		{
+			// Windows 10 writes this to its null device and makes no file; Windows 11 and other systems make one.
+			std::ofstream Stream(File, std::ios::out | std::ios::binary);
+			Stream << R"({"Format": "WhiteWolfMaterial", "Version": 1, "Properties": {}})";
+		}
+		std::error_code ErrorCode;
+		if (!std::filesystem::is_regular_file(File, ErrorCode))
+		{
+			// There is no such file, and no material to change.
+			CHECK_FALSE(SetProperty(Test, "Materials/NUL.wwmaterial", "Metallic", "1.0").HasSucceeded());
+			return;
+		}
+
+		// Whoever made it named it: it is changed and written like any other, so that a scene that uses it keeps it.
+		REQUIRE(SetProperty(Test, "Materials/NUL.wwmaterial", "Metallic", "1.0").HasSucceeded());
+		const FCommandResult Saved = Save(Test, "Materials/NUL.wwmaterial");
+
+		INFO("Error: ", Saved.GetError());
+		REQUIRE(Saved.HasSucceeded());
+		CHECK(WriteTestJson(Saved.GetValue()) == R"({"Path":"Materials/NUL.wwmaterial","Written":true})");
+		CHECK_FALSE(IsUnsaved(Test, "Materials/NUL.wwmaterial"));
+		CHECK(ReadContentFile(Test, "Materials/NUL.wwmaterial").find("\"Metallic\": 1.0") != std::string::npos);
+		CHECK_FALSE(std::filesystem::exists(File.parent_path() / "NUL.wwmaterial.tmp", ErrorCode));
 	}
 
 	TEST_CASE("An agent makes a red metal, gives it to a cube, saves both, and another editor finds them so")

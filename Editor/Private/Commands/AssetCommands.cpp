@@ -284,6 +284,14 @@ namespace
 			DestinationFiles.push_back(DestinationFolder + Relative->File);
 		}
 
+		// Nothing is made under a name that Windows takes for a device, of which it would say that it is there (D-098).
+		for (const FCopy& Copy : Copies)
+		{
+			if (!FFileHelper::IsFreeOfDeviceNames(Copy.To, Error))
+			{
+				return FCommandResult::Failure(std::format("The file was not imported: {}.", Error));
+			}
+		}
 		for (const FCopy& Copy : Copies)
 		{
 			if (std::filesystem::exists(Copy.To, ErrorCode))
@@ -431,13 +439,18 @@ namespace
 				FMaterialSerializer::FileExtension,
 				Text));
 		}
+		// Nothing is made under a name that Windows takes for a device, of which it would say that it is there (D-098).
+		const std::filesystem::path FilePath = FAssetManager::GetPathOfAssetFile(Path->File);
+		if (!FFileHelper::IsFreeOfDeviceNames(FilePath, Error))
+		{
+			return Refuse(Error);
+		}
 		// A folder that the project spells otherwise is the same folder where capitals are not told apart, and a
 		// material file is loaded only under the name that its directory gives it: the path would not load.
 		if (!FAssetManager::HasFileSystemSpelling(Path->File, Error))
 		{
 			return Refuse(Error);
 		}
-		const std::filesystem::path FilePath = FAssetManager::GetPathOfAssetFile(Path->File);
 		std::error_code ErrorCode;
 		if (std::filesystem::exists(FilePath, ErrorCode))
 		{
@@ -497,6 +510,12 @@ namespace
 									  "could be named by an asset path",
 				Text));
 		}
+		// Nothing is made under a name that Windows takes for a device, of which it would say that it is there (D-098).
+		const std::filesystem::path Folder = FAssetManager::GetPathOfAssetFile(Path->File);
+		if (!FFileHelper::IsFreeOfDeviceNames(Folder, Error))
+		{
+			return Refuse(Error);
+		}
 		// A folder that the project spells otherwise is the same folder where capitals are not told apart, and what
 		// is in it would be listed under another name than the one it was put there under.
 		if (!FAssetManager::HasFileSystemSpelling(Path->File, Error))
@@ -505,7 +524,6 @@ namespace
 		}
 
 		// What is there of the path, from the top down: a file in the way of a folder, or the folder itself.
-		const std::filesystem::path Folder = FAssetManager::GetPathOfAssetFile(Path->File);
 		std::filesystem::path Part = FAssetManager::GetContentDirectory();
 		std::string PartText;
 		for (const std::filesystem::path& Name : FFileHelper::PathFromUtf8(Path->File))

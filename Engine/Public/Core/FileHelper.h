@@ -3,6 +3,7 @@
 #include "Core/CoreTypes.h"
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -26,7 +27,9 @@ public:
 	 *
 	 * The text is written to a temporary file beside the target, which then replaces the target in one step. A
 	 * failure, or a crash part-way through, therefore leaves an existing file as it was instead of half-written. A
-	 * failure also takes away the folders that the call made for the file.
+	 * failure also takes away the folders that the call made for the file. Nothing is written, and no folder made,
+	 * where the file or a folder that would be made has a name that Windows takes for a device
+	 * (IsFreeOfDeviceNames), on every system.
 	 *
 	 * @param OutError Receives the reason on failure, including the path.
 	 * @return True if the file now holds Text.
@@ -49,6 +52,32 @@ public:
 	 * @param Second UTF-8 text.
 	 */
 	ENGINE_API static bool IsSameNameIgnoringCase(std::string_view First, std::string_view Second);
+
+	/**
+	 * Returns the device that Windows takes the name of a file or folder for, in whatever folder it is, or nothing if
+	 * it takes the name for none. The devices are CON, PRN, AUX, NUL, CONIN$, CONOUT$, COM0 to COM9 and LPT0 to LPT9,
+	 * the digits 1, 2 and 3 also written as superscripts; a name is one of them in any capitals, alone, with spaces
+	 * after it, or followed by a period or a colon and anything, as "aux.png" is AUX. These are the names that
+	 * Microsoft tells programs to give no file, because Windows takes them, or has taken them, for devices: Windows
+	 * 11 opens the device under NUL, Windows 10 under the others as well. The answer is the same on every system.
+	 *
+	 * @param Name One name of a path, without the folders above it: UTF-8 text.
+	 * @return The device as Windows writes it, in capitals.
+	 */
+	ENGINE_API static std::optional<std::string> FindWindowsDeviceName(std::string_view Name);
+
+	/**
+	 * Returns true if making a path would make no file or folder under a name that Windows takes for a device
+	 * (FindWindowsDeviceName): neither the path's own name, unless a file or a folder is there under it, nor the name
+	 * of a folder above it that is not there as a folder. What is there already was named by whoever made it, and is
+	 * not judged.
+	 * Windows says of a device that it is there, and a file written under its name goes to it. The answer is the same
+	 * on every system.
+	 *
+	 * @param OutError Receives the reason if the answer is false, as words to put into a sentence: the outermost of
+	 * the names that would be made under a device's name, and the device.
+	 */
+	ENGINE_API static bool IsFreeOfDeviceNames(const std::filesystem::path& Path, std::string& OutError);
 
 	/**
 	 * Returns what the operating system says about an error of the file system, as words to put into a sentence:

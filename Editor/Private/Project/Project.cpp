@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <format>
+#include <optional>
+#include <string>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -65,6 +67,15 @@ std::optional<FProject> FProject::Create(
 		OutError = std::format("\"{}\" cannot be the name of a project: a name is made of letters, digits, spaces, "
 							   "\"-\" and \"_\", and is not blank",
 			InName);
+		return std::nullopt;
+	}
+	// The project's file has its name, and Windows keeps no file under the name of a device (D-098).
+	if (const std::optional<std::string> Device = FFileHelper::FindWindowsDeviceName(InName))
+	{
+		OutError = std::format(
+			"\"{}\" cannot be the name of a project: it is the device {} to Windows, which keeps no file under it",
+			InName,
+			*Device);
 		return std::nullopt;
 	}
 	if (Directory.empty())

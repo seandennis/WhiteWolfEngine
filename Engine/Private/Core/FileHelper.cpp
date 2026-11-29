@@ -1,9 +1,12 @@
 #include "Core/FileHelper.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <optional>
+#include <string>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -13,7 +16,6 @@
 
 #include <limits>
 #else
-#include <algorithm>
 #include <cctype>
 #endif
 
@@ -78,6 +80,14 @@ bool FFileHelper::LoadFileToString(const std::filesystem::path& Path, std::strin
 
 bool FFileHelper::SaveStringToFile(std::string_view Text, const std::filesystem::path& Path, std::string& OutError)
 {
+	// Under the name of a device, Windows would give what is written to the device, and say that it was written.
+	std::string DeviceError;
+	if (!IsFreeOfDeviceNames(Path, DeviceError))
+	{
+		OutError = std::format("cannot write '{}': {}", PathToUtf8(Path), DeviceError);
+		return false;
+	}
+
 	// What the save makes for the file and then cannot use is taken away again: a failure leaves no folder behind.
 	std::error_code Error;
 	const std::filesystem::path Directory = Path.parent_path();
@@ -161,6 +171,81 @@ bool FFileHelper::IsSameNameIgnoringCase(std::string_view First, std::string_vie
 		[](unsigned char FirstCharacter, unsigned char SecondCharacter)
 		{ return std::tolower(FirstCharacter) == std::tolower(SecondCharacter); });
 #endif
+}
+
+std::optional<std::string> FFileHelper::FindWindowsDeviceName(std::string_view Name)
+{
+	// What Windows looks at is the name up to its first period or colon, without the spaces that end that.
+	std::string_view Stem = Name.substr(0, Name.find_first_of(".:"));
+	while (Stem.ends_with(' '))
+	{
+		Stem.remove_suffix(1);
+	}
+	// The devices are written with the letters A to Z; the superscript digits have no capitals.
+	std::string Capitals(Stem);
+	for (char& Character : Capitals)
+	{
+		if (Character >= 'a' && Character <= 'z')
+		{
+			Character = static_cast<char>(Character - 'a' + 'A');
+		}
+	}
+
+	constexpr std::string_view Devices[] = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"};
+	if (std::ranges::find(Devices, std::string_view(Capitals)) != std::end(Devices))
+	{
+		return Capitals;
+	}
+
+	// A serial or a parallel port: COM or LPT and one digit, which may be the superscript 1, 2 or 3 of Latin-1.
+	constexpr std::string_view Ports[] = {"COM", "LPT"};
+	constexpr std::string_view SuperscriptDigits[] = {"\xC2\xB9", "\xC2\xB2", "\xC2\xB3"};
+	for (const std::string_view Port : Ports)
+	{
+		if (!Capitals.starts_with(Port))
+		{
+			continue;
+		}
+		const std::string_view Number = std::string_view(Capitals).substr(Port.size());
+		const bool bIsDigit = Number.size() == 1 && Number.front() >= '0' && Number.front() <= '9';
+		const bool bIsSuperscript = std::ranges::find(SuperscriptDigits, Number) != std::end(SuperscriptDigits);
+		if (bIsDigit || bIsSuperscript)
+		{
+			return Capitals;
+		}
+	}
+	return std::nullopt;
+}
+
+bool FFileHelper::IsFreeOfDeviceNames(const std::filesystem::path& Path, std::string& OutError)
+{
+	// From the path's own name up to the first folder that is there, above which everything is there.
+	std::optional<std::string> Refused;
+	bool bIsOwnName = true;
+	for (std::filesystem::path Part = Path; Part.has_relative_path(); Part = Part.parent_path())
+	{
+		// A device is neither a file nor a folder, though Windows says that it is there.
+		std::error_code Error;
+		const bool bIsFolder = std::filesystem::is_directory(Part, Error);
+		const bool bIsThere = bIsFolder || (bIsOwnName && std::filesystem::is_regular_file(Part, Error));
+		if (bIsThere)
+		{
+			break;
+		}
+		const std::string Name = PathToUtf8(Part.filename());
+		if (const std::optional<std::string> Device = FindWindowsDeviceName(Name))
+		{
+			Refused = std::format(
+				"the name \"{}\" is the device {} to Windows, which keeps no file or folder under it", Name, *Device);
+		}
+		bIsOwnName = false;
+	}
+	if (Refused.has_value())
+	{
+		OutError = std::move(*Refused);
+		return false;
+	}
+	return true;
 }
 
 std::string FFileHelper::DescribeError(const std::error_code& Error)

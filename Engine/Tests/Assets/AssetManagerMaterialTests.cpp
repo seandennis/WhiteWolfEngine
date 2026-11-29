@@ -16,6 +16,8 @@
 
 #include <filesystem>
 #include <format>
+#include <fstream>
+#include <ios>
 #include <ostream>
 #include <string>
 #include <system_error>
@@ -155,6 +157,33 @@ TEST_SUITE("FAssetManager material files")
 			CheckRefused(Spelling);
 		}
 		CHECK(LoadMaterial("Materials/Red.wwmaterial") == Material);
+	}
+
+	TEST_CASE("A material file whose name Windows takes for a device is loaded where the system keeps it as a file")
+	{
+		const FScopedObjectTest ObjectTest;
+		const FScopedContentDirectory Content;
+		const std::filesystem::path File = Content.GetPath() / "Materials" / "NUL.wwmaterial";
+		std::filesystem::create_directories(File.parent_path());
+		{
+			// Windows 10 writes this to its null device and makes no file; Windows 11 and other systems make one.
+			std::ofstream Stream(File, std::ios::out | std::ios::binary);
+			Stream << R"({"Format": "WhiteWolfMaterial", "Version": 1, "Properties": {"Metallic": 0.5}})";
+		}
+		std::error_code ErrorCode;
+		std::string Error;
+		if (!std::filesystem::is_regular_file(File, ErrorCode))
+		{
+			// There is no such file, and none is loaded.
+			CHECK(FAssetManager::Load("Materials/NUL.wwmaterial", Error) == nullptr);
+			return;
+		}
+
+		// Whoever made it named it: it is a material like any other, which a scene that uses it keeps.
+		const WMaterial* const Material = FAssetManager::Load<WMaterial>("Materials/NUL.wwmaterial", Error);
+		INFO("Error: ", Error);
+		REQUIRE(Material != nullptr);
+		CHECK(Material->Metallic == 0.5f);
 	}
 
 	TEST_CASE("A material file is loaded once while it is used, and read anew when it is asked for after that")

@@ -81,7 +81,8 @@ void FProjectCommands::Register(FCommandRegistry& Registry)
 				 "project."),
 				FCommandParameter::Required("Name",
 					ECommandArgumentType::String,
-					"The project's name, which also names its file: letters, digits, spaces, \"-\" and \"_\".")},
+					"The project's name, which also names its file: letters, digits, spaces, \"-\" and \"_\". It is "
+					"not blank, and not a name that Windows takes for a device, such as CON, NUL, AUX or COM1.")},
 			ECommandEffect::ChangesScene,
 			ECommandWhilePlaying::Refused},
 		NewProject);

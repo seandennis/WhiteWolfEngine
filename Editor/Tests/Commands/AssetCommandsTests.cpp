@@ -15,11 +15,14 @@
 
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <initializer_list>
+#include <ios>
 #include <optional>
 #include <ostream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 TEST_SUITE("Asset commands")
@@ -263,6 +266,34 @@ TEST_SUITE("Asset commands")
 		CHECK_FALSE(Result.HasSucceeded());
 		CHECK(Result.GetError() ==
 			"The file was not imported: it keeps data in \"../Shared.bin\", which is not beside or below it.");
+		CHECK_FALSE(std::filesystem::exists(Test.GetContentDirectory() / "Models"));
+	}
+
+	TEST_CASE("Asset.Import refuses a model that keeps its data in a file that Windows takes for a device")
+	{
+		FAssetCommandTest Test;
+		const FTestGltfBuffer Buffer = MakeTestSquareBuffer();
+		const std::filesystem::path Source = Test.WriteText("Square.gltf",
+			FTestGltf().Build(std::format(R"({{"byteLength": {}, "uri": "nul.bin"}})", Buffer.Bytes.size())));
+		const std::filesystem::path Data = Test.GetSourceDirectory() / "nul.bin";
+		{
+			// Windows 10 writes this to its null device and makes no file; Windows 11 and other systems make one.
+			std::ofstream Stream(Data, std::ios::out | std::ios::binary);
+			Stream.write(
+				reinterpret_cast<const char*>(Buffer.Bytes.data()), static_cast<std::streamsize>(Buffer.Bytes.size()));
+		}
+
+		const FCommandResult Result = Test.Import(Source, "Models");
+
+		// Where there is no such file, the model cannot be read, and is not imported either.
+		CHECK_FALSE(Result.HasSucceeded());
+		std::error_code ErrorCode;
+		if (std::filesystem::is_regular_file(Data, ErrorCode))
+		{
+			CHECK(Result.GetError() ==
+				"The file was not imported: the name \"nul.bin\" is the device NUL to Windows, which keeps no file or "
+				"folder under it.");
+		}
 		CHECK_FALSE(std::filesystem::exists(Test.GetContentDirectory() / "Models"));
 	}
 

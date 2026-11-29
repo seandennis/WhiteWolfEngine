@@ -5,11 +5,14 @@
 #include <doctest/doctest.h>
 
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <initializer_list>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <system_error>
+#include <vector>
 
 TEST_SUITE("FFileHelper")
 {
@@ -181,6 +184,196 @@ TEST_SUITE("FFileHelper")
 		CHECK_FALSE(FFileHelper::IsSameNameIgnoringCase(CapitalOil, SmallOil));
 #endif
 	}
+
+	TEST_CASE("FindWindowsDeviceName finds the names that Windows takes for devices, and no others")
+	{
+		struct FName
+		{
+			std::string Name;
+			std::string Device;
+		};
+		const std::vector<FName> Devices = {
+			{"CON", "CON"},
+			{"PRN", "PRN"},
+			{"AUX", "AUX"},
+			{"NUL", "NUL"},
+			// In any capitals.
+			{"con", "CON"},
+			{"Nul", "NUL"},
+			// Followed by a period or a colon and anything, and with spaces after it.
+			{"aux.png", "AUX"},
+			{"NUL.tar.gz", "NUL"},
+			{"nul.", "NUL"},
+			{"NUL:", "NUL"},
+			{"com1:", "COM1"},
+			{"nul:stream", "NUL"},
+			{"CON ", "CON"},
+			{"con  .wwmaterial", "CON"},
+			{"prn :x", "PRN"},
+			// The ports, with one digit, which may be a superscript 1, 2 or 3.
+			{"COM1", "COM1"},
+			{"com9.wwmaterial", "COM9"},
+			{"COM0", "COM0"},
+			{"LPT1", "LPT1"},
+			{"lpt0.txt", "LPT0"},
+			{"COM\xC2\xB9", "COM\xC2\xB9"},
+			{"com\xC2\xB2", "COM\xC2\xB2"},
+			{"lpt\xC2\xB3.txt", "LPT\xC2\xB3"},
+			// The two ends of the console, in capitals and in small letters.
+			{"CONIN$", "CONIN$"},
+			{"conin$", "CONIN$"},
+			{"CONOUT$", "CONOUT$"},
+			{"conout$.log", "CONOUT$"},
+		};
+		for (const FName& Name : Devices)
+		{
+			CAPTURE(Name.Name);
+			const std::optional<std::string> Device = FFileHelper::FindWindowsDeviceName(Name.Name);
+			REQUIRE(Device.has_value());
+			CHECK(*Device == Name.Device);
+		}
+
+		// Names that only begin or end like a device's, or have one after a period, are names like any other.
+		for (const char* const Name : {"",
+				 ".",
+				 "..",
+				 ".CON",
+				 "CO",
+				 "CONSOLE",
+				 "NULL",
+				 "NUL1",
+				 "ACON",
+				 "A.CON",
+				 "CON-1",
+				 "AUX_",
+				 "A:CON",
+				 " CON",
+				 "C ON",
+				 "COM",
+				 "COMA",
+				 "COM10",
+				 "COM1A",
+				 "LPT",
+				 "LPT12",
+				 "PRN$",
+				 "CONIN",
+				 "CONOUT$$",
+				 // Another character of Latin-1 after the letters, and a byte that is no character.
+				 "COM\xC2\xB4",
+				 "COM\xB9",
+				 "Red.wwmaterial"})
+		{
+			CAPTURE(Name);
+			CHECK_FALSE(FFileHelper::FindWindowsDeviceName(Name).has_value());
+		}
+	}
+
+	TEST_CASE("IsFreeOfDeviceNames judges what making a path would make, and nothing that is there")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path Root = Directory.GetPath();
+		std::ofstream(Root / "Notes.txt") << "Notes";
+		struct FName
+		{
+			std::filesystem::path Path;
+			std::string Name;
+			std::string Device;
+		};
+		const std::vector<FName> Refused = {
+			{Root / "NUL", "NUL", "NUL"},
+			{Root / "aux.png", "aux.png", "AUX"},
+			// A folder that is not there, below one that is not there either, and below a file.
+			{Root / "con" / "Red.wwmaterial", "con", "CON"},
+			{Root / "New" / "COM1" / "Brick.wwmaterial", "COM1", "COM1"},
+			{Root / "Notes.txt" / "lpt9.png", "lpt9.png", "LPT9"},
+			// Of two, the outermost.
+			{Root / "Prn" / "Aux.txt", "Prn", "PRN"},
+		};
+		for (const FName& Name : Refused)
+		{
+			CAPTURE(FFileHelper::PathToUtf8(Name.Path));
+			std::string Error;
+			CHECK_FALSE(FFileHelper::IsFreeOfDeviceNames(Name.Path, Error));
+			CHECK(Error ==
+				std::format("the name \"{}\" is the device {} to Windows, which keeps no file or folder under it",
+					Name.Name,
+					Name.Device));
+		}
+
+		// Names that only begin like a device's are free, and so is the directory itself.
+		std::string Error;
+		CHECK(FFileHelper::IsFreeOfDeviceNames(Root / "Console.wwmaterial", Error));
+		CHECK(FFileHelper::IsFreeOfDeviceNames(Root / "Null" / "Aux1.png", Error));
+		CHECK(FFileHelper::IsFreeOfDeviceNames(Root, Error));
+
+		// What is there under such a name was named by whoever made it, where the system keeps it at all: Windows 10
+		// takes both names for devices, and makes neither, where Windows 11 and other systems make both.
+		std::ofstream(Root / "nul.txt") << "Notes";
+		std::error_code ErrorCode;
+		if (std::filesystem::is_regular_file(Root / "nul.txt", ErrorCode))
+		{
+			CHECK(FFileHelper::IsFreeOfDeviceNames(Root / "nul.txt", Error));
+		}
+		std::filesystem::create_directory(Root / "Aux", ErrorCode);
+		if (std::filesystem::is_directory(Root / "Aux", ErrorCode))
+		{
+			CHECK(FFileHelper::IsFreeOfDeviceNames(Root / "Aux", Error));
+			CHECK(FFileHelper::IsFreeOfDeviceNames(Root / "Aux" / "Wood.png", Error));
+			CHECK_FALSE(FFileHelper::IsFreeOfDeviceNames(Root / "Aux" / "Con" / "Wood.png", Error));
+		}
+	}
+
+	TEST_CASE("SaveStringToFile writes no file and makes no folder under a name that Windows takes for a device")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path Path = Directory.GetPath() / "Levels" / "aux" / "Level.wwscene";
+		std::string Error;
+
+		CHECK_FALSE(FFileHelper::SaveStringToFile("Text", Path, Error));
+
+		CHECK(Error ==
+			std::format(
+				"cannot write '{}': the name \"aux\" is the device AUX to Windows, which keeps no file or folder "
+				"under it",
+				FFileHelper::PathToUtf8(Path)));
+		CHECK_FALSE(std::filesystem::exists(Directory.GetPath() / "Levels"));
+
+		const std::filesystem::path File = Directory.GetPath() / "con.wwscene";
+		CHECK_FALSE(FFileHelper::SaveStringToFile("Text", File, Error));
+		std::error_code ErrorCode;
+		CHECK_FALSE(std::filesystem::is_regular_file(File, ErrorCode));
+	}
+
+	TEST_CASE("SaveStringToFile writes over a file that is there under such a name, where the system keeps one")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path File = Directory.GetPath() / "nul.txt";
+		std::ofstream(File) << "First";
+		std::string Error;
+		std::error_code ErrorCode;
+		if (std::filesystem::is_regular_file(File, ErrorCode))
+		{
+			REQUIRE(FFileHelper::SaveStringToFile("Second", File, Error));
+			std::string Loaded;
+			REQUIRE(FFileHelper::LoadFileToString(File, Loaded, Error));
+			CHECK(Loaded == "Second");
+			// The temporary file beside it, which has the name of the device too, is gone.
+			int32 FileCount = 0;
+			for (const std::filesystem::directory_entry& Entry :
+				std::filesystem::directory_iterator(Directory.GetPath()))
+			{
+				INFO("File: ", FFileHelper::PathToUtf8(Entry.path()));
+				++FileCount;
+			}
+			CHECK(FileCount == 1);
+		}
+		else
+		{
+			// Windows 10 takes the name for its null device, and keeps no file under it: nothing is written to that.
+			CHECK_FALSE(FFileHelper::SaveStringToFile("Second", File, Error));
+		}
+	}
+
 	TEST_CASE("PathToUtf8 returns the path as UTF-8 text")
 	{
 		const std::filesystem::path Path = std::filesystem::path(u8"Scènes") / "Level.json";

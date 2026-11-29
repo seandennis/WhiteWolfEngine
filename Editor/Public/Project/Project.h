@@ -43,7 +43,8 @@ public:
 	 *
 	 * @param Directory Where the project is to be. It must not hold a project already.
 	 * @param InName The project's name, which also names the project file: letters, digits, spaces, "-" and "_", and
-	 * at least one that is not a space.
+	 * at least one that is not a space. Not a name that Windows takes for a device, such as CON, NUL, AUX or COM1
+	 * (FFileHelper::FindWindowsDeviceName).
 	 * @param OutError Receives the reason on failure.
 	 */
 	EDITOR_API static std::optional<FProject> Create(
