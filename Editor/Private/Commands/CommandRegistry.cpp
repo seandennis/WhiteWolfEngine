@@ -118,8 +118,9 @@ namespace
 					Description.Name);
 				return false;
 			}
-			// JSON can write U+0000, which no name, path or text to look for has: a path made of it would name another
-			// file, as the system ends a name there.
+			// JSON can write U+0000. A path made of text that holds it would name another file, as the system ends a
+			// name there, and the registry does not know which String parameters a command makes a path of: no String
+			// argument may hold it.
 			if (Parameter.Type == ECommandArgumentType::String && Argument->GetString().find('\0') != std::string::npos)
 			{
 				OutError =
