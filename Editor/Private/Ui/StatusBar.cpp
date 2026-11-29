@@ -9,6 +9,7 @@
 #include "Ui/Panels/OutputLogPanel.h"
 #include "Ui/UiFrame.h"
 #include "Ui/UiItems.h"
+#include "Ui/UiProgress.h"
 #include "Ui/UiRectangle.h"
 #include "Ui/UiRequests.h"
 #include "Ui/UiText.h"
@@ -55,14 +56,11 @@ namespace
 	{
 		if (const std::optional<FUiProgress> Imports = Frame.Imports.GetProgress())
 		{
-			return FTask{
-				"Importing", std::format("Importing {} of {}", Imports->DoneCount + 1, Imports->Count), *Imports};
+			return FTask{"Importing", Imports->Describe("Importing"), *Imports};
 		}
 		if (const std::optional<FUiProgress> Pictures = Frame.Thumbnails.GetProgress())
 		{
-			return FTask{"Pictures",
-				std::format("Drawing pictures {} of {}", Pictures->DoneCount + 1, Pictures->Count),
-				*Pictures};
+			return FTask{"Pictures", Pictures->Describe("Drawing pictures"), *Pictures};
 		}
 		return std::nullopt;
 	}
