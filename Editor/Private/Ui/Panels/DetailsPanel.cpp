@@ -513,10 +513,15 @@ void FDetailsPanel::ApplyChange(FUiFrame& Frame)
 	FEditor& Editor = Frame.Editor;
 	const FPropertyChange& Change = *Pending.Change;
 
-	// What the widget that the user still holds changes goes into the step that the widget began. Anything else
-	// begins a step: another widget, or the same one after an undo has ended its step.
-	const bool bContinuesChange =
-		bIsChanging && Editor.IsStepOpen() && Change.HeldItemId != 0 && Change.HeldItemId == ChangingItemId;
+	// What the widget that the user still holds changes goes into the step that the widget began, and so does what
+	// it changes in the frame in which it is let go of: a drag that is given up with Escape puts back the number it
+	// began with, and the step then changes nothing. Anything else begins a step: another widget, or the same one
+	// after an undo has ended its step.
+	const ImGuiContext& Context = *ImGui::GetCurrentContext();
+	const bool bIsFromChangingWidget = Change.HeldItemId != 0
+		? Change.HeldItemId == ChangingItemId
+		: ChangingItemId != 0 && Context.ActiveIdPreviousFrame == ChangingItemId;
+	const bool bContinuesChange = bIsChanging && Editor.IsStepOpen() && bIsFromChangingWidget;
 	if (!bContinuesChange)
 	{
 		FUiCommands::BeginChange(

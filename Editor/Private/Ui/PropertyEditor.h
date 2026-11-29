@@ -189,4 +189,11 @@ private:
 	ImGuiID TurnedItemId = 0;
 	int32 TurnedFrame = 0;
 	FRotator TurnedAngles;
+
+	/**
+	 * The rotation that the angles being changed began from, and its angles: angles that come back to those, as a
+	 * drag that is given up puts them, give that rotation back exactly, which the angles would make only nearly.
+	 */
+	FQuat TurnStartRotation;
+	FRotator TurnStartAngles;
 };

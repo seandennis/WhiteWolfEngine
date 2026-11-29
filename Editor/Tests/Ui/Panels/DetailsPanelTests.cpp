@@ -1,10 +1,14 @@
 #include "Assets/TestAssets.h"
+#include "Commands/CommandResult.h"
 #include "Core/FileHelper.h"
+#include "Editor.h"
+#include "Json/JsonValue.h"
 #include "Math/Color.h"
 #include "Math/LinearColor.h"
 #include "Math/Rotator.h"
 #include "Math/Transform.h"
 #include "Object/ObjectGlobals.h"
+#include "Reflection/PropertyValueTraits.h"
 #include "Rendering/Image.h"
 #include "Rendering/ImageFile.h"
 #include "Rendering/PointLightComponent.h"
@@ -297,6 +301,115 @@ TEST_SUITE("FDetailsPanel")
 		CHECK(ShowAt(0.0) == ShownAtZero);
 	}
 
+	TEST_CASE("A number that reads as zero is left as it is by its text field, opened and left with Escape")
+	{
+		FEditorUiTest Test;
+		const int64 Player = AddSelectedEntity(Test, "Player");
+		const std::string Field = Row(Player, "RelativeTransform/Location/X");
+		FTransform Transform;
+		Transform.Location = FVector(-0.0003, 0.0, 0.0);
+		Test.Editor.GetScene().FindEntityById(Player)->SetRelativeTransform(Transform);
+		Test.DrawFrames(3);
+		const std::vector<std::string> StepsBefore = Test.Editor.GetHistory().GetUndoStepNames();
+
+		Test.SetKeyDown(EKey::LeftControl, true);
+		Test.Click(Field);
+		Test.SetKeyDown(EKey::LeftControl, false);
+		Test.PressKey(EKey::Escape);
+
+		CHECK(GetEntity(Test, Player).GetRelativeTransform().Location.x == -0.0003);
+		CHECK(Test.Editor.GetHistory().GetUndoStepNames() == StepsBefore);
+	}
+
+	TEST_CASE("A drag of a number that is given up with Escape leaves the number as it was, and no step")
+	{
+		FEditorUiTest Test;
+		const int64 Player = AddSelectedEntity(Test, "Player");
+		const std::string Field = Row(Player, "RelativeTransform/Location/X");
+		// With more digits than a dragged number is rounded to: what the drag puts back is taken as it is.
+		constexpr double Typed = 2.123456789;
+		TypeNumber(Test, Field, "2.123456789");
+		REQUIRE(GetEntity(Test, Player).GetRelativeTransform().Location.x == Typed);
+		const std::vector<std::string> StepsBefore = Test.Editor.GetHistory().GetUndoStepNames();
+		// Longer than a double click, so that the press below begins a drag.
+		Test.DrawFrames(30);
+
+		// The number is dragged, and Escape is pressed while the button is still down.
+		const FVector2D From = Test.RequireItem(Field).GetCenter();
+		Test.MoveMouse(From);
+		Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Pressed);
+		Test.DrawFrame();
+		for (int32 Step = 1; Step <= 5; ++Step)
+		{
+			Test.MoveMouse(From + FVector2D(12.0 * Step, 0.0));
+		}
+		REQUIRE(GetEntity(Test, Player).GetRelativeTransform().Location.x > Typed);
+		Test.Input.HandleKeyEvent(EKey::Escape, EInputEvent::Pressed);
+		Test.DrawFrame();
+		Test.Input.HandleKeyEvent(EKey::Escape, EInputEvent::Released);
+		Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Released);
+		Test.DrawFrames(3);
+
+		CHECK(GetEntity(Test, Player).GetRelativeTransform().Location.x == Typed);
+		CHECK_FALSE(Test.Editor.IsStepOpen());
+		CHECK(Test.Editor.GetHistory().GetUndoStepNames() == StepsBefore);
+		// An undo takes back what was typed, as the drag left nothing to take back.
+		Test.PressKey(EKey::Z, {EKey::LeftControl});
+		CHECK(GetEntity(Test, Player).GetRelativeTransform().Location.x == 0.0);
+	}
+
+	TEST_CASE("A drag given up with Escape leaves exactly what was shown otherwise: a number read as zero, or angles")
+	{
+		FEditorUiTest Test;
+		const int64 Player = AddSelectedEntity(Test, "Player");
+		FTransform Given;
+		std::string Field;
+		double MoveBy = 12.0;
+		SUBCASE("A number that reads as zero, and is not")
+		{
+			Given.Location = FVector(-0.0003, 0.0, 0.0);
+			Field = Row(Player, "RelativeTransform/Location/X");
+		}
+		SUBCASE("A number that reads as zero, given up before the drag goes anywhere")
+		{
+			Given.Location = FVector(-0.0003, 0.0, 0.0);
+			Field = Row(Player, "RelativeTransform/Location/X");
+			MoveBy = 0.0;
+		}
+		SUBCASE("An angle of a rotation about two axes, whose angles make it only nearly")
+		{
+			Given.Rotation = FRotator{30.0f, 45.0f, 0.0f}.ToQuat();
+			Field = Row(Player, "RelativeTransform/Rotation/Y");
+		}
+		// Given through a command, as a step of the history, so that what the scene holds is what the history keeps.
+		FJsonValue Arguments = FJsonValue::MakeObject();
+		Arguments.SetMember("Object", Player);
+		Arguments.SetMember("Property", "RelativeTransform");
+		Arguments.SetMember("Value", TPropertyValueTraits<FTransform>::ToJson(Given));
+		REQUIRE(Test.Editor.ExecuteCommand("Object.SetProperty", Arguments).HasSucceeded());
+		const FTransform Before = GetEntity(Test, Player).GetRelativeTransform();
+		const std::vector<std::string> StepsBefore = Test.Editor.GetHistory().GetUndoStepNames();
+		Test.DrawFrames(30);
+
+		const FVector2D From = Test.RequireItem(Field).GetCenter();
+		Test.MoveMouse(From);
+		Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Pressed);
+		Test.DrawFrame();
+		for (int32 Step = 1; Step <= 5; ++Step)
+		{
+			Test.MoveMouse(From + FVector2D(MoveBy * Step, 0.0));
+		}
+		Test.Input.HandleKeyEvent(EKey::Escape, EInputEvent::Pressed);
+		Test.DrawFrame();
+		Test.Input.HandleKeyEvent(EKey::Escape, EInputEvent::Released);
+		Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Released);
+		Test.DrawFrames(3);
+
+		CHECK(GetEntity(Test, Player).GetRelativeTransform() == Before);
+		CHECK_FALSE(Test.Editor.IsStepOpen());
+		CHECK(Test.Editor.GetHistory().GetUndoStepNames() == StepsBefore);
+	}
+
 	TEST_CASE("A zero that is typed with a minus sign is the entity's without one")
 	{
 		FEditorUiTest Test;
@@ -327,7 +440,10 @@ TEST_SUITE("FDetailsPanel")
 		TypeNumber(Test, Field, "0.0000004");
 		CHECK(GetEntity(Test, Player).GetRelativeTransform().Location.y == 0.0000004);
 
-		// A drag from there is rounded as a drag is.
+		// A drag from there is rounded as a drag is. It begins after the time of a double click, so that its press is
+		// not a third click with the two of the typing before it, which would happen to drag, nor a second, which
+		// would open the text field instead.
+		Test.DrawFrames(30);
 		Test.DragBy(Field, FVector2D(40.0, 0.0));
 		const double Dragged = GetEntity(Test, Player).GetRelativeTransform().Location.y;
 		CHECK(Dragged > 0.001);

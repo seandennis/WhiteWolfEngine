@@ -31,6 +31,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <format>
 #include <optional>
 #include <string>
@@ -242,16 +243,18 @@ namespace
 	template <std::floating_point NumberType>
 	bool DragNumber(const char* Id, NumberType& Number, float Speed, int32 MaxDecimals)
 	{
-		// A number that reads as zero is shown as zero. Printed as it is, one that is just below zero, or a zero
-		// with a minus sign of its own, would read "-0". While the number is being dragged or typed it is what it
-		// is: a drag in fine steps has to go on from where the last frame left it.
-		const bool bIsBeingChanged = ImGui::GetActiveID() == ImGui::GetID(Id);
-		const bool bShowsZero = !bIsBeingChanged && ReadsAsZero(static_cast<double>(Number), MaxDecimals);
-		NumberType NewNumber = bShowsZero ? NumberType(0) : Number;
-
 		// Whether the number is being typed has to be asked before it is laid out: the frame in which a typed
 		// number is handed over is the one in which its text field goes away again.
 		const bool bIsBeingTyped = ImGui::TempInputIsActive(ImGui::GetID(Id));
+
+		// A number that reads as zero is shown as zero. Printed as it is, one that is just below zero, or a zero
+		// with a minus sign of its own, would read "-0". While the number is being dragged it is what it is: a drag
+		// in fine steps has to go on from where the last frame left it. While it is typed it stays the zero that its
+		// text field began with, which the library compares what is typed with: left untouched, it changes nothing.
+		const bool bIsBeingChanged = ImGui::GetActiveID() == ImGui::GetID(Id);
+		const bool bShowsZero =
+			(!bIsBeingChanged || bIsBeingTyped) && ReadsAsZero(static_cast<double>(Number), MaxDecimals);
+		NumberType NewNumber = bShowsZero ? NumberType(0) : Number;
 
 		// The library would round a dragged number to the digits that are shown, which here are as few as the
 		// number needs. It is rounded below instead, to more digits than that.
@@ -263,13 +266,21 @@ namespace
 			nullptr,
 			GetNumberFormat(static_cast<double>(Number), MaxDecimals),
 			ImGuiSliderFlags_NoRoundToFormat);
+		// When a drag begins, the library keeps the number that it was shown, to put back if the user gives the drag
+		// up with Escape or the right button. The number itself is what is put back, also one that is shown as zero.
+		if (ImGui::IsItemActivated() && !ImGui::TempInputIsActive(ImGui::GetID(Id)))
+		{
+			std::memcpy(&ImGui::GetCurrentContext()->ActiveIdValueOnActivation, &Number, sizeof(NumberType));
+		}
 		if (!bChanged || !std::isfinite(NewNumber))
 		{
 			return false;
 		}
 
-		// A number that was typed is taken as it was typed.
-		if (!bIsBeingTyped)
+		// A number that was typed is taken as it was typed, and so is the one that a drag that the user gives up, with
+		// Escape or the right button, puts back: the one it began with.
+		const bool bIsGivenUp = !bIsBeingTyped && !ImGui::IsItemActive();
+		if (!bIsBeingTyped && !bIsGivenUp)
 		{
 			const double Scale = std::pow(10.0, DraggedNumberDecimals);
 			NewNumber = static_cast<NumberType>(std::round(static_cast<double>(NewNumber) * Scale) / Scale);
@@ -994,6 +1005,11 @@ std::optional<FQuat> FPropertyEditor::EditRotation(
 	OutHeldItemId = PartsEdit.HeldItemId;
 	if (PartsEdit.HeldItemId != 0)
 	{
+		if (!bIsBeingTurned)
+		{
+			TurnStartRotation = Rotation;
+			TurnStartAngles = Angles;
+		}
 		// The angles are the user's for as long as one of them is held: read back from the rotation, a pitch that
 		// is dragged past straight up would jump, and a yaw of 190 degrees would turn into one of -170.
 		TurnedItemId = ItemId;
@@ -1008,6 +1024,12 @@ std::optional<FQuat> FPropertyEditor::EditRotation(
 	if (!PartsEdit.bChanged)
 	{
 		return std::nullopt;
+	}
+	// Angles that come back to where the turn began, as a drag that is given up puts them, give back the rotation
+	// that it began from: made of them again, it would be another, a little, and a step of the history.
+	if (bIsBeingTurned && NewAngles == TurnStartAngles)
+	{
+		return TurnStartRotation;
 	}
 	return NewAngles.ToQuat();
 }
