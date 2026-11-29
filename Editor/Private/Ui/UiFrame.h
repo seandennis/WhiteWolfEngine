@@ -33,7 +33,7 @@ struct FUiFrame
 	/** The content of the project, as the views of the Content Browser show it. */
 	FUiContent& Content;
 
-	/** The files that were dropped on the window in this frame, and whether something has taken them. */
+	/** The files that this frame takes as dropped on the window (FUiDroppedFiles), and whether something has. */
 	FUiDroppedFiles& DroppedFiles;
 
 	/** The files that were dropped on the Content Browser and wait to be imported, one in each frame. */

@@ -19,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace
@@ -190,12 +191,22 @@ TEST_SUITE("FContentIndex")
 		const std::filesystem::path Content = Directory.GetPath() / "Content";
 		WriteFile(Content / "Textures" / "Wood.png");
 		WriteFile(Directory.GetPath() / "Elsewhere" / "Stone.png");
+		WriteFile(Content / "Levels" / "Cave.wwscene");
+		WriteFile(Directory.GetPath() / "Elsewhere" / "Hall.wwscene");
 		std::error_code ErrorCode;
-		std::filesystem::create_symlink(Content / "Textures" / "Wood.png", Content / "Alias.png", ErrorCode);
-		if (!ErrorCode)
+		// Links to pictures and to scenes, each into the content and out of it.
+		const std::vector<std::pair<std::filesystem::path, std::filesystem::path>> Links = {
+			{Content / "Textures" / "Wood.png", Content / "Alias.png"},
+			{Directory.GetPath() / "Elsewhere" / "Stone.png", Content / "Stone.png"},
+			{Content / "Levels" / "Cave.wwscene", Content / "Cave.wwscene"},
+			{Directory.GetPath() / "Elsewhere" / "Hall.wwscene", Content / "Hall.wwscene"},
+		};
+		for (const std::pair<std::filesystem::path, std::filesystem::path>& Link : Links)
 		{
-			std::filesystem::create_symlink(
-				Directory.GetPath() / "Elsewhere" / "Stone.png", Content / "Stone.png", ErrorCode);
+			if (!ErrorCode)
+			{
+				std::filesystem::create_symlink(Link.first, Link.second, ErrorCode);
+			}
 		}
 		if (ErrorCode)
 		{
@@ -206,7 +217,8 @@ TEST_SUITE("FContentIndex")
 
 		const FContentIndex Index = FContentIndex::Read(Content);
 
-		CHECK(GetPaths(Index) == std::vector<std::string>{"Textures/Wood.png"});
+		CHECK(GetPaths(Index) == std::vector<std::string>{"Levels/Cave.wwscene", "Textures/Wood.png"});
+		CHECK(Index.GetSceneFiles() == std::vector<std::string>{"Levels/Cave.wwscene"});
 	}
 
 	TEST_CASE("A name that no text can hold is left out, with what is in it, and a warning says where it is")

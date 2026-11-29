@@ -6,6 +6,7 @@
 
 #include <doctest/doctest.h>
 
+#include <optional>
 #include <ostream>
 #include <string>
 #include <vector>
@@ -480,5 +481,32 @@ TEST_SUITE("FInputState")
 		CHECK_FALSE(Input.HasFocus());
 		CHECK(Input.GetMousePosition() == FVector2D(30.0, 40.0));
 		CHECK_FALSE(Input.WasMouseButtonPressed(EMouseButton::Left));
+		CHECK(Input.GetDropPosition() == FVector2D(30.0, 40.0));
+	}
+
+	TEST_CASE("Where files were dropped is kept for that frame, wherever the mouse goes after")
+	{
+		FInputState Input;
+		CHECK_FALSE(Input.GetDropPosition().has_value());
+
+		Input.HandleMouseMove(FVector2D(10.0, 20.0));
+		Input.HandleFilesDropped({"C:/Downloads/Oak.png"});
+		Input.HandleMouseMove(FVector2D(50.0, 60.0));
+		CHECK(Input.GetDropPosition() == FVector2D(10.0, 20.0));
+
+		// A second drop in the frame is where the mouse is then; an empty one is no drop.
+		Input.HandleFilesDropped({"D:/Sky.hdr"});
+		Input.HandleMouseMove(FVector2D(70.0, 80.0));
+		Input.HandleFilesDropped({});
+		CHECK(Input.GetDropPosition() == FVector2D(50.0, 60.0));
+
+		Input.BeginFrame();
+		CHECK_FALSE(Input.GetDropPosition().has_value());
+
+		// Where the mouse is not known, neither is where files were dropped.
+		Input.HandleMouseLeave();
+		Input.HandleFilesDropped({"C:/Downloads/Oak.png"});
+		CHECK_FALSE(Input.GetDropPosition().has_value());
+		CHECK(Input.GetDroppedFiles().size() == 1);
 	}
 }

@@ -372,6 +372,53 @@ TEST_SUITE("FEditorWindow")
 		CHECK(CountLoggedErrors(Test.Capture) == 0);
 	}
 
+	TEST_CASE("A drop that waits for the frame after the loss of the keyboard holds the imports up while minimised")
+	{
+		FEditorWindowTest Test;
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path Content = CreateTestProject(Test.Editor, Directory.GetPath());
+		REQUIRE(
+			Test.Editor.ExecuteCommand("Asset.CreateFolder", ParseTestJson(R"({"Path": "Textures"})")).HasSucceeded());
+		std::vector<std::filesystem::path> Downloads;
+		for (const char* const Name : {"Wood.png", "Oak.png"})
+		{
+			Downloads.push_back(Directory.GetPath() / Name);
+			std::string Error;
+			REQUIRE(FImageFile::SavePng(FImage(2, 2, FColor(255, 0, 0, 255)), Downloads.back(), Error));
+		}
+		Test.RunFrames(3);
+		const std::optional<FUiRectangle> Tiles = Test.Window->GetUi().FindItem("ContentBrowser/Tiles");
+		const std::optional<FUiRectangle> Textures =
+			Test.Window->GetUi().FindItem("ContentBrowser/Tree/Content/Textures");
+		REQUIRE(Tiles.has_value());
+		REQUIRE(Textures.has_value());
+		FInputState& Input = Test.Window->GetWindow().GetInput();
+
+		// A picture is dropped beside the tiles, and waits to be imported. Then another is dropped on the row of a
+		// folder, in a frame in which the window loses the keyboard, and the window is minimised before the next.
+		FPlatform::PollEvents();
+		Input.HandleMouseMove(Tiles->GetCenter());
+		Input.HandleFilesDropped({FFileHelper::PathToUtf8(Downloads[0])});
+		Test.DrawFrame();
+		FPlatform::PollEvents();
+		Input.HandleFocusLost();
+		Input.HandleMouseMove(Textures->GetCenter());
+		Input.HandleFilesDropped({FFileHelper::PathToUtf8(Downloads[1])});
+		Test.DrawFrame();
+		Test.Window->GetWindow().Minimize();
+		Test.RunFrames(4);
+
+		// An import would change what the drop is aimed at.
+		CHECK_FALSE(std::filesystem::exists(Content / "Wood.png"));
+		CHECK_FALSE(std::filesystem::exists(Content / "Textures" / "Oak.png"));
+
+		Test.Window->GetWindow().Restore();
+		Test.RunFrames(6);
+		CHECK(std::filesystem::is_regular_file(Content / "Wood.png"));
+		CHECK(std::filesystem::is_regular_file(Content / "Textures" / "Oak.png"));
+		CHECK(CountLoggedErrors(Test.Capture) == 0);
+	}
+
 	TEST_CASE("A window that was asked to close says so")
 	{
 		FEditorWindowTest Test;

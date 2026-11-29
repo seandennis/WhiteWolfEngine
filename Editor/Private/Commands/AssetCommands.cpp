@@ -310,8 +310,23 @@ namespace
 			if (!std::filesystem::exists(Copy.To, ErrorCode))
 			{
 				ToCopy.push_back(Copy);
+				continue;
 			}
-			else if (!FFileHelper::HaveSameBytes(Copy.From, Copy.To))
+			// What the project has is compared only with a file of the model's that is there, and only if it is a
+			// file itself.
+			if (!std::filesystem::is_regular_file(Copy.From, ErrorCode))
+			{
+				return FCommandResult::Failure(
+					std::format("The file was not imported: '{}', which the model keeps its data in, is not there.",
+						FFileHelper::PathToUtf8(Copy.From)));
+			}
+			if (!std::filesystem::is_regular_file(Copy.To, ErrorCode))
+			{
+				return FCommandResult::Failure(
+					std::format("The file was not imported: the project already has '{}', which is not a file.",
+						FFileHelper::PathToUtf8(Copy.To)));
+			}
+			if (!FFileHelper::HaveSameBytes(Copy.From, Copy.To))
 			{
 				return FCommandResult::Failure(std::format(
 					"The file was not imported: the project already has a file '{}', which differs from the one that "
@@ -319,20 +334,26 @@ namespace
 					FFileHelper::PathToUtf8(Copy.To)));
 			}
 		}
-		// The editor keeps and writes material files: a new one where one is still in use would be written over.
+		// The editor keeps and writes material files: a new one where one is still in use would be written over. What
+		// nothing uses any more is let go of at the next collection, which is brought forward, as below.
 		if (FMaterialSerializer::IsMaterialFile(Source))
 		{
 			if (const std::optional<std::string> InUse = FindMaterialInUseWithoutFile(Destination->File))
 			{
+				FGarbageCollector::RequestCollection();
 				return FCommandResult::Failure(std::format("The file was not imported: {}.", *InUse));
 			}
 		}
 		// Assets that are still loaded from a file of the same name, which is gone, would be used in place of the new
-		// file: loading its path gives them without reading it. What nothing uses any more is let go of at the next
-		// collection, which is brought forward, so that the file can be imported soon after.
+		// file: loading its path gives them without reading it. A picture whose texture has not been asked for holds
+		// none, and its texture is read from the new file when it is. What nothing uses any more is let go of at the
+		// next collection, which is brought forward, so that the file can be imported soon after.
 		for (const FCopy& Copy : ToCopy)
 		{
-			if (FAssetManager::FindLoadedPackage(Copy.File) != nullptr)
+			const WAssetPackage* const Loaded = FAssetManager::FindLoadedPackage(Copy.File);
+			const bool bHoldsWhatWasRead =
+				Loaded != nullptr && (!FAssetManager::IsOneAsset(Copy.File) || !Loaded->GetAssets().empty());
+			if (bHoldsWhatWasRead)
 			{
 				FGarbageCollector::RequestCollection();
 				return FCommandResult::Failure(std::format(
@@ -381,9 +402,15 @@ namespace
 		FJsonValue Value;
 		if (!DescribeAssetFile(Destination->File, Value, Error))
 		{
-			// A file that cannot be loaded is no asset, and is not left in the project.
+			// A file that cannot be loaded is no asset, and is not left in the project. Neither is what loading it left
+			// loaded: only a picture that cannot be read leaves a package, with nothing in it, which nothing uses, and
+			// the next import of the name then reads its file anew.
 			RemoveFiles(Copied);
 			NewFolders.Remove();
+			if (WAssetPackage* const Made = FAssetManager::FindLoadedPackage(Destination->File))
+			{
+				Made->Destroy();
+			}
 			return FCommandResult::Failure(std::format("The file was not imported: {}.", Error));
 		}
 		Editor.NoteContentChange();
@@ -491,6 +518,9 @@ namespace
 		}
 		if (const std::optional<std::string> InUse = FindMaterialInUseWithoutFile(Path->File))
 		{
+			// What nothing uses any more is let go of at the next collection, which is brought forward, so that the
+			// path is free soon after.
+			FGarbageCollector::RequestCollection();
 			return Refuse(*InUse);
 		}
 

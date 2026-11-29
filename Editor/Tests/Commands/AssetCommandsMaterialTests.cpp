@@ -8,6 +8,7 @@
 #include "Json/JsonValue.h"
 #include "Math/LinearColor.h"
 #include "Object/Class.h"
+#include "Object/GarbageCollector.h"
 #include "Object/ObjectGlobals.h"
 #include "Reflection/Property.h"
 #include "Rendering/Material.h"
@@ -355,6 +356,28 @@ TEST_SUITE("Asset commands for materials")
 		// Once nothing uses it, the path is free.
 		Entity->Destroy();
 		CollectGarbage();
+		CHECK(CreateMaterial(Test, "Materials/Brick.wwmaterial").HasSucceeded());
+	}
+
+	TEST_CASE(
+		"A material path refused for a material that nothing uses any more is free after the collection it brings")
+	{
+		FAssetCommandTest Test;
+		// A collection that was asked for before, as by opening the project, is done, and none is due or asked for.
+		CollectGarbage();
+		// The command loads the material that it makes, and nothing uses it after.
+		REQUIRE(CreateMaterial(Test, "Materials/Brick.wwmaterial").HasSucceeded());
+		std::filesystem::remove(Test.GetContentDirectory() / "Materials" / "Brick.wwmaterial");
+		REQUIRE_FALSE(CreateMaterial(Test, "Materials/Brick.wwmaterial").HasSucceeded());
+
+		// No time passes for the collector: only a collection that was asked for begins.
+		for (int32 Index = 0; Index < 1000 && FAssetManager::FindLoadedPackage("Materials/Brick.wwmaterial") != nullptr;
+			 ++Index)
+		{
+			FGarbageCollector::Tick(0.0);
+		}
+
+		CHECK(FAssetManager::FindLoadedPackage("Materials/Brick.wwmaterial") == nullptr);
 		CHECK(CreateMaterial(Test, "Materials/Brick.wwmaterial").HasSucceeded());
 	}
 

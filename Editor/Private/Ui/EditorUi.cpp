@@ -3,6 +3,7 @@
 #include "Editor.h"
 #include "Input/InputState.h"
 #include "Math/LinearColor.h"
+#include "Math/Vector.h"
 #include "Rendering/RenderDevice.h"
 #include "Rendering/RenderTarget.h"
 #include "Rendering/SceneRenderer.h"
@@ -33,6 +34,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -145,11 +148,11 @@ struct FEditorUi::FImplementation
 
 		// One piece of work in each frame, before the content is read for the frame, which then has it, and before the
 		// status bar says how far the work has got: a file that was dropped on the Content Browser and waits to be
-		// imported, or else a picture of a tile. Not in a frame in which files are dropped, nor while the mouse is in
-		// use: what the user does is aimed at what the frame before showed, and a file that is imported first, with a
-		// tile or a row that comes before what the user aimed at, would have it land on something else; and a picture
-		// would hold a drag up.
-		if (DroppedFiles.Files.empty() && !IsMouseInUse())
+		// imported, or else a picture of a tile. Not in a frame in which files are taken, nor while a drop waits to be
+		// taken, nor while the mouse is in use: what the user does is aimed at what the frame before showed, and a
+		// file that is imported first, with a tile or a row that comes before what the user aimed at, would have it
+		// land on something else; and a picture would hold a drag up.
+		if (DroppedFiles.Files.empty() && WaitingDrops.empty() && !IsMouseInUse())
 		{
 			if (Imports.GetProgress().has_value())
 			{
@@ -232,8 +235,18 @@ struct FEditorUi::FImplementation
 	FUiContent Content;
 	FUiDroppedFiles DroppedFiles;
 
-	/** Files dropped in a frame in which the window lost the keyboard, which the next frame takes: see Draw. */
-	std::vector<std::string> HeldDroppedFiles;
+	/** Files that were dropped together, and where: see Draw. */
+	struct FDrop
+	{
+		/** Whole paths in UTF-8, in the order they came. */
+		std::vector<std::string> Files;
+
+		/** Where they were dropped, if that is known (FInputState::GetDropPosition). */
+		std::optional<FVector2D> Position;
+	};
+
+	/** The drops that wait for a frame to take them, the oldest first: see Draw. */
+	std::deque<FDrop> WaitingDrops;
 
 	FImportQueue Imports;
 	FUiThumbnails Thumbnails;
@@ -312,24 +325,29 @@ bool FEditorUi::Draw(FRenderTarget& Target, const FInputState& Input, double Del
 	FImplementation& Ui = *Implementation;
 	ImGui::SetCurrentContext(Ui.Context);
 
+	// Files are taken where they were dropped, one drop in a frame. A drop in the frame in which the window loses the
+	// keyboard, as it can while files are dragged from another program, waits for the next frame: Dear ImGui forgets
+	// where the mouse is when it is told of the loss. So does a drop that comes while another waits.
+	if (!Input.GetDroppedFiles().empty())
+	{
+		Ui.WaitingDrops.push_back({Input.GetDroppedFiles(), Input.GetDropPosition()});
+	}
+	const bool bHasLostFocus = !Input.HasFocus() && Ui.bHadFocus;
+	FImplementation::FDrop Taken;
+	if (!bHasLostFocus && !Ui.WaitingDrops.empty())
+	{
+		Taken = std::move(Ui.WaitingDrops.front());
+		Ui.WaitingDrops.pop_front();
+	}
+
 	ImGuiIO& Io = ImGui::GetIO();
 	Io.DisplaySize = ImVec2(static_cast<float>(Target.GetWidth()), static_cast<float>(Target.GetHeight()));
 	Io.DeltaTime = std::max(static_cast<float>(DeltaSeconds), MinDeltaSeconds);
-	Ui.UiInput.Feed(Input, Io);
+	Ui.UiInput.Feed(Input, Io, Taken.Position);
 
 	Ui.Textures.BeginFrame();
 	Ui.Items.BeginFrame();
-	// Files dropped in the frame in which the window loses the keyboard, as it can while files are dragged from
-	// another program, wait for the next frame: Dear ImGui forgets where the mouse is when it is told of the loss,
-	// and is told again in the next frame, where the files were dropped.
-	const bool bHasLostFocus = !Input.HasFocus() && Ui.bHadFocus;
-	std::vector<std::string> Dropped = std::exchange(Ui.HeldDroppedFiles, {});
-	Dropped.insert(Dropped.end(), Input.GetDroppedFiles().begin(), Input.GetDroppedFiles().end());
-	if (bHasLostFocus)
-	{
-		Ui.HeldDroppedFiles = std::exchange(Dropped, {});
-	}
-	Ui.DroppedFiles = FUiDroppedFiles{std::move(Dropped), false};
+	Ui.DroppedFiles = FUiDroppedFiles{std::move(Taken.Files), false};
 	const bool bHasRegainedFocus = Input.HasFocus() && !Ui.bHadFocus;
 	Ui.bHadFocus = Input.HasFocus();
 	ImGui::NewFrame();
@@ -396,5 +414,9 @@ const FUiStatistics& FEditorUi::GetStatistics() const
 
 void FEditorUi::WorkWhileHidden()
 {
-	Implementation->Imports.ImportNext(Implementation->Editor, Implementation->Requests);
+	// A drop that waits to be taken is aimed at the picture that was shown last, which an import would change.
+	if (Implementation->WaitingDrops.empty())
+	{
+		Implementation->Imports.ImportNext(Implementation->Editor, Implementation->Requests);
+	}
 }

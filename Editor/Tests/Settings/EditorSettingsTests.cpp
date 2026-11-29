@@ -7,6 +7,7 @@
 #include "Platform/UserDirectories.h"
 #include "TestSupport/ScopedLogCapture.h"
 #include "TestSupport/ScopedTempDirectory.h"
+#include "TestSupport/TestFolderLinks.h"
 
 #include <doctest/doctest.h>
 
@@ -92,13 +93,18 @@ TEST_SUITE("FEditorSettings")
 		const FScopedTempDirectory Directory;
 		const std::filesystem::path File = Directory.GetPath() / "Game" / "Game.wwproject";
 		WriteFile(File, "{}");
+		std::filesystem::path OtherPath;
+		SUBCASE("Through a link to the project's directory")
+		{
+			// A junction on Windows, which every user may make.
+			REQUIRE(MakeTestFolderLink(Directory.GetPath() / "Link", Directory.GetPath() / "Game"));
+			OtherPath = Directory.GetPath() / "Link" / "Game.wwproject";
+		}
 #if defined(_WIN32)
-		// The file system of Windows does not tell capital letters from small ones.
-		const std::filesystem::path OtherPath = Directory.GetPath() / "GAME" / "GAME.WWPROJECT";
-#else
-		// A link to the project's directory is another way to the file.
-		std::filesystem::create_directory_symlink(Directory.GetPath() / "Game", Directory.GetPath() / "Link");
-		const std::filesystem::path OtherPath = Directory.GetPath() / "Link" / "Game.wwproject";
+		SUBCASE("In other capitals, which the file system of Windows does not tell from small letters")
+		{
+			OtherPath = Directory.GetPath() / "GAME" / "GAME.WWPROJECT";
+		}
 #endif
 		FEditorSettings Settings;
 		Settings.AddRecentProject(File);

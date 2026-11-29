@@ -4,6 +4,7 @@
 
 #include <bitset>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -48,6 +49,7 @@ void FInputState::BeginFrame()
 	TypedText.clear();
 	KeyboardEvents.clear();
 	DroppedFiles.clear();
+	DropPosition.reset();
 	MouseDelta = FVector2D(0.0);
 	ScrollDelta = FVector2D(0.0);
 }
@@ -133,7 +135,12 @@ void FInputState::HandleFocusGained()
 
 void FInputState::HandleFilesDropped(const std::vector<std::string>& Paths)
 {
+	if (Paths.empty())
+	{
+		return;
+	}
 	DroppedFiles.insert(DroppedFiles.end(), Paths.begin(), Paths.end());
+	DropPosition = bHasMousePosition ? std::optional<FVector2D>(MousePosition) : std::nullopt;
 }
 
 bool FInputState::IsKeyDown(EKey Key) const

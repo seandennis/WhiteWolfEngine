@@ -9,6 +9,7 @@
 
 #include <bitset>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -141,6 +142,17 @@ public:
 	}
 
 	/**
+	 * Returns where the files that were dropped during the current frame were dropped: where the mouse was when they
+	 * were, which the window reports first. The mouse may have gone on since, within the same frame. Nothing in a
+	 * frame in which nothing was dropped, or where it was not known where the mouse was; where several drops came in
+	 * one frame, where the last of them came.
+	 */
+	const std::optional<FVector2D>& GetDropPosition() const
+	{
+		return DropPosition;
+	}
+
+	/**
 	 * Returns true while it is known where the mouse is: a position has been reported, and since then the mouse
 	 * has not left the window and ReleaseAll has not been called. What is under the mouse can only be said while
 	 * this is true.
@@ -183,6 +195,7 @@ private:
 	std::string TypedText;
 	std::vector<FKeyboardEvent> KeyboardEvents;
 	std::vector<std::string> DroppedFiles;
+	std::optional<FVector2D> DropPosition;
 
 	FVector2D MousePosition = FVector2D(0.0);
 	FVector2D MouseDelta = FVector2D(0.0);

@@ -6,6 +6,7 @@
 #include "Input/Key.h"
 #include "Input/KeyboardEvent.h"
 #include "Input/MouseButton.h"
+#include "Math/Vector.h"
 #include "Ui/ImGuiLibrary.h"
 
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include <cfloat>
 #include <cstddef>
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -206,7 +208,7 @@ namespace
 	}
 }
 
-void FUiInput::Feed(const FInputState& Input, ImGuiIO& Io)
+void FUiInput::Feed(const FInputState& Input, ImGuiIO& Io, const std::optional<FVector2D>& DropPosition)
 {
 	// Whether the window has the keyboard comes first of all. A window that loses it lets go of every key, and
 	// Dear ImGui must not take that for a hand letting go of them: Alt that is let go of by itself takes the
@@ -222,8 +224,14 @@ void FUiInput::Feed(const FInputState& Input, ImGuiIO& Io)
 
 	// Where the mouse is comes before the keys, and before what its buttons did there. Dear ImGui takes in nothing
 	// more of a frame once a position follows a key that has changed, so a key that it was given before the
-	// position would reach it a frame before the button that went down with it, whenever the mouse had moved.
-	if (Input.HasMousePosition())
+	// position would reach it a frame before the button that went down with it, whenever the mouse had moved. In a
+	// frame that takes dropped files the mouse is where they were dropped: no button is down in a drop, which
+	// another program's drag ends.
+	if (DropPosition.has_value())
+	{
+		Io.AddMousePosEvent(static_cast<float>(DropPosition->x), static_cast<float>(DropPosition->y));
+	}
+	else if (Input.HasMousePosition())
 	{
 		const FVector2D& Position = Input.GetMousePosition();
 		Io.AddMousePosEvent(static_cast<float>(Position.x), static_cast<float>(Position.y));

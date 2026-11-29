@@ -594,6 +594,14 @@ TEST_SUITE("FContentBrowserPanel drops")
 			CHECK(std::filesystem::is_regular_file(Test.Content / "Models" / "Oak.png"));
 			CHECK_FALSE(std::filesystem::exists(Test.Content / "Maps" / "Oak.png"));
 		}
+		SUBCASE("A drop in the frame in which the window loses the keyboard, which the frame after takes")
+		{
+			Test.Input.HandleFocusLost();
+			Test.DropFiles("ContentBrowser/Folder/Models", {Test.WriteDownload("Oak.png")});
+			Test.DrawFrames(5);
+			CHECK(std::filesystem::is_regular_file(Test.Content / "Models" / "Oak.png"));
+			CHECK_FALSE(std::filesystem::exists(Test.Content / "Maps" / "Oak.png"));
+		}
 		SUBCASE("A double click, whose first click is acted on when the button comes up")
 		{
 			Test.Input.HandleMouseMove(Models);
@@ -610,6 +618,37 @@ TEST_SUITE("FContentBrowserPanel drops")
 			CHECK_FALSE(Test.HasItem("ContentBrowser/Tile/Maps/Paint.png"));
 		}
 		CHECK(std::filesystem::is_regular_file(Test.Content / "Maps" / "Paint.png"));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("Files go where they were dropped, wherever the mouse goes after before they are taken")
+	{
+		FContentBrowserTest Test;
+		MakeFolders(Test);
+		const std::filesystem::path Oak = Test.WriteDownload("Oak.png");
+		const FVector2D Textures = Test.RequireItem("ContentBrowser/Tree/Content/Textures").GetCenter();
+		const FVector2D Models = Test.RequireItem("ContentBrowser/Tree/Content/Models").GetCenter();
+
+		SUBCASE("The mouse goes on within the frame of the drop")
+		{
+			Test.Input.HandleMouseMove(Textures);
+			Test.Input.HandleFilesDropped({FFileHelper::PathToUtf8(Oak)});
+			Test.Input.HandleMouseMove(Models);
+			Test.DrawFrame();
+		}
+		SUBCASE("The window loses the keyboard in the frame of the drop, and the mouse goes on before the next")
+		{
+			Test.Input.HandleFocusLost();
+			Test.Input.HandleMouseMove(Textures);
+			Test.Input.HandleFilesDropped({FFileHelper::PathToUtf8(Oak)});
+			Test.DrawFrame();
+			Test.Input.HandleMouseMove(Models);
+			Test.DrawFrame();
+		}
+		Test.DrawFrames(3);
+
+		CHECK(std::filesystem::is_regular_file(Test.Content / "Textures" / "Oak.png"));
+		CHECK_FALSE(std::filesystem::exists(Test.Content / "Models" / "Oak.png"));
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
