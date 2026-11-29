@@ -292,6 +292,31 @@ TEST_SUITE("FSceneSerializer::DuplicateEntity")
 		CHECK(Scene->GetRootEntities().size() == 2);
 	}
 
+	TEST_CASE("A value that no scene file could hold is not copied: the copy keeps a new one's, with a warning")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		const FScopedTestScene Scene;
+		WEntity* const Player = Scene->CreateEntity("Player");
+		Player->AddComponent<WTestComponent>()->Health = 7;
+		// Code can give a rotation no length, which no file could hold, as a load refuses it.
+		FTransform Broken;
+		Broken.Location = FVector(1.0, 2.0, 3.0);
+		Broken.Rotation = FQuat(0.0f, 0.0f, 0.0f, 0.0f);
+		Player->SetRelativeTransform(Broken);
+
+		const WEntity* const Copy = Duplicate(*Player);
+
+		CHECK(Copy->GetRelativeTransform() == FTransform());
+		CHECK(Copy->GetName() == "Player");
+		REQUIRE(Copy->GetComponents().size() == 1);
+		CHECK(Cast<WTestComponent>(Copy->GetComponents()[0].Get())->Health == 7);
+		REQUIRE(Capture.GetMessages().size() == 1);
+		CHECK(Capture.GetMessages()[0].Verbosity == ELogVerbosity::Warning);
+		CHECK(Capture.GetMessages()[0].Text.starts_with("Copying a WEntity: its property RelativeTransform keeps the "
+														"value of a new one"));
+	}
+
 	TEST_CASE("An entity that has been destroyed cannot be copied")
 	{
 		const FScopedSceneTest SceneTest;

@@ -747,7 +747,11 @@ private:
 		}
 	}
 
-	/** Gives Copy the value of every saved property of Original, which is of the same class. */
+	/**
+	 * Gives Copy the value of every saved property of Original, which is of the same class. A value that the property
+	 * does not read back keeps the copy's own value, with a warning: code can give a property a value that a scene
+	 * file could not hold, such as a quaternion without a length, which a load refuses in the same way.
+	 */
 	void CopyProperties(const WObject& Original, WObject& Copy)
 	{
 		for (const FProperty* const Property : FObjectProperties::GetSaved(*Original.GetClass()))
@@ -755,14 +759,17 @@ private:
 			References.clear();
 			const FJsonValue Value = Property->ExportJson(Property->GetValuePtr(&Original), *this);
 
-			// A value that a property has just written is one that it can read.
 			std::string Error;
-			const bool bCopied = Property->ImportJson(Property->GetValuePtr(&Copy), Value, *this, Error);
-			WW_CHECKF(bCopied,
-				"The property {} of a {} could not be copied: {}",
-				Property->GetName(),
-				Original.GetClass()->GetName(),
-				Error);
+			if (!Property->ImportJson(Property->GetValuePtr(&Copy), Value, *this, Error))
+			{
+				WW_LOG(LogScene,
+					Warning,
+					"Copying a {}: its property {} keeps the value of a new one, because its value could not be "
+					"copied: {}",
+					Original.GetClass()->GetName(),
+					Property->GetName(),
+					Error);
+			}
 		}
 	}
 

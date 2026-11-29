@@ -104,7 +104,9 @@ public:
 	 * Every copy gets an identifier of its own. Where a copy refers to an entity or component that was copied with
 	 * it, it refers to that one's copy; a reference to anything else, such as an entity outside the copied tree or
 	 * an asset, is to the same object as in the original. Components are told that they are attached (OnAttached)
-	 * only after every property of every copy has been set.
+	 * only after every property of every copy has been set. A value that a scene file could not hold, as a quaternion
+	 * without a length that code gave a property, is not copied: the copy keeps the value of a new object there, with
+	 * a warning in the log.
 	 *
 	 * @return The copy of Source, or null, with a warning in the log, if Source has been destroyed.
 	 */
