@@ -416,9 +416,18 @@ TEST_SUITE("FOutputLogPanel")
 	{
 		FLogTest Test;
 		constexpr int32 Capacity = FMemoryLogSink::DefaultCapacity;
+		// Three warnings in the middle, which the messages pushed out below leave.
+		constexpr int32 WarningCount = 3;
 		for (int32 Index = 0; Index < Capacity; ++Index)
 		{
-			WW_LOG(LogEditor, Log, "Message {}", Index);
+			if (Index >= Capacity / 2 && Index < Capacity / 2 + WarningCount)
+			{
+				WW_LOG(LogEditor, Warning, "Warning {}", Index);
+			}
+			else
+			{
+				WW_LOG(LogEditor, Log, "Message {}", Index);
+			}
 		}
 		Test.DrawFrames(3);
 		REQUIRE(Test.HasItem(Line(Capacity - 1)));
@@ -446,9 +455,55 @@ TEST_SUITE("FOutputLogPanel")
 		}
 		CHECK_FALSE(Test.HasItem(Line(Capacity - 1)));
 
-		// Another choice among the messages is another list, which begins where lists begin.
+		// Another choice among the messages is another list, fetched with all of its lines.
 		Choose(Test, "Verbosity", "Warnings and errors");
-		CHECK(CountLines(Test) == 0);
+		CHECK(CountLines(Test) == WarningCount);
+		CHECK_FALSE(Test.HasItem(Line(WarningCount)));
+		CHECK(CountLoggedProblems(Test.Capture) == WarningCount);
+	}
+
+	TEST_CASE("At another scale the lines are measured again, and a line that no longer fits gives the list its bar")
+	{
+		FLogTest Test;
+		constexpr int32 LineCount = 200;
+		constexpr int32 SettlingFrameCount = 6;
+		// A message whose line is two thirds as wide as the list at a scale of one: it fits then, and not at twice the
+		// scale. A line begins with what it says of the message, so the width of a W is found from two lines that
+		// differ by ten of them.
+		WW_LOG(LogEditor, Log, "{}", std::string(10, 'W'));
+		WW_LOG(LogEditor, Log, "{}", std::string(20, 'W'));
+		Test.DrawFrames(SettlingFrameCount);
+		const double TenWide = static_cast<double>(Test.RequireItem(Line(0)).GetWidth());
+		const double LetterWidth = (static_cast<double>(Test.RequireItem(Line(1)).GetWidth()) - TenWide) / 10.0;
+		const double Beginning = TenWide - 10.0 * LetterWidth;
+		const double ListWidth = static_cast<double>(Test.RequireItem("OutputLog/Messages").GetWidth());
+		REQUIRE(LetterWidth > 0.0);
+		const std::string Long(static_cast<std::size_t>((ListWidth * 2.0 / 3.0 - Beginning) / LetterWidth), 'W');
+		const auto LogLines = [&Long]()
+		{
+			for (int32 Index = 0; Index + 1 < LineCount; ++Index)
+			{
+				WW_LOG(LogEditor, Log, "Message {}", Index);
+			}
+			WW_LOG(LogEditor, Log, "{}", Long);
+		};
+
+		// Logged at twice the scale, the long message is measured at it: the bar lies below the last line.
+		Test.Ui->SetScale(2.0f);
+		Test.Editor.ClearLog();
+		LogLines();
+		Test.DrawFrames(SettlingFrameCount);
+		const float BottomMeasuredAtTwo = Test.RequireItem(Line(LineCount - 1)).Bottom;
+
+		// Logged at a scale of one, where it fits, and then shown at twice the scale with nothing logged since.
+		Test.Ui->SetScale(1.0f);
+		Test.Editor.ClearLog();
+		LogLines();
+		Test.DrawFrames(SettlingFrameCount);
+		Test.Ui->SetScale(2.0f);
+		Test.DrawFrames(SettlingFrameCount);
+
+		CHECK(Test.RequireItem(Line(LineCount - 1)).Bottom == BottomMeasuredAtTwo);
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
