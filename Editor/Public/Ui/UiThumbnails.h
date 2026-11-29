@@ -28,10 +28,11 @@ class WTexture;
  * until it is, the tile shows the one it showed. The state is what the picture is drawn from. For an asset that is
  * loaded, that is the file as it was read or last written by the editor (WAssetPackage::GetFileStamp), whatever
  * another program has written to the file since: its picture is what the editor has of it, as the viewport shows it.
- * The same holds for a model whose whole file is asked for, which is drawn from what is loaded of it. For one that is
- * not loaded, it is the file as the tile says it is. And for an asset that the editor keeps changed, it is also the
- * editor's changes (FEditedAssets::GetRevision), taken as they were for as long as a step of the history is open: what
- * is changed over many frames is drawn once, when it is done.
+ * The same holds for a model whose whole file is asked for, which is drawn from what is loaded of it, and for a key of
+ * a picture whose other key is loaded, which is drawn of the pixels read for that
+ * (FAssetPictures::FindPackageDrawnFrom). For one that is not loaded, it is the file as the tile says it is. And for an
+ * asset that the editor keeps changed, it is also the editor's changes (FEditedAssets::GetRevision), taken as they were
+ * for as long as a step of the history is open: what is changed over many frames is drawn once, when it is done.
  *
  * Drawing reads an asset that is not loaded from its file as it is then, which may be later than the tile knew of: it
  * loads the asset, or reads a picture or an environment without loading it (FAssetPictures). A picture so drawn is of

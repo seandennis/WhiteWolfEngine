@@ -1,18 +1,15 @@
 #include "Ui/UiThumbnails.h"
 
-#include "Assets/Asset.h"
 #include "Assets/AssetManager.h"
 #include "Assets/AssetPackage.h"
 #include "Assets/AssetPath.h"
 #include "Assets/AssetPictures.h"
 #include "Assets/EditedAssets.h"
-#include "Core/FileHelper.h"
 #include "Core/FileStamp.h"
 #include "Editor.h"
 #include "EditorGraphics.h"
 #include "Object/ObjectGlobals.h"
 #include "Project/Project.h"
-#include "Rendering/GltfImporter.h"
 #include "Rendering/Image.h"
 #include "Rendering/Texture.h"
 #include "Rendering/TextureColorSpace.h"
@@ -29,28 +26,13 @@
 namespace
 {
 	/**
-	 * Returns the stamp of the package that FAssetPictures draws an asset from while it is loaded: the asset's own, or,
-	 * for the whole file of a model, the model's, from which FAssetPictures places the model. Nothing while there is
-	 * none: the asset is then drawn from its file as the file is.
+	 * Returns the stamp of the package that FAssetPictures draws an asset from while it is loaded
+	 * (FAssetPictures::FindPackageDrawnFrom). Nothing while there is none: the asset is then drawn from its file as the
+	 * file is.
 	 */
 	std::optional<FFileStamp> FindLoadedStamp(std::string_view AssetPath)
 	{
-		const WAssetPackage* Package = nullptr;
-		if (const WAsset* const Loaded = FAssetManager::FindLoaded(AssetPath))
-		{
-			Package = Loaded->GetPackage();
-		}
-		else
-		{
-			std::string Error;
-			const std::optional<FAssetPath> Path = FAssetPath::Parse(AssetPath, Error);
-			const bool bIsModel = Path.has_value() && Path->Key.empty() &&
-				FGltfImporter::IsGltfFile(FFileHelper::PathFromUtf8(Path->File));
-			if (bIsModel)
-			{
-				Package = FAssetManager::FindLoadedPackage(Path->File);
-			}
-		}
+		const WAssetPackage* const Package = FAssetPictures::FindPackageDrawnFrom(AssetPath);
 		if (Package == nullptr)
 		{
 			return std::nullopt;

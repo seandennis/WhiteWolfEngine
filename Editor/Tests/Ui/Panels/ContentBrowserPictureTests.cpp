@@ -17,6 +17,7 @@
 #include "Rendering/ImageFile.h"
 #include "Rendering/Material.h"
 #include "Rendering/TestGltfFiles.h"
+#include "Rendering/Texture.h"
 #include "TestEditorObjects.h"
 #include "TestSupport/ScopedTempDirectory.h"
 #include "Ui/EditorUi.h"
@@ -368,6 +369,41 @@ TEST_SUITE("FContentBrowserPanel pictures")
 		CHECK(ReadPictureMiddle(Test, Tile) == FColor(255, 0, 0, 255));
 
 		Test.ReturnFromAnotherProgram();
+		DrawUntilPicturesAreDrawn(Test);
+		CHECK(ReadPictureMiddle(Test, Tile) == FColor(0, 0, 255, 255));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A picture whose other key is loaded shows the pixels read for that, until they are let go of")
+	{
+		FContentBrowserTest Test;
+		Test.WritePicture("Paint.png");
+		Test.Refresh();
+		// The picture is used as data, as a material's normal texture is.
+		std::string Error;
+		WTexture* const Data = FAssetManager::Load<WTexture>("Paint.png#Linear", Error);
+		REQUIRE(Data != nullptr);
+		Data->AddToRoot();
+		DrawUntilPicturesAreDrawn(Test);
+		const std::string Tile = "ContentBrowser/Tile/Paint.png";
+		REQUIRE(ReadPictureMiddle(Test, Tile) == FColor(255, 0, 0, 255));
+
+		// Another program paints it blue, and the content is read again: the tile shows what the colour texture would
+		// be made of, once loaded.
+		WritePictureAgain(Test, "Paint.png", FColor(0, 0, 255, 255));
+		Test.ReturnFromAnotherProgram();
+		DrawUntilPicturesAreDrawn(Test);
+		CHECK(ReadPictureMiddle(Test, Tile) == FColor(255, 0, 0, 255));
+
+		// Loaded, the colour texture is made of those pixels, and its picture stays.
+		REQUIRE(FAssetManager::Load<WTexture>("Paint.png", Error) != nullptr);
+		DrawUntilPicturesAreDrawn(Test);
+		CHECK(ReadPictureMiddle(Test, Tile) == FColor(255, 0, 0, 255));
+
+		// Once what was read is let go of, the tile shows the file as it is.
+		Data->RemoveFromRoot();
+		CollectGarbage();
+		REQUIRE(FAssetManager::FindLoadedPackage("Paint.png") == nullptr);
 		DrawUntilPicturesAreDrawn(Test);
 		CHECK(ReadPictureMiddle(Test, Tile) == FColor(0, 0, 255, 255));
 		CHECK(CountLoggedProblems(Test.Capture) == 0);

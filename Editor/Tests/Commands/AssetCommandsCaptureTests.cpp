@@ -219,6 +219,21 @@ TEST_SUITE("Asset commands capture")
 		CHECK_FALSE(Test.Editor.GetGraphics().IsOpen());
 	}
 
+	TEST_CASE("A key of a picture whose other key is loaded is shown as loading it would make it, of the pixels read")
+	{
+		FAssetCommandTest Test;
+		WriteContentPicture(Test, "Bumps.png", FImage(2, 2, FColor(255, 0, 0, 255)));
+		// The picture is used as data, as a normal texture is, and another program then paints it blue.
+		LoadOrFail("Bumps.png#Linear");
+		WriteContentPicture(Test, "Bumps.png", FImage(2, 2, FColor(0, 0, 255, 255)));
+
+		CHECK(IsAll(CapturePicture(Test, "Bumps.png", 2), FColor(255, 0, 0, 255)));
+		CHECK(FAssetManager::FindLoaded("Bumps.png") == nullptr);
+		// Loaded, the colour texture is of those pixels, and so is its picture.
+		LoadOrFail("Bumps.png");
+		CHECK(IsAll(CapturePicture(Test, "Bumps.png", 2), FColor(255, 0, 0, 255)));
+	}
+
 	TEST_CASE("A larger picture is made smaller to fit, its colours averaged as light, and a data texture's as stored")
 	{
 		FAssetCommandTest Test;

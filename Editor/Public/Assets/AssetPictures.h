@@ -9,6 +9,7 @@
 
 class FEditorGraphics;
 class FImage;
+class WAssetPackage;
 class WEntity;
 class WMaterial;
 class WScene;
@@ -29,8 +30,10 @@ class WStaticMesh;
  *
  * An asset whose file is not loaded is loaded for its picture and let go after: a collection is asked for
  * (FGarbageCollector::RequestCollection), as it is after every picture on the stage. A picture or an environment that
- * is a file of its own and is not loaded is read from its file and not loaded at all. The stage is a scene of its own,
- * never edited or played, made for the first picture that needs it and kept in the root set until this is destroyed.
+ * is a file of its own and is not loaded is read from its file and not loaded at all, but for a key of a picture
+ * whose other key is loaded, which is drawn of the pixels read for that (FindPackageDrawnFrom). The stage is a scene
+ * of its own, never edited or played, made for the first picture that needs it and kept in the root set until this is
+ * destroyed.
  */
 class FAssetPictures
 {
@@ -61,6 +64,16 @@ public:
 	 */
 	EDITOR_API bool Draw(
 		FEditorGraphics& Graphics, std::string_view AssetPath, int32 Size, FImage& OutPicture, std::string& OutError);
+
+	/**
+	 * Returns the package that the picture of an asset is drawn from while it is loaded, or null while the picture is
+	 * drawn from the file as the file is now. That is the asset's own package while the asset is loaded; the model's
+	 * for the whole file of a model, which is placed from what is loaded of it; and for a key of a picture that is not
+	 * loaded, the picture's while it holds the texture of the other key, of whose pixels loading this key makes its
+	 * texture (FAssetManager::Load). A picture drawn from a package shows the file as the package has it, whatever
+	 * another program has written to the file since.
+	 */
+	static const WAssetPackage* FindPackageDrawnFrom(std::string_view AssetPath);
 
 private:
 	/** Returns the stage, made the first time it is asked for. */

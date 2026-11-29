@@ -449,6 +449,49 @@ TEST_SUITE("FUiThumbnails")
 		CHECK(GetOnlyColor(*After) == Blue);
 	}
 
+	TEST_CASE("A key of a picture whose other key is loaded is of the pixels read for that, until they are let go of")
+	{
+		FAssetCommandTest Test;
+		WriteContentPicture(Test, "Paint.png", Red);
+		std::string Error;
+		WAsset* const Data = FAssetManager::Load("Paint.png#Linear", Error);
+		REQUIRE(Data != nullptr);
+		Data->AddToRoot();
+		FUiThumbnails Thumbnails;
+		RunFrame(Thumbnails, Test.Editor, {MakeRequest(Test, "Paint.png")});
+		const WTexture* const Before = RunFrame(Thumbnails, Test.Editor, {MakeRequest(Test, "Paint.png")})[0].Texture;
+		REQUIRE(Before != nullptr);
+		CHECK(GetOnlyColor(*Before) == Red);
+
+		// Another program writes the file, later. The colour key, which is not loaded, would be made of the pixels read
+		// for the data key, and so its picture stays, and stays once it is loaded.
+		const std::filesystem::path File = Test.GetContentDirectory() / "Paint.png";
+		const std::filesystem::file_time_type Written = std::filesystem::last_write_time(File);
+		WriteContentPicture(Test, "Paint.png", Blue);
+		std::filesystem::last_write_time(File, Written + std::chrono::seconds(2));
+		const FUiThumbnails::FRequest Rewritten = MakeRequest(Test, "Paint.png");
+		for (int32 Frame = 0; Frame < 3; ++Frame)
+		{
+			CHECK(RunFrame(Thumbnails, Test.Editor, {Rewritten}).front().Texture == Before);
+			CHECK_FALSE(Thumbnails.GetProgress().has_value());
+		}
+		REQUIRE(FAssetManager::Load("Paint.png", Error) != nullptr);
+		for (int32 Frame = 0; Frame < 3; ++Frame)
+		{
+			CHECK(RunFrame(Thumbnails, Test.Editor, {Rewritten}).front().Texture == Before);
+			CHECK_FALSE(Thumbnails.GetProgress().has_value());
+		}
+
+		// Let go of and collected, the pixels that were read are no longer what the picture is of: the file is.
+		Data->RemoveFromRoot();
+		CollectGarbage();
+		REQUIRE(FAssetManager::FindLoadedPackage("Paint.png") == nullptr);
+		CHECK(RunFrame(Thumbnails, Test.Editor, {Rewritten}).front().Texture == Before);
+		const WTexture* const After = RunFrame(Thumbnails, Test.Editor, {Rewritten}).front().Texture;
+		REQUIRE(After != nullptr);
+		CHECK(GetOnlyColor(*After) == Blue);
+	}
+
 	TEST_CASE("An asset loaded only to be drawn is drawn once, also from a file written after the tile looked at it")
 	{
 		FAssetCommandTest Test;

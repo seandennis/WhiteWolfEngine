@@ -2,6 +2,7 @@
 
 #include "Assets/Asset.h"
 #include "Assets/AssetManager.h"
+#include "Assets/AssetPackage.h"
 #include "Assets/AssetPath.h"
 #include "Core/FileHelper.h"
 #include "EditorGraphics.h"
@@ -331,6 +332,24 @@ namespace
 		}
 		return FitPicture(Picture, bIsLinear ? ETextureColorSpace::Linear : ETextureColorSpace::Srgb, Size);
 	}
+
+	/**
+	 * Returns the texture that the package of a picture file holds while a key of it is not loaded: that of its other
+	 * key, of whose pixels loading this key makes its texture (FAssetManager::Load). Null for any other asset, and
+	 * while the package holds no texture.
+	 */
+	const WTexture* FindTextureOfOtherKey(const FAssetPath& Path)
+	{
+		const bool bIsKeyOfPicture = FAssetManager::IsOneAsset(Path.File) &&
+			FAssetManager::CanHoldAssetsOfClass(Path.File, *WTexture::StaticClass()) &&
+			(Path.Key.empty() || Path.Key == FAssetManager::LinearTextureKey);
+		const WAssetPackage* const Package = bIsKeyOfPicture ? FAssetManager::FindLoadedPackage(Path.File) : nullptr;
+		if (Package == nullptr || Package->GetAssets().empty())
+		{
+			return nullptr;
+		}
+		return Cast<WTexture>(Package->GetAssets().front().Get());
+	}
 }
 
 FAssetPictures::FAssetPictures() = default;
@@ -364,6 +383,14 @@ bool FAssetPictures::Draw(
 	const bool bWasLoaded = Asset != nullptr;
 	if (Asset == nullptr)
 	{
+		// The key of a picture whose package holds the other is what loading it would give: the pixels read for that.
+		if (const WTexture* const Other = FindTextureOfOtherKey(*Path))
+		{
+			const bool bIsLinear = Path->Key == FAssetManager::LinearTextureKey;
+			OutPicture =
+				FitPicture(Other->GetImage(), bIsLinear ? ETextureColorSpace::Linear : ETextureColorSpace::Srgb, Size);
+			return true;
+		}
 		std::string ReadError;
 		std::optional<FImage> Read = ReadPictureFile(*Path, Size, ReadError);
 		if (Read.has_value())
@@ -425,6 +452,26 @@ bool FAssetPictures::Draw(
 		FGarbageCollector::RequestCollection();
 	}
 	return bIsDrawn;
+}
+
+const WAssetPackage* FAssetPictures::FindPackageDrawnFrom(std::string_view AssetPath)
+{
+	if (const WAsset* const Loaded = FAssetManager::FindLoaded(AssetPath))
+	{
+		return Loaded->GetPackage();
+	}
+	std::string Error;
+	const std::optional<FAssetPath> Path = FAssetPath::Parse(AssetPath, Error);
+	if (!Path.has_value())
+	{
+		return nullptr;
+	}
+	const bool bIsModel = Path->Key.empty() && FGltfImporter::IsGltfFile(FFileHelper::PathFromUtf8(Path->File));
+	if (bIsModel || FindTextureOfOtherKey(*Path) != nullptr)
+	{
+		return FAssetManager::FindLoadedPackage(Path->File);
+	}
+	return nullptr;
 }
 
 WScene& FAssetPictures::GetStage()
