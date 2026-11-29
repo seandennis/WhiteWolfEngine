@@ -39,11 +39,12 @@ public:
 	const std::vector<std::string>& GetWarnings() const;
 
 	/**
-	 * Returns the stamp that the file had just before the package was made from it, or, once the file was written from
-	 * the package's assets, the stamp of the file as it was then written (FAssetManager::NoteFileWritten): what tells
-	 * whoever shows the package's assets which state of the file they are. The assets are of that state or of a later
-	 * one, never of an earlier: a picture's textures are read when they are first asked for. Empty for what the engine
-	 * has built in.
+	 * Returns the stamp that the file had just before it was read: before the package was made from it, or, for a
+	 * picture, whose package is made empty, before its first texture was read. Once the file was written from the
+	 * package's assets, the stamp of the file as it was then written (FAssetManager::NoteFileWritten). It tells whoever
+	 * shows the package's assets which state of the file they are: they are of that state or of a later one, never of
+	 * an earlier, as a picture's other texture is read when it is first asked for. Empty for what the engine has built
+	 * in.
 	 */
 	const FFileStamp& GetFileStamp() const;
 

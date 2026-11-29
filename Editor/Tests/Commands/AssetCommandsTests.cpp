@@ -2,6 +2,7 @@
 #include "Assets/AssetPackage.h"
 #include "Commands/TestAssetCommands.h"
 #include "Core/FileHelper.h"
+#include "Core/FileStamp.h"
 #include "Editor.h"
 #include "Json/JsonValue.h"
 #include "Math/Color.h"
@@ -548,6 +549,8 @@ TEST_SUITE("Asset commands")
 		CHECK(Imported.HasSucceeded());
 		REQUIRE(Texture != nullptr);
 		CHECK(Texture->GetImage().GetWidth() == 4);
+		// The package says that it is of the new file, whose picture it holds.
+		CHECK(Package->GetFileStamp() == FFileStamp::Read(Test.GetContentDirectory() / "Textures" / "Wood.png"));
 	}
 
 	TEST_CASE("A picture that cannot be read leaves nothing loaded, and a picture of its name is imported right after")

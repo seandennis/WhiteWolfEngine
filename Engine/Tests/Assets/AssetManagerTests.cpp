@@ -5,10 +5,12 @@
 #include "Assets/TestAssets.h"
 #include "Core/FileHelper.h"
 #include "Core/FileStamp.h"
+#include "Math/Color.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/TestObjects.h"
 #include "Object/WeakObjectPtr.h"
 #include "Rendering/EnvironmentMap.h"
+#include "Rendering/Image.h"
 #include "Rendering/Material.h"
 #include "Rendering/StaticMesh.h"
 #include "Rendering/Texture.h"
@@ -579,6 +581,36 @@ TEST_SUITE("FAssetManager")
 		WAsset* const Cube = FAssetManager::Load(FAssetManager::CubeShape, Error);
 		const FScopedRoot CubeRoot(Cube);
 		CHECK(Cube->GetPackage()->GetFileStamp() == FFileStamp());
+	}
+
+	TEST_CASE("A picture's package has the stamp that its file had when its first texture was read")
+	{
+		const FScopedObjectTest ObjectTest;
+		const FScopedContentDirectory Content;
+		Content.WritePicture("Wood.png", FColor(255, 0, 0, 255));
+		const std::filesystem::path File = Content.GetPath() / "Wood.png";
+		std::string Error;
+		// A picture's package is made empty, and its texture read from the file when it is first asked for.
+		WAssetPackage* const Package = FAssetManager::LoadPackage("Wood.png", Error);
+		REQUIRE(Package != nullptr);
+		const FScopedRoot PackageRoot(Package);
+		REQUIRE(Package->GetAssets().empty());
+
+		// Another program writes another picture in its place before that.
+		Content.WritePicture("Wood.png", FColor(0, 0, 255, 255));
+		std::filesystem::last_write_time(File, Package->GetFileStamp().WriteTime + std::chrono::seconds(2));
+		const FFileStamp Rewritten = FFileStamp::Read(File);
+		REQUIRE(Rewritten != Package->GetFileStamp());
+
+		const WTexture* const Texture = Cast<WTexture>(FAssetManager::Load("Wood.png", Error));
+		REQUIRE(Texture != nullptr);
+		CHECK(Texture->GetImage().GetPixel(0, 0) == FColor(0, 0, 255, 255));
+		CHECK(Package->GetFileStamp() == Rewritten);
+
+		// The package holds a texture of that state from then on, and keeps the stamp when its other texture is read.
+		std::filesystem::last_write_time(File, Rewritten.WriteTime + std::chrono::seconds(2));
+		REQUIRE(FAssetManager::Load("Wood.png#Linear", Error) != nullptr);
+		CHECK(Package->GetFileStamp() == Rewritten);
 	}
 
 	TEST_CASE("A package whose file was written with what it holds has the stamp of the file as it is then")
