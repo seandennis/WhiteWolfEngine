@@ -5,8 +5,9 @@
 class FCommandRegistry;
 
 /**
- * The commands that say from where and how the viewport shows the scene: Viewport.GetCamera, Viewport.SetCamera,
- * Viewport.GetViewMode and Viewport.SetViewMode.
+ * The commands that say from where and how the viewport shows the scene, and that take its picture:
+ * Viewport.GetCamera, Viewport.SetCamera, Viewport.Focus, Viewport.GetViewMode, Viewport.SetViewMode and
+ * Viewport.Capture.
  */
 class FViewportCommands
 {

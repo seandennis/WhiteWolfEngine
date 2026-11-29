@@ -5,7 +5,7 @@
 class FCommandRegistry;
 
 /**
- * The commands that act on components: Component.Add and Component.Remove.
+ * The commands that act on components: Component.Add, Component.Remove and Component.ListClasses.
  */
 class FComponentCommands
 {

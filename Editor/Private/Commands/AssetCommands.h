@@ -5,8 +5,9 @@
 class FCommandRegistry;
 
 /**
- * The commands that act on the assets of the project: Asset.Import, Asset.List, Asset.Describe,
- * Asset.GetProperties, Asset.CreateMaterial, Asset.SetProperty, Asset.Save and Asset.Place.
+ * The commands that act on the assets of the project and on its folders: Asset.Import, Asset.List,
+ * Asset.ListFolders, Asset.Describe, Asset.GetProperties, Asset.CreateMaterial, Asset.CreateFolder,
+ * Asset.SetProperty, Asset.Save, Asset.Place and Asset.Capture.
  */
 class FAssetCommands
 {
