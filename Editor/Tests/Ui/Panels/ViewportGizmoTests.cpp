@@ -1119,6 +1119,60 @@ TEST_SUITE("FViewportGizmo")
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
+	TEST_CASE("Redoing in the middle of a drag does nothing, and the drag goes on")
+	{
+		FEditorUiTest Test;
+		LookFromFront(Test);
+		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
+		Test.Editor.SetSelection({Crate});
+		Test.DrawFrame();
+		// A move that is undone, so that there is something to redo.
+		PressAt(Test, Test.RequireItem(Handle("X")).GetCenter(), EMouseButton::Left);
+		MoveBy(Test, FVector2D(40.0, 0.0));
+		Release(Test, EMouseButton::Left);
+		Test.PressKey(EKey::Z, {EKey::LeftControl});
+		REQUIRE(Test.Editor.GetHistory().CanRedo());
+		REQUIRE(GetTransform(Test, Crate) == FTransform());
+
+		PressAt(Test, Test.RequireItem(Handle("X")).GetCenter(), EMouseButton::Left);
+		MoveBy(Test, FVector2D(40.0, 0.0));
+		const double Moved = GetTransform(Test, Crate).Location.x;
+		REQUIRE(Moved > 0.1);
+		Test.PressKey(EKey::Y, {EKey::LeftControl});
+
+		CHECK(Test.Editor.IsStepOpen());
+		MoveBy(Test, FVector2D(40.0, 0.0));
+		CHECK(GetTransform(Test, Crate).Location.x > Moved);
+		Release(Test, EMouseButton::Left);
+		Test.DrawFrames(3);
+		CHECK(CountSteps(Test, "Move") == 1);
+		CHECK_FALSE(Test.Editor.GetHistory().CanRedo());
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("Undoing while a handle is held that has not moved, with nothing to undo, does nothing")
+	{
+		FEditorUiTest Test;
+		LookFromFront(Test);
+		WScene* const Opened = NewObject<WScene>();
+		WEntity* const CrateEntity = Opened->CreateEntity("Crate");
+		REQUIRE(CrateEntity != nullptr);
+		const int64 Crate = CrateEntity->GetId();
+		Test.Editor.SetScene(*Opened, {});
+		Test.Editor.SetSelection({Crate});
+		Test.DrawFrame();
+
+		PressAt(Test, Test.RequireItem(Handle("X")).GetCenter(), EMouseButton::Left);
+		REQUIRE(Test.Editor.IsStepOpen());
+		Test.PressKey(EKey::Z, {EKey::LeftControl});
+		Release(Test, EMouseButton::Left);
+		Test.DrawFrames(3);
+
+		CHECK(GetTransform(Test, Crate) == FTransform());
+		CHECK_FALSE(Test.Editor.GetHistory().CanUndo());
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
 	TEST_CASE("A drag ends when what is selected is no longer what it was")
 	{
 		FEditorUiTest Test;

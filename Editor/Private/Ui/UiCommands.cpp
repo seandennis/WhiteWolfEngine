@@ -245,9 +245,15 @@ std::optional<std::vector<FUiAsset>> FUiCommands::DescribeAssetFile(
 void FUiCommands::Undo(FEditor& Editor)
 {
 	// With nothing to undo, or while a game plays, the command would fail, and a key that is pressed once too often
-	// is no failure worth a line in the log. What a step that is open has changed is not in the history yet, and is
-	// undone too.
-	if (!Editor.IsPlaying() && (Editor.GetHistory().CanUndo() || Editor.IsStepOpen()))
+	// is no failure worth a line in the log. A game is asked about first: during one, a step stays open (FEditor).
+	if (Editor.IsPlaying())
+	{
+		return;
+	}
+	// What a step that is open has changed is a step of its own once it ends, and is undone too; one that has changed
+	// nothing, as a press on a handle that has not moved yet, is none, and leaves nothing to undo.
+	EndChange(Editor);
+	if (Editor.GetHistory().CanUndo())
 	{
 		Editor.ExecuteCommand("Edit.Undo", FJsonValue());
 	}
@@ -255,7 +261,9 @@ void FUiCommands::Undo(FEditor& Editor)
 
 void FUiCommands::Redo(FEditor& Editor)
 {
-	if (!Editor.IsPlaying() && Editor.GetHistory().CanRedo())
+	// While a step is open, as in the middle of a drag, nothing is redone: what the step changes takes the place of
+	// what could have been redone, and a redo would end the step and then fail.
+	if (!Editor.IsPlaying() && !Editor.IsStepOpen() && Editor.GetHistory().CanRedo())
 	{
 		Editor.ExecuteCommand("Edit.Redo", FJsonValue());
 	}

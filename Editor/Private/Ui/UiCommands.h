@@ -98,10 +98,16 @@ public:
 	static std::optional<std::vector<FUiAsset>> DescribeAssetFile(
 		FEditor& Editor, const std::string& File, std::string& OutError);
 
-	/** Edit.Undo: undoes the last step of the history, if there is one and no game plays. */
+	/**
+	 * Edit.Undo: ends a change that is under way (EndChange), and then undoes the last step of the history, if there
+	 * is one and no game plays.
+	 */
 	static void Undo(FEditor& Editor);
 
-	/** Edit.Redo: redoes the step that was undone last, if there is one and no game plays. */
+	/**
+	 * Edit.Redo: redoes the step that was undone last, if there is one, no game plays and no step is open: what an
+	 * open step changes takes the place of what could be redone.
+	 */
 	static void Redo(FEditor& Editor);
 
 	/**
