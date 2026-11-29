@@ -61,7 +61,8 @@ public:
 
 	/**
 	 * Returns the path that UTF-8 text names: the opposite of PathToUtf8. It never fails: bytes of text that are not
-	 * UTF-8 become the replacement character, U+FFFD, so that the path names a file that is not there.
+	 * UTF-8 become the replacement character, U+FFFD, and the path then names another file, which may be there. So
+	 * text that comes in from outside is checked where it comes in, before a path is made of it (D-099).
 	 */
 	ENGINE_API static std::filesystem::path PathFromUtf8(std::string_view Text);
 

@@ -50,4 +50,18 @@ public:
 	 * of each byte that belongs to no whole character.
 	 */
 	ENGINE_API static std::string MakeValid(std::string_view Text);
+
+	/**
+	 * Returns text of UTF-16, as Windows keeps the names of files and the command line of a program, as UTF-8.
+	 *
+	 * @return The text, or nothing if it holds half of a surrogate pair without the other half beside it, which no
+	 * text can hold and Windows lets a name hold.
+	 */
+	ENGINE_API static std::optional<std::string> FromUtf16(std::u16string_view Text);
+
+	/**
+	 * Returns text of UTF-16 as UTF-8, with ReplacementCharacter in the place of each half of a surrogate pair that has
+	 * not the other half beside it. It never fails, and the text is then other text: for what is only shown.
+	 */
+	ENGINE_API static std::string FromUtf16Mended(std::u16string_view Text);
 };

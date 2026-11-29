@@ -34,7 +34,7 @@ public:
 	/** Returns the argument of a Number or Integer parameter. */
 	EDITOR_API double GetNumber(std::string_view Name) const;
 
-	/** Returns the argument of a String parameter. */
+	/** Returns the argument of a String parameter, which the registry has checked to be UTF-8. */
 	EDITOR_API const std::string& GetString(std::string_view Name) const;
 
 	/** Returns the argument of a parameter of any type, as JSON. */

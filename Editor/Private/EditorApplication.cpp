@@ -2,6 +2,7 @@
 
 #include "Agent/AgentServer.h"
 #include "Core/FileHelper.h"
+#include "Core/Utf8.h"
 #include "Editor.h"
 #include "EditorWindow.h"
 #include "EditorWindowDescription.h"
@@ -17,20 +18,20 @@
 #include "Settings/EditorSettings.h"
 #include "Ui/EditorUi.h"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <format>
 #include <memory>
 #include <optional>
 #include <ostream>
+#include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 namespace
 {
-	constexpr int32 SuccessExitCode = 0;
-	constexpr int32 FailureExitCode = 1;
-	constexpr int32 UsageErrorExitCode = 2;
-
 	constexpr std::string_view Usage =
 		"White Wolf Engine editor\n"
 		"\n"
@@ -123,7 +124,7 @@ namespace
 		FLog::AddSink(LogSink);
 
 		const bool bIsScreenshot = ScreenshotPath.has_value();
-		int32 ExitCode = FailureExitCode;
+		int32 ExitCode = FEditorApplication::FailureExitCode;
 		std::string Error;
 		if (!FPlatform::Initialize(bIsScreenshot ? EPlatformMode::Headless : EPlatformMode::Windowed, Error))
 		{
@@ -147,7 +148,7 @@ namespace
 					const bool bSucceeded =
 						RunFrames(*Window, ScreenshotFrameCount, ScreenshotFrameSeconds, ErrorOutput) &&
 						SavePicture(*Window, *ScreenshotPath, ErrorOutput);
-					ExitCode = bSucceeded ? SuccessExitCode : FailureExitCode;
+					ExitCode = bSucceeded ? FEditorApplication::SuccessExitCode : FEditorApplication::FailureExitCode;
 				}
 				else
 				{
@@ -157,7 +158,7 @@ namespace
 					Window->GetUi().AskForProject();
 
 					const bool bSucceeded = RunFrames(*Window, std::nullopt, std::nullopt, ErrorOutput);
-					ExitCode = bSucceeded ? SuccessExitCode : FailureExitCode;
+					ExitCode = bSucceeded ? FEditorApplication::SuccessExitCode : FEditorApplication::FailureExitCode;
 				}
 			}
 			// The editor's scene is destroyed with the editor; this returns its memory before the process ends.
@@ -190,6 +191,16 @@ namespace
 int32 FEditorApplication::Run(
 	const std::vector<std::string>& Arguments, std::istream& Input, std::ostream& Output, std::ostream& ErrorOutput)
 {
+	// A path made of what can be read of an argument that is not text would name another file (D-099).
+	const auto NotUtf8 =
+		std::ranges::find_if(Arguments, [](const std::string& Argument) { return !FUtf8::IsValid(Argument); });
+	if (NotUtf8 != Arguments.end())
+	{
+		ErrorOutput << std::format(
+			"The editor cannot read its command line: \"{}\" is not UTF-8.\n", FUtf8::MakeValid(*NotUtf8));
+		return UsageErrorExitCode;
+	}
+
 	if (Arguments.empty())
 	{
 		return RunInWindow(std::nullopt, ErrorOutput);

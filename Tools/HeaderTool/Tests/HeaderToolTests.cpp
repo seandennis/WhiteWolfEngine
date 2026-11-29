@@ -213,4 +213,44 @@ TEST_SUITE("FHeaderTool")
 		CHECK(Run.Errors.find("cannot read the directory") != std::string::npos);
 		CHECK_FALSE(std::filesystem::exists(Output));
 	}
+
+	TEST_CASE("A header whose name has letters of any language is included by that name, in UTF-8")
+	{
+		const FScopedTempDirectory TempDirectory;
+		const std::filesystem::path Root = TempDirectory.GetPath() / "Public";
+		const std::filesystem::path Output = TempDirectory.GetPath() / "Module.generated.cpp";
+		// Letters of two and three bytes, and one of four, which Windows keeps as a surrogate pair.
+		WriteTextFile(Root / std::filesystem::path(u8"Gr\u00F6\u00DFe\u52C7") / "Door.h", DoorHeader);
+		WriteTextFile(Root / std::filesystem::path(u8"Wolf\U0001F43A.h"),
+			"WCLASS()\nclass WWolf : public WObject\n{\n\tWW_DECLARE_CLASS(WWolf, WObject)\n};\n");
+
+		const FToolRun Run = RunTool({"--output", Output.string(), "--root", Root.string()});
+
+		CHECK(Run.ExitCode == 0);
+		CHECK(Run.Errors.empty());
+		const std::string Generated = ReadTextFile(Output);
+		CHECK(Generated.find("#include \"Gr\xC3\xB6\xC3\x9F"
+							 "e\xE5\x8B\x87/Door.h\"\n") != std::string::npos);
+		CHECK(Generated.find("#include \"Wolf\xF0\x9F\x90\xBA.h\"\n") != std::string::npos);
+	}
+
+#if defined(_WIN32)
+	TEST_CASE("A header whose name no text can hold is an error that names it, and nothing is written")
+	{
+		const FScopedTempDirectory TempDirectory;
+		const std::filesystem::path Root = TempDirectory.GetPath() / "Public";
+		const std::filesystem::path Output = TempDirectory.GetPath() / "Module.generated.cpp";
+		// Windows lets a name hold half of a surrogate pair without the other half, which no text can hold, and so no
+		// #include of the generated file could name it.
+		const std::wstring Name{L'D', L'o', L'o', L'r', static_cast<wchar_t>(0xD800), L'.', L'h'};
+		WriteTextFile(Root / std::filesystem::path(Name), DoorHeader);
+
+		const FToolRun Run = RunTool({"--output", Output.string(), "--root", Root.string()});
+
+		CHECK(Run.ExitCode == 2);
+		CHECK(Run.Errors.find("error: the name of '") != std::string::npos);
+		CHECK(Run.Errors.find("/Public/Door\xEF\xBF\xBD.h' is not text") != std::string::npos);
+		CHECK_FALSE(std::filesystem::exists(Output));
+	}
+#endif
 }

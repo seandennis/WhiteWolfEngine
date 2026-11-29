@@ -418,7 +418,10 @@ public:
 	/**
 	 * Returns the text that names a file to a command, and to the user: its path relative to the content
 	 * directory of the project, with forward slashes, if the file is inside that directory, and its whole path
-	 * otherwise. ResolveFilePath makes the file of it again.
+	 * otherwise. ResolveFilePath makes the file of it again, unless a name in the path is one that no text can hold,
+	 * with half of a surrogate pair in it on Windows or bytes that are not UTF-8 elsewhere: such a file is named by
+	 * its whole path as FFileHelper::PathToUtf8 writes it, with U+FFFD, also inside the content directory, and that
+	 * text names another file (D-099).
 	 */
 	EDITOR_API std::string MakeProjectPath(const std::filesystem::path& File) const;
 

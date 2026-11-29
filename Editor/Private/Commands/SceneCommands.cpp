@@ -201,7 +201,8 @@ void FSceneCommands::Register(FCommandRegistry& Registry)
 	Registry.Register(
 		{"Scene.List",
 			"Returns the scene files of the project: the files in its content directory whose names end in "
-			"\".wwscene\", as paths that Scene.Open takes, in the order of the names. A link to a file is not listed.",
+			"\".wwscene\", as paths that Scene.Open takes, in the order of the names. A link to a file is not listed, "
+			"and neither is a file whose name no text can hold, which a warning in the log names.",
 			{},
 			ECommandEffect::LeavesScene},
 		ListScenes);

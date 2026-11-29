@@ -60,67 +60,14 @@ namespace
 		}
 	}
 
-	/** What becomes of what a path holds and text cannot. */
-	enum class EUnconvertible
-	{
-		/** It becomes the replacement character. */
-		Replace,
-
-		/** The path is not converted. */
-		Refuse,
-	};
-
 #if defined(_WIN32)
 	/**
-	 * Returns UTF-16 text, as Windows keeps the names of files, as UTF-8 text. A name on Windows can hold half of a
-	 * surrogate pair without the other half, which no text can.
+	 * Returns a name as Windows keeps it, as text of UTF-16. A wchar_t of Windows is one unit of UTF-16, and each is
+	 * taken by its value.
 	 */
-	std::optional<std::string> ConvertToUtf8(std::wstring_view Text, EUnconvertible Unconvertible)
+	std::u16string ToUtf16(std::wstring_view Name)
 	{
-		constexpr char32_t FirstHigh = 0xD800;
-		constexpr char32_t FirstLow = 0xDC00;
-		constexpr char32_t LastLow = 0xDFFF;
-		std::string Result;
-		Result.reserve(Text.size());
-		for (std::size_t Index = 0; Index < Text.size(); ++Index)
-		{
-			const char32_t Unit = static_cast<char16_t>(Text[Index]);
-			const bool bIsHalf = Unit >= FirstHigh && Unit <= LastLow;
-			if (!bIsHalf)
-			{
-				FUtf8::AppendCharacter(Result, Unit);
-				continue;
-			}
-			const char32_t Next = Index + 1 < Text.size() ? static_cast<char16_t>(Text[Index + 1]) : U'\0';
-			const bool bIsPair = Unit < FirstLow && Next >= FirstLow && Next <= LastLow;
-			if (bIsPair)
-			{
-				FUtf8::AppendCharacter(
-					Result, static_cast<char32_t>(0x10000 + ((Unit - FirstHigh) << 10) + (Next - FirstLow)));
-				++Index;
-				continue;
-			}
-			if (Unconvertible == EUnconvertible::Refuse)
-			{
-				return std::nullopt;
-			}
-			FUtf8::AppendCharacter(Result, FUtf8::ReplacementCharacter);
-		}
-		return Result;
-	}
-#else
-	/** Returns the bytes of a name, as systems other than Windows keep it, as UTF-8 text, which they need not be. */
-	std::optional<std::string> ConvertToUtf8(std::string_view Text, EUnconvertible Unconvertible)
-	{
-		if (FUtf8::IsValid(Text))
-		{
-			return std::string(Text);
-		}
-		if (Unconvertible == EUnconvertible::Refuse)
-		{
-			return std::nullopt;
-		}
-		return FUtf8::MakeValid(Text);
+		return std::u16string(Name.begin(), Name.end());
 	}
 #endif
 }
@@ -246,15 +193,26 @@ bool FFileHelper::HaveSameBytes(const std::filesystem::path& First, const std::f
 
 std::string FFileHelper::PathToUtf8(const std::filesystem::path& Path)
 {
-	return *ConvertToUtf8(Path.native(), EUnconvertible::Replace);
+	// Windows keeps names in UTF-16, which can hold half of a surrogate pair without the other half; other systems keep
+	// bytes, which need not be UTF-8.
+#if defined(_WIN32)
+	return FUtf8::FromUtf16Mended(ToUtf16(Path.native()));
+#else
+	return FUtf8::MakeValid(Path.native());
+#endif
 }
 
 std::optional<std::string> FFileHelper::ConvertPathToUtf8(const std::filesystem::path& Path)
 {
 #if defined(_WIN32)
-	return ConvertToUtf8(Path.generic_wstring(), EUnconvertible::Refuse);
+	return FUtf8::FromUtf16(ToUtf16(Path.generic_wstring()));
 #else
-	return ConvertToUtf8(Path.generic_string(), EUnconvertible::Refuse);
+	std::string Name = Path.generic_string();
+	if (!FUtf8::IsValid(Name))
+	{
+		return std::nullopt;
+	}
+	return Name;
 #endif
 }
 

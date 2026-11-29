@@ -239,6 +239,9 @@ TEST_SUITE("Project commands")
 		const std::filesystem::path Name(std::string("L\xFF.ww"));
 #endif
 		CHECK(Editor.MakeProjectPath(Content / Name) == FFileHelper::PathToUtf8(Content / Name));
+		// That text names another file, which ResolveFilePath makes of it.
+		CHECK(Editor.ResolveFilePath(FFileHelper::PathFromUtf8(Editor.MakeProjectPath(Content / Name))) !=
+			Content / Name);
 	}
 
 	TEST_CASE("SetProject of another project moves the content directory to it")

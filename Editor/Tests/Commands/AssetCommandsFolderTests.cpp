@@ -1,5 +1,6 @@
 #include "Commands/CommandResult.h"
 #include "Commands/TestAssetCommands.h"
+#include "Core/FileHelper.h"
 #include "Editor.h"
 #include "Json/JsonValue.h"
 #include "Scene/SceneSerializer.h"
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <system_error>
@@ -24,9 +26,10 @@ namespace
 		for (const std::filesystem::directory_entry& Entry :
 			std::filesystem::recursive_directory_iterator(Test.GetContentDirectory()))
 		{
-			const std::u8string Relative =
-				Entry.path().lexically_relative(Test.GetContentDirectory()).generic_u8string();
-			Entries.emplace_back(Relative.begin(), Relative.end());
+			const std::optional<std::string> Relative =
+				FFileHelper::ConvertPathToUtf8(Entry.path().lexically_relative(Test.GetContentDirectory()));
+			REQUIRE(Relative.has_value());
+			Entries.push_back(*Relative);
 		}
 		std::ranges::sort(Entries);
 		return Entries;

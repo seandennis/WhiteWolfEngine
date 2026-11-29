@@ -20,7 +20,9 @@
  * with a "#" in its name, is left out. A scene file is one whose name ends in exactly FSceneSerializer::FileExtension,
  * wherever it is. A link, to a folder or to a file, is neither listed nor followed, and neither is a junction of
  * Windows, which is a link to a folder of another kind: what it leads to is listed where it is, if that is in the
- * directory.
+ * directory. A file or folder whose name no text can hold, with half of a surrogate pair in it on Windows or bytes
+ * that are not UTF-8 elsewhere, is left out too, a folder with everything in it, and a warning of the log says where
+ * it is: nothing could name it (D-099).
  */
 class FContentIndex
 {

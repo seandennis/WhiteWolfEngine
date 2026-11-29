@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <initializer_list>
+#include <limits>
 #include <optional>
 #include <ostream>
 #include <string>
@@ -158,11 +159,19 @@ TEST_SUITE("FUtf8")
 	TEST_CASE("ReadCharacter at the end of the text, or past it, is a fatal error")
 	{
 		const FScopedLogCapture Capture;
-		std::size_t Index = 3;
 
-		CHECK_THROWS_AS(FUtf8::ReadCharacter("abc", Index), FFatalErrorException);
-		Index = 0;
-		CHECK_THROWS_AS(FUtf8::ReadCharacter("", Index), FFatalErrorException);
+		for (const std::size_t Place : {std::size_t{3}, std::size_t{4}, std::numeric_limits<std::size_t>::max()})
+		{
+			std::size_t Index = Place;
+			INFO("Index: ", Place);
+			CHECK_THROWS_AS(FUtf8::ReadCharacter("abc", Index), FFatalErrorException);
+		}
+		for (const std::size_t Place : {std::size_t{0}, std::size_t{1}})
+		{
+			std::size_t Index = Place;
+			INFO("Index: ", Place);
+			CHECK_THROWS_AS(FUtf8::ReadCharacter("", Index), FFatalErrorException);
+		}
 	}
 
 	TEST_CASE("IsValid is true of text in which every byte belongs to a whole character")
@@ -190,5 +199,49 @@ TEST_SUITE("FUtf8")
 							   "b") == "a" + Replacement + Replacement + "b");
 		CHECK(FUtf8::MakeValid("\xFF\xFE") == Replacement + Replacement);
 		CHECK(FUtf8::IsValid(FUtf8::MakeValid("\xC0\x80\xED\xA0\x80\xF4\x90\x80\x80")));
+	}
+
+	TEST_CASE("FromUtf16 converts every character, of one unit or of a surrogate pair")
+	{
+		CHECK(FUtf8::FromUtf16(u"") == std::string());
+		CHECK(FUtf8::FromUtf16(u"Caf\xE9 \x52C7") == "Caf\xC3\xA9 \xE5\x8B\x87");
+		CHECK(FUtf8::FromUtf16(std::u16string_view(u"a\0b", 3)) == std::string("a\0b", 3));
+		// The last units before and after the surrogates, and pairs at both ends of their range.
+		CHECK(FUtf8::FromUtf16(u"\xD7FF\xE000\xFFFF") == "\xED\x9F\xBF\xEE\x80\x80\xEF\xBF\xBF");
+		CHECK(FUtf8::FromUtf16(u"\U00010000") == "\xF0\x90\x80\x80");
+		CHECK(FUtf8::FromUtf16(u"\U0001F43A") == "\xF0\x9F\x90\xBA");
+		CHECK(FUtf8::FromUtf16(u"\U0010FFFF") == "\xF4\x8F\xBF\xBF");
+	}
+
+	TEST_CASE("FromUtf16 converts nothing of text with half of a surrogate pair without the other half")
+	{
+		const char16_t High = 0xD83D;
+		const char16_t Low = 0xDC3A;
+		for (const std::u16string& Text : {std::u16string{High},
+				 std::u16string{Low},
+				 std::u16string{u'a', High, u'b'},
+				 std::u16string{u'a', Low, u'b'},
+				 // The halves in the wrong order are two halves without the other, and so are two low halves.
+				 std::u16string{Low, High},
+				 std::u16string{Low, Low},
+				 // Two high halves: the first has none after it, though the second has.
+				 std::u16string{High, High, Low}})
+		{
+			INFO("Units: ", Text.size());
+			CHECK_FALSE(FUtf8::FromUtf16(Text).has_value());
+		}
+	}
+
+	TEST_CASE("FromUtf16Mended puts the replacement character in the place of each half without the other")
+	{
+		const std::string Replacement = Encode(FUtf8::ReplacementCharacter);
+		const char16_t High = 0xD83D;
+		const char16_t Low = 0xDC3A;
+
+		CHECK(FUtf8::FromUtf16Mended(u"Caf\xE9 \U0001F43A") == "Caf\xC3\xA9 \xF0\x9F\x90\xBA");
+		CHECK(FUtf8::FromUtf16Mended(std::u16string{u'a', High, u'b'}) == "a" + Replacement + "b");
+		CHECK(FUtf8::FromUtf16Mended(std::u16string{Low, High}) == Replacement + Replacement);
+		CHECK(FUtf8::FromUtf16Mended(std::u16string{High, High, Low}) == Replacement + "\xF0\x9F\x90\xBA");
+		CHECK(FUtf8::FromUtf16Mended(std::u16string{u'a', High}) == "a" + Replacement);
 	}
 }

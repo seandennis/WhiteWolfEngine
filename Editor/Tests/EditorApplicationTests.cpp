@@ -217,4 +217,21 @@ TEST_SUITE("FEditorApplication")
 		CHECK(Run.Output.str().empty());
 		CHECK(Run.ErrorOutput.str().starts_with("The editor does not understand its command line."));
 	}
+
+	TEST_CASE("An argument that is not UTF-8 is refused, and nothing is drawn or saved")
+	{
+		const FScopedTempDirectory Directory;
+		// A path made of what can be read of it would name another file, which the screenshot would be saved as.
+		const std::string Folder = FFileHelper::PathToUtf8(Directory.GetPath());
+
+		const FEditorApplicationRun Run({"--screenshot", Folder + "/Editor\xFF.png"}, "");
+
+		CHECK(Run.ExitCode == FEditorApplication::UsageErrorExitCode);
+		CHECK(Run.Output.str().empty());
+		CHECK(Run.ErrorOutput.str() ==
+			std::format(
+				"The editor cannot read its command line: \"{}/Editor\xEF\xBF\xBD.png\" is not UTF-8.\n", Folder));
+		CHECK(std::filesystem::is_empty(Directory.GetPath()));
+		CHECK_FALSE(FPlatform::IsInitialized());
+	}
 }

@@ -35,10 +35,12 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace
 {
@@ -108,6 +110,17 @@ namespace
 		const cgltf_memory_options* /*MemoryOptions*/, const cgltf_file_options* /*FileOptions*/, void* /*Data*/)
 	{
 		// The file store releases everything together, when the import is over.
+	}
+
+	/**
+	 * Returns the name of the file that an address of a glTF file gives, relative to the glTF file's directory, with
+	 * its escapes such as %20 read. The name need not be UTF-8: an escape can stand for any byte.
+	 */
+	std::string DecodeFileAddress(std::string_view Address)
+	{
+		std::string FileName(Address);
+		FileName.resize(cgltf_decode_uri(FileName.data()));
+		return FileName;
 	}
 
 	std::string_view DescribeResult(cgltf_result Result)
@@ -815,9 +828,14 @@ namespace
 				return FImageFile::LoadFromMemory(*Bytes, OutImage, OutProblem);
 			}
 
-			// The picture is a file beside the glTF file. Its address may have characters written as %20 and the like.
-			std::string FileName(Uri);
-			FileName.resize(cgltf_decode_uri(FileName.data()));
+			// The picture is a file beside the glTF file. A name that is not UTF-8 is no path: the path made of what
+			// can be read of it would name another file, which may be there.
+			const std::string FileName = DecodeFileAddress(Uri);
+			if (!FUtf8::IsValid(FileName))
+			{
+				OutProblem = std::format("the name of its file, \"{}\", is not UTF-8", FUtf8::MakeValid(FileName));
+				return false;
+			}
 			return FImageFile::Load(Path.parent_path() / FFileHelper::PathFromUtf8(FileName), OutImage, OutProblem);
 		}
 
@@ -974,9 +992,7 @@ bool FGltfImporter::GetExternalFiles(
 			return;
 		}
 
-		// An address may have characters written as %20 and the like.
-		std::string FileName(Uri);
-		FileName.resize(cgltf_decode_uri(FileName.data()));
+		std::string FileName = DecodeFileAddress(Uri);
 		if (std::ranges::find(OutFiles, FileName) == OutFiles.end())
 		{
 			OutFiles.push_back(std::move(FileName));

@@ -24,17 +24,28 @@
 class FEditorApplication
 {
 public:
+	/** The exit code of the process when the editor did what was asked. */
+	static constexpr int32 SuccessExitCode = 0;
+
+	/**
+	 * The exit code of the process when the editor could not do what was asked, for example because the machine has
+	 * no display or no graphics card that the engine can draw with.
+	 */
+	static constexpr int32 FailureExitCode = 1;
+
+	/** The exit code of the process for a command line that the editor does not understand, or cannot read. */
+	static constexpr int32 UsageErrorExitCode = 2;
+
 	/**
 	 * Runs the editor.
 	 *
-	 * @param Arguments The command line without the name of the program.
+	 * @param Arguments The command line without the name of the program, in UTF-8. An argument that is not UTF-8 is
+	 * refused, with nothing done: a path made of what can be read of it would name another file (D-099).
 	 * @param Input Where an agent's messages are read from.
 	 * @param Output Where the answers to an agent, or the help, are written. With --mcp nothing else is written
 	 * here: the protocol allows only its own messages on this stream.
 	 * @param ErrorOutput Where errors are written, with the warnings and errors of the log.
-	 * @return The exit code of the process: 0 if the editor did what was asked, 1 if it could not, for example
-	 * because the machine has no display or no graphics card that the engine can draw with, and 2 for a command
-	 * line it does not understand.
+	 * @return The exit code of the process: SuccessExitCode, FailureExitCode, or UsageErrorExitCode.
 	 */
 	EDITOR_API static int32 Run(const std::vector<std::string>& Arguments,
 		std::istream& Input,

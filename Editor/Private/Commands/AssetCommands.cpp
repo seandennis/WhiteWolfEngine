@@ -873,8 +873,8 @@ void FAssetCommands::Register(FCommandRegistry& Registry)
 		{"Asset.List",
 			"Returns the asset files of the project, every model, picture, environment and material in its content "
 			"directory, and the files of assets that the engine has built in, such as \"Engine/Shapes\" with a "
-			"cube, a sphere and a plane. By name, in the order of the names. Without a project, the built-in ones "
-			"alone.",
+			"cube, a sphere and a plane. By name, in the order of the names. A file whose name no text can hold is "
+			"left out, and a warning in the log says where it is. Without a project, the built-in ones alone.",
 			{},
 			ECommandEffect::LeavesScene},
 		ListAssets);
@@ -883,7 +883,8 @@ void FAssetCommands::Register(FCommandRegistry& Registry)
 		{"Asset.ListFolders",
 			"Returns the folders of the project's content directory, empty ones included, as paths relative to it with "
 			"forward slashes, such as \"Models/Props\", in the order of the names: what Asset.Import's Folder and the "
-			"paths of assets name. A link to a folder is neither listed nor followed.",
+			"paths of assets name. A link to a folder is neither listed nor followed, and a folder whose name no text "
+			"can hold is left out with what is in it, which a warning in the log says.",
 			{},
 			ECommandEffect::LeavesScene},
 		ListFolders);

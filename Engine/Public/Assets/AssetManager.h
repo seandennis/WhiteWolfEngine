@@ -180,7 +180,9 @@ public:
 
 	/**
 	 * Returns the asset path of a file: its path relative to the content directory, with forward slashes. Nothing
-	 * if there is no content directory or the file is not inside it. The file need not exist.
+	 * if there is no content directory, the file is not inside it, or a name in its path is one that no text can
+	 * hold, with half of a surrogate pair in it on Windows or bytes that are not UTF-8 elsewhere (D-099). The file
+	 * need not exist.
 	 */
 	ENGINE_API static std::optional<std::string> GetAssetFileOfPath(const std::filesystem::path& Path);
 

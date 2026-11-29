@@ -418,16 +418,21 @@ TEST_SUITE("FGltfImporter")
 		FGltfImportTest Test;
 		FTestGltf Gltf;
 		Gltf.Nodes = "[{\"name\": \"Caf\xE9\", \"mesh\": 0}]";
-		// A mesh whose one part is lines, which a warning names the mesh for.
-		Gltf.Meshes = "[{\"name\": \"M\xE9sh\", \"primitives\": [{\"attributes\": {\"POSITION\": 0}, \"indices\": 3, "
-					  "\"mode\": 1}]}]";
+		// A mesh whose first part is lines, which a warning names the mesh for, and whose second part has a material
+		// that a warning names, being double-sided.
+		Gltf.Meshes =
+			"[{\"name\": \"M\xE9sh\", \"primitives\": [{\"attributes\": {\"POSITION\": 0}, \"indices\": 3, "
+			"\"mode\": 1}, {\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1}, \"indices\": 3, \"material\": 0}]}]";
+		Gltf.Materials = "[{\"name\": \"Br\xE9que\", \"doubleSided\": true}]";
 
 		const WEntity* const Node =
 			Test.ImportSingleNode("Names.gltf", Gltf.BuildWithEmbeddedBuffer(MakeTestSquareBuffer()));
 
 		CHECK(Node->GetName() == "Caf\xEF\xBF\xBD");
-		REQUIRE(Test.Warnings.size() == 1);
+		REQUIRE(Test.Warnings.size() == 2);
 		CHECK(Test.Warnings[0].starts_with("a part of mesh 'M\xEF\xBF\xBDsh' is not imported"));
+		CHECK(Test.Warnings[1] ==
+			"material 'Br\xEF\xBF\xBDque' is double-sided, which is not supported; only its front is drawn");
 	}
 
 	TEST_CASE("A material arrives with its numbers, and glTF's own defaults where it gives none")
@@ -596,6 +601,28 @@ TEST_SUITE("FGltfImporter")
 		CHECK(Test.HasWarning("the normal texture of material 'Paint' uses texture coordinate set 1"));
 		CHECK(Test.HasWarning(
 			"the emissive texture of material 'Paint' is left out: its embedded picture is not valid base64"));
+	}
+
+	TEST_CASE("A texture whose file's name is not UTF-8 is left out, though a file of the mended name is there")
+	{
+		FGltfImportTest Test;
+		// The name that the address would be mended to, with the replacement character in the place of the byte.
+		WriteTestGltfFile(
+			Test.TempDirectory.GetPath() / std::filesystem::path(u8"Paint\uFFFD.png"), AsText(MakeTestPng()));
+		FTestGltf Gltf;
+		Gltf.Materials = R"([{"name": "Paint", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}])";
+		Gltf.More = R"("images": [{"uri": "Paint%FF.png"}], "textures": [{"source": 0}], )";
+
+		const WEntity* const Node =
+			Test.ImportSingleNode("Escaped.gltf", Gltf.BuildWithEmbeddedBuffer(MakeTestSquareBuffer()));
+
+		const WMaterial* const Material = GetOnlyMeshComponent(*Node)->Material.Get();
+		REQUIRE(Material != nullptr);
+		CHECK(Material->BaseColorTexture == nullptr);
+		REQUIRE(Test.Warnings.size() == 1);
+		CHECK(Test.Warnings[0] ==
+			"the base colour texture of material 'Paint' is left out: the name of its file, \"Paint\xEF\xBF\xBD.png\", "
+			"is not UTF-8");
 	}
 
 	TEST_CASE("Lights arrive with glTF's colours, intensities and ranges")

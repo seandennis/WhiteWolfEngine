@@ -1,5 +1,52 @@
 #include "Core/Utf8.h"
 
+namespace
+{
+	/** What becomes of half of a surrogate pair without the other half. */
+	enum class ELoneHalf
+	{
+		/** The text is not converted. */
+		Refuse,
+
+		/** The half becomes the replacement character. */
+		Replace,
+	};
+
+	/** Converts UTF-16 to UTF-8: see FUtf8::FromUtf16 and FUtf8::FromUtf16Mended. */
+	std::optional<std::string> ConvertFromUtf16(std::u16string_view Text, ELoneHalf LoneHalf)
+	{
+		constexpr char32_t FirstHigh = 0xD800;
+		constexpr char32_t FirstLow = 0xDC00;
+		constexpr char32_t LastLow = 0xDFFF;
+		std::string Result;
+		Result.reserve(Text.size());
+		for (std::size_t Index = 0; Index < Text.size(); ++Index)
+		{
+			const char32_t Unit = Text[Index];
+			if (Unit < FirstHigh || Unit > LastLow)
+			{
+				FUtf8::AppendCharacter(Result, Unit);
+				continue;
+			}
+			// A high half followed by a low one is a pair, which is one character past U+FFFF.
+			const char32_t Next = Index + 1 < Text.size() ? Text[Index + 1] : U'\0';
+			if (Unit < FirstLow && Next >= FirstLow && Next <= LastLow)
+			{
+				FUtf8::AppendCharacter(
+					Result, static_cast<char32_t>(0x10000 + ((Unit - FirstHigh) << 10) + (Next - FirstLow)));
+				++Index;
+				continue;
+			}
+			if (LoneHalf == ELoneHalf::Refuse)
+			{
+				return std::nullopt;
+			}
+			FUtf8::AppendCharacter(Result, FUtf8::ReplacementCharacter);
+		}
+		return Result;
+	}
+}
+
 void FUtf8::AppendCharacter(std::string& Text, char32_t Character)
 {
 	WW_CHECKF(IsCharacter(Character), "{:#x} is not a character", static_cast<uint32>(Character));
@@ -122,4 +169,14 @@ std::string FUtf8::MakeValid(std::string_view Text)
 		}
 	}
 	return Valid;
+}
+
+std::optional<std::string> FUtf8::FromUtf16(std::u16string_view Text)
+{
+	return ConvertFromUtf16(Text, ELoneHalf::Refuse);
+}
+
+std::string FUtf8::FromUtf16Mended(std::u16string_view Text)
+{
+	return *ConvertFromUtf16(Text, ELoneHalf::Replace);
 }
