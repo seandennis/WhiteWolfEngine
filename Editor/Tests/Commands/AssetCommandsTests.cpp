@@ -1,7 +1,11 @@
+#include "Assets/AssetManager.h"
+#include "Assets/AssetPackage.h"
 #include "Commands/TestAssetCommands.h"
 #include "Core/FileHelper.h"
 #include "Editor.h"
 #include "Json/JsonValue.h"
+#include "Object/GarbageCollector.h"
+#include "Object/ObjectGlobals.h"
 #include "Rendering/Material.h"
 #include "Rendering/StaticMesh.h"
 #include "Rendering/StaticMeshComponent.h"
@@ -310,18 +314,144 @@ TEST_SUITE("Asset commands")
 			CHECK_FALSE(Result.HasSucceeded());
 			CHECK(Result.GetError().starts_with("The file was not imported: the project already has a file '"));
 		}
-		SUBCASE("A file it would bring along")
+		SUBCASE("A file it would bring along, which differs from the project's")
 		{
-			// Another model that keeps its data in a file of the same name.
+			// Another model that keeps its data in a file of the same name, which holds other bytes.
 			const std::filesystem::path Other =
-				Test.WriteText("Other.gltf", FTestGltf().Build(R"({"byteLength": 140, "uri": "Square.bin"})"));
+				Test.WriteText("Kit/Other.gltf", FTestGltf().Build(R"({"byteLength": 140, "uri": "Square.bin"})"));
+			Test.WriteText("Kit/Square.bin", std::string(140, '\0'));
 
 			const FCommandResult Result = Test.Import(Other, "Models");
 
+			const std::filesystem::path Folder = Test.GetContentDirectory() / "Models";
 			CHECK_FALSE(Result.HasSucceeded());
-			CHECK(Result.GetError().find("Square.bin") != std::string::npos);
-			CHECK_FALSE(std::filesystem::exists(Test.GetContentDirectory() / "Models" / "Other.gltf"));
+			CHECK(Result.GetError() ==
+				std::format("The file was not imported: the project already has a file '{}', which differs from the "
+							"one that the model keeps its data in.",
+					FFileHelper::PathToUtf8(Folder / "Square.bin")));
+			CHECK_FALSE(std::filesystem::exists(Folder / "Other.gltf"));
+			CHECK(FFileHelper::HaveSameBytes(Folder / "Square.bin", Test.GetSourceDirectory() / "Square.bin"));
 		}
+	}
+
+	TEST_CASE("Asset.Import of a model shares the files it keeps its data in that the project has, byte for byte")
+	{
+		FAssetCommandTest Test;
+		const std::filesystem::path Source = Test.WriteSquareWithExternalFiles("Square.gltf");
+		REQUIRE(Test.Import(Source, "Models").HasSucceeded());
+		// Another model of the kit, which keeps its data in the same files.
+		const std::filesystem::path Other = Source.parent_path() / "Other.gltf";
+		std::filesystem::copy_file(Source, Other);
+
+		const FCommandResult Result = Test.Import(Other, "Models");
+
+		INFO("Error: ", Result.GetError());
+		REQUIRE(Result.HasSucceeded());
+		CHECK(Result.GetValue().FindMember("File")->GetString() == "Models/Other.gltf");
+		const std::filesystem::path Folder = Test.GetContentDirectory() / "Models";
+		CHECK(std::filesystem::is_regular_file(Folder / "Other.gltf"));
+		CHECK(FFileHelper::HaveSameBytes(Folder / "Square.bin", Test.GetSourceDirectory() / "Square.bin"));
+		CHECK(FFileHelper::HaveSameBytes(
+			Folder / "Textures" / "Paint.png", Test.GetSourceDirectory() / "Textures" / "Paint.png"));
+	}
+
+	TEST_CASE("Asset.Import of a model that shares a file and cannot be imported leaves the shared file")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteSquareWithExternalFiles("Square.gltf"), "Models").HasSucceeded());
+		// It keeps its data in the buffer of the project, and in a picture that is not there to be copied.
+		FTestGltf Gltf;
+		Gltf.More = R"("images": [{"uri": "Missing.png"}], "textures": [{"source": 0}], )";
+		Gltf.Materials = R"([{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}])";
+		const std::filesystem::path Other =
+			Test.WriteText("Other.gltf", Gltf.Build(R"({"byteLength": 140, "uri": "Square.bin"})"));
+
+		const FCommandResult Result = Test.Import(Other, "Models");
+
+		CHECK_FALSE(Result.HasSucceeded());
+		CHECK(Result.GetError().starts_with("The file was not imported: '"));
+		const std::filesystem::path Folder = Test.GetContentDirectory() / "Models";
+		CHECK_FALSE(std::filesystem::exists(Folder / "Other.gltf"));
+		CHECK_FALSE(std::filesystem::exists(Folder / "Missing.png"));
+		CHECK(FFileHelper::HaveSameBytes(Folder / "Square.bin", Test.GetSourceDirectory() / "Square.bin"));
+	}
+
+	TEST_CASE("Asset.Import refuses a file whose assets are still loaded although it is gone, until they are let go of")
+	{
+		FAssetCommandTest Test;
+		std::filesystem::path Source;
+		std::string Folder;
+		std::string Held;
+		SUBCASE("A picture")
+		{
+			Source = Test.WritePicture("Wood.png");
+			Folder = "Textures";
+			Held = "Textures/Wood.png";
+		}
+		SUBCASE("A model")
+		{
+			Source = Test.WriteSquare("Square.gltf");
+			Folder = "Models";
+			Held = "Models/Square.gltf";
+		}
+		SUBCASE("A picture that a model brings along")
+		{
+			Source = Test.WriteSquareWithExternalFiles("Square.gltf");
+			Folder = "Models";
+			Held = "Models/Textures/Paint.png";
+		}
+		REQUIRE(Test.Import(Source, Folder).HasSucceeded());
+		// What the import loaded, to see that it can be, is let go of: only what is held stays loaded.
+		CollectGarbage();
+		std::string Error;
+		WAssetPackage* const Package = FAssetManager::LoadPackage(Held, Error);
+		REQUIRE(Package != nullptr);
+		// What the import made is taken away again, as another program would, while the assets of the file are held.
+		Package->AddToRoot();
+		const std::filesystem::path Made = Test.GetContentDirectory() / FFileHelper::PathFromUtf8(Folder);
+		std::error_code ErrorCode;
+		std::filesystem::remove_all(Made, ErrorCode);
+
+		const FCommandResult Refused = Test.Import(Source, Folder);
+
+		Package->RemoveFromRoot();
+		CHECK_FALSE(ErrorCode);
+		CHECK_FALSE(Refused.HasSucceeded());
+		CHECK(Refused.GetError() ==
+			std::format("The file was not imported: \"{}\" is still loaded from a file of that name that is gone, and "
+						"would be used in place of the new one. It can be imported once nothing uses it.",
+				Held));
+		CHECK_FALSE(std::filesystem::exists(Made));
+
+		// Once nothing holds them, they are let go of, and the file can be imported.
+		CollectGarbage();
+		REQUIRE(FAssetManager::FindLoadedPackage(Held) == nullptr);
+		const FCommandResult Imported = Test.Import(Source, Folder);
+		INFO("Error: ", Imported.GetError());
+		CHECK(Imported.HasSucceeded());
+	}
+
+	TEST_CASE("A file refused for assets that nothing uses any more is imported after the collection that it brings")
+	{
+		FAssetCommandTest Test;
+		const std::filesystem::path Source = Test.WritePicture("Wood.png");
+		// A collection that was asked for before, as by opening the project, is done, and none is due or asked for.
+		CollectGarbage();
+		// The import loads the picture, to see that it can be, and nothing uses it after.
+		REQUIRE(Test.Import(Source, "Textures").HasSucceeded());
+		std::filesystem::remove(Test.GetContentDirectory() / "Textures" / "Wood.png");
+		REQUIRE_FALSE(Test.Import(Source, "Textures").HasSucceeded());
+
+		// No time passes for the collector: only a collection that was asked for begins.
+		for (int32 Index = 0; Index < 1000 && FAssetManager::FindLoadedPackage("Textures/Wood.png") != nullptr; ++Index)
+		{
+			FGarbageCollector::Tick(0.0);
+		}
+
+		CHECK(FAssetManager::FindLoadedPackage("Textures/Wood.png") == nullptr);
+		const FCommandResult Imported = Test.Import(Source, "Textures");
+		INFO("Error: ", Imported.GetError());
+		CHECK(Imported.HasSucceeded());
 	}
 
 	TEST_CASE("Asset.List returns the asset files of the project and the built-in ones, in the order of their names")

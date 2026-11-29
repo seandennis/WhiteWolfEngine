@@ -18,6 +18,7 @@
 #include "Editor.h"
 #include "Json/JsonValue.h"
 #include "Object/Class.h"
+#include "Object/GarbageCollector.h"
 #include "Object/ObjectGlobals.h"
 #include "Project/Project.h"
 #include "Reflection/ObjectProperties.h"
@@ -36,6 +37,7 @@
 #include <format>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -140,6 +142,7 @@ namespace
 		}
 		return std::nullopt;
 	}
+
 	/** Removes files that a command wrote and then could not use. What cannot be removed is left. */
 	void RemoveFiles(const std::vector<std::filesystem::path>& Files)
 	{
@@ -258,16 +261,16 @@ namespace
 			return FCommandResult::Failure(std::format("The file was not imported: {}.", Error));
 		}
 
+		/** A file that the import puts into the content directory: from where, to where, and as which file of it. */
 		struct FCopy
 		{
 			std::filesystem::path From;
 			std::filesystem::path To;
+			std::string File;
 		};
 		const std::filesystem::path DestinationPath = FAssetManager::GetPathOfAssetFile(Destination->File);
-		std::vector<FCopy> Copies = {{Source, DestinationPath}};
-		// The files that the import makes, as files of the content directory, the folder of the model in front of each
-		// that the model keeps its data in.
-		std::vector<std::string> DestinationFiles = {Destination->File};
+		// The file itself, and then each that the model keeps its data in, at its place beside the model.
+		std::vector<FCopy> Copies = {{Source, DestinationPath, Destination->File}};
 		const std::string DestinationFolder = Destination->File.substr(0, Destination->File.rfind('/') + 1);
 		for (const std::string& ExternalFile : ExternalFiles)
 		{
@@ -280,8 +283,9 @@ namespace
 						ExternalFile));
 			}
 			const std::filesystem::path RelativePath = FFileHelper::PathFromUtf8(Relative->File);
-			Copies.push_back({Source.parent_path() / RelativePath, DestinationPath.parent_path() / RelativePath});
-			DestinationFiles.push_back(DestinationFolder + Relative->File);
+			Copies.push_back({Source.parent_path() / RelativePath,
+				DestinationPath.parent_path() / RelativePath,
+				DestinationFolder + Relative->File});
 		}
 
 		// Nothing is made under a name that Windows takes for a device, of which it would say that it is there (D-098).
@@ -292,13 +296,27 @@ namespace
 				return FCommandResult::Failure(std::format("The file was not imported: {}.", Error));
 			}
 		}
-		for (const FCopy& Copy : Copies)
+		// Nothing of the project is replaced. A file that the model keeps its data in may be there already, byte for
+		// byte, as when the models of one kit share a picture: the model is imported with it, and it is left as it is.
+		if (std::filesystem::exists(DestinationPath, ErrorCode))
 		{
-			if (std::filesystem::exists(Copy.To, ErrorCode))
+			return FCommandResult::Failure(
+				std::format("The file was not imported: the project already has a file '{}'.",
+					FFileHelper::PathToUtf8(DestinationPath)));
+		}
+		std::vector<FCopy> ToCopy = {Copies.front()};
+		for (const FCopy& Copy : std::span(Copies).subspan(1))
+		{
+			if (!std::filesystem::exists(Copy.To, ErrorCode))
 			{
-				return FCommandResult::Failure(
-					std::format("The file was not imported: the project already has a file '{}'.",
-						FFileHelper::PathToUtf8(Copy.To)));
+				ToCopy.push_back(Copy);
+			}
+			else if (!FFileHelper::HaveSameBytes(Copy.From, Copy.To))
+			{
+				return FCommandResult::Failure(std::format(
+					"The file was not imported: the project already has a file '{}', which differs from the one that "
+					"the model keeps its data in.",
+					FFileHelper::PathToUtf8(Copy.To)));
 			}
 		}
 		// The editor keeps and writes material files: a new one where one is still in use would be written over.
@@ -309,23 +327,38 @@ namespace
 				return FCommandResult::Failure(std::format("The file was not imported: {}.", *InUse));
 			}
 		}
+		// Assets that are still loaded from a file of the same name, which is gone, would be used in place of the new
+		// file: loading its path gives them without reading it. What nothing uses any more is let go of at the next
+		// collection, which is brought forward, so that the file can be imported soon after.
+		for (const FCopy& Copy : ToCopy)
+		{
+			if (FAssetManager::FindLoadedPackage(Copy.File) != nullptr)
+			{
+				FGarbageCollector::RequestCollection();
+				return FCommandResult::Failure(std::format(
+					"The file was not imported: \"{}\" is still loaded from a file of that name that is gone, "
+					"and would be used in place of the new one. It can be imported once nothing uses it.",
+					Copy.File));
+			}
+		}
 		// Each file goes where the project spells its folders, so that the path it is imported under is the one it is
 		// listed and loaded under, where the file system does not tell capitals apart as where it does.
-		for (const std::string& File : DestinationFiles)
+		for (const FCopy& Copy : Copies)
 		{
-			if (!FAssetManager::HasFileSystemSpelling(File, Error))
+			if (!FAssetManager::HasFileSystemSpelling(Copy.File, Error))
 			{
 				return FCommandResult::Failure(std::format("The file was not imported: {}.", Error));
 			}
 		}
 
+		// What is there already is the project's, and is left whatever happens to the rest.
 		FNewFolders NewFolders;
-		for (const FCopy& Copy : Copies)
+		for (const FCopy& Copy : ToCopy)
 		{
 			NewFolders.NoteFoldersOf(Copy.To);
 		}
 		std::vector<std::filesystem::path> Copied;
-		for (const FCopy& Copy : Copies)
+		for (const FCopy& Copy : ToCopy)
 		{
 			std::filesystem::create_directories(Copy.To.parent_path(), ErrorCode);
 			if (!ErrorCode)
@@ -793,8 +826,10 @@ void FAssetCommands::Register(FCommandRegistry& Registry)
 		{"Asset.Import",
 			"Copies a model (.gltf, .glb), a picture (.png, .jpg, .jpeg), an environment (.hdr) or a material "
 			"(.wwmaterial) into the content directory of the project, with the files a .gltf file keeps its data "
-			"in, and loads it. Returns the file's name in the project, the path and class of every asset in it, "
-			"and what was left out, such as a texture of a material that the project does not have.",
+			"in, and loads it. Replaces no file of the project: a file that a .gltf file keeps its data in and that "
+			"the project has already, byte for byte, is shared with it. Returns the file's name in the project, the "
+			"path and class of every asset in it, and what was left out, such as a texture of a material that the "
+			"project does not have.",
 			{FCommandParameter::Required(
 				 "Source", ECommandArgumentType::String, "The file to import, anywhere on this machine."),
 				FCommandParameter::Optional("Folder",

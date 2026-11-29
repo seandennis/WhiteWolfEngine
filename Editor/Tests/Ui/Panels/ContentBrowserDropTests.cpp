@@ -428,6 +428,39 @@ TEST_SUITE("FContentBrowserPanel drops")
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
+	TEST_CASE("Models that keep their data in the same files are each imported, and share the files")
+	{
+		FContentBrowserTest Test;
+		const std::vector<std::filesystem::path> Files = WriteDownloadedModel(Test, std::string(), "Paint.png");
+		// Another model of the kit, which keeps its data in the same buffer and picture.
+		const std::filesystem::path Table = Files[0].parent_path() / "Table.gltf";
+		std::filesystem::copy_file(Files[0], Table);
+
+		// The frame after a drop shows the files waiting, and the frames after it import them.
+		const auto DropAndImport = [&Test](const std::vector<std::filesystem::path>& Dropped)
+		{
+			Test.DropFiles("ContentBrowser/Tiles", Dropped);
+			Test.DrawFrame();
+			REQUIRE(Test.HasItem("StatusBar/Tasks/Importing"));
+			DrawUntilImported(Test, static_cast<int32>(Dropped.size()));
+		};
+		SUBCASE("Dropped together")
+		{
+			DropAndImport({Table, Files[0]});
+		}
+		SUBCASE("The picture first, and the models after it")
+		{
+			DropAndImport({Files[2]});
+			DropAndImport({Table, Files[0]});
+		}
+
+		CHECK(std::filesystem::is_regular_file(Test.Content / "Square.gltf"));
+		CHECK(std::filesystem::is_regular_file(Test.Content / "Table.gltf"));
+		CHECK(std::filesystem::is_regular_file(Test.Content / "Square.bin"));
+		CHECK(std::filesystem::is_regular_file(Test.Content / "Paint.png"));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
 	TEST_CASE("A file that a model brings along is imported by itself where it was dropped for another folder")
 	{
 		FContentBrowserTest Test;
