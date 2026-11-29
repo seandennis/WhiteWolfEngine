@@ -682,13 +682,53 @@ TEST_SUITE("FContentBrowserPanel drops")
 		FContentBrowserTest Test;
 		const std::filesystem::path Oak = Test.WriteDownload("Oak.png");
 
-		// As a drag from Explorer ends: Explorer had the keyboard while the files were dragged.
-		Test.Input.HandleFocusLost();
-		Test.DrawFrame();
+		SUBCASE("The keyboard went to the other program frames before")
+		{
+			// As a drag from Explorer ends: Explorer had the keyboard while the files were dragged.
+			Test.Input.HandleFocusLost();
+			Test.DrawFrame();
+		}
+		SUBCASE("The keyboard goes in the frame of the drop, as a slow frame gets both")
+		{
+			Test.Input.HandleFocusLost();
+		}
 		Test.DropFiles("ContentBrowser/Tiles", {Oak});
-		Test.DrawFrames(3);
+		Test.DrawFrames(4);
 
 		CHECK(std::filesystem::is_regular_file(Test.Content / "Oak.png"));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("Files are imported where they are dropped also while the keyboard holds a number of another panel")
+	{
+		FContentBrowserTest Test;
+		std::filesystem::create_directories(Test.Content / "Textures");
+		Test.Refresh();
+		const std::filesystem::path Oak = Test.WriteDownload("Oak.png");
+		const int64 Player = RunCommand(Test, "Entity.Create", R"({"Name": "Player"})").FindMember("Id")->GetInteger();
+		Test.Editor.SetSelection({Player});
+		Test.DrawFrames(3);
+		// A click on a number and the arrow to the one beside it show the keyboard's mark there, and Space begins to
+		// change that number with the keyboard, which holds it active without a mouse button.
+		Test.Click(std::format("Details/{}/RelativeTransform/Location/X", Player));
+		Test.PressKey(EKey::Right);
+		Test.PressKey(EKey::Space);
+
+		std::filesystem::path Imported;
+		SUBCASE("Beside the tiles")
+		{
+			Test.DropFiles("ContentBrowser/Tiles", {Oak});
+			Imported = Test.Content / "Oak.png";
+		}
+		SUBCASE("On the row of a folder")
+		{
+			Test.DropFiles("ContentBrowser/Tree/Content/Textures", {Oak});
+			Imported = Test.Content / "Textures" / "Oak.png";
+		}
+		Test.DrawFrames(3);
+
+		CHECK(std::filesystem::is_regular_file(Imported));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
 	TEST_CASE("While a window waits for an answer, what is dropped is not imported")

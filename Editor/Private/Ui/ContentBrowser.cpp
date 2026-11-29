@@ -302,10 +302,10 @@ void FContentBrowser::Draw(FUiFrame& Frame)
 	Frame.Items.NameLastItem(ItemPrefix + "/Tiles");
 
 	// Files dropped anywhere else on the view go into the folder that is shown: where the mouse is, also while a list
-	// is open, as one may have been when the user went to the program the files came from. What waits for an answer
-	// still keeps them away. A field that has the keyboard keeps the mouse from nothing while no button is held.
-	constexpr ImGuiHoveredFlags ViewDropFlags =
-		ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByPopup;
+	// is open, as one may have been when the user went to the program the files came from, and while the keyboard
+	// holds an item active, as a number that Space began to change. What waits for an answer still keeps them away.
+	constexpr ImGuiHoveredFlags ViewDropFlags = ImGuiHoveredFlags_ChildWindows |
+		ImGuiHoveredFlags_AllowWhenBlockedByPopup | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem;
 	if (Frame.DroppedFiles.IsWaiting() && ImGui::IsWindowHovered(ViewDropFlags))
 	{
 		const bool bIsFolder = Place.Root == ERoot::Content && Place.File.empty();
@@ -317,10 +317,11 @@ void FContentBrowser::Draw(FUiFrame& Frame)
 
 void FContentBrowser::TakeDropOnItem(FUiFrame& Frame, const std::optional<std::string>& Folder)
 {
-	// The item under the mouse, whatever the user was in the middle of: also while a list is open, and not the one with
-	// the keyboard's mark, which the library would otherwise take for the one hovered while the mark is shown.
-	constexpr ImGuiHoveredFlags ItemDropFlags =
-		ImGuiHoveredFlags_AllowWhenBlockedByPopup | ImGuiHoveredFlags_NoNavOverride;
+	// The item under the mouse, whatever the user was in the middle of: also while a list is open or the keyboard holds
+	// an item active, and not the one with the keyboard's mark, which the library would otherwise take for the one
+	// hovered while the mark is shown.
+	constexpr ImGuiHoveredFlags ItemDropFlags = ImGuiHoveredFlags_AllowWhenBlockedByPopup |
+		ImGuiHoveredFlags_AllowWhenBlockedByActiveItem | ImGuiHoveredFlags_NoNavOverride;
 	if (Frame.DroppedFiles.IsWaiting() && ImGui::IsItemHovered(ItemDropFlags))
 	{
 		TakeDrop(Frame, Folder);

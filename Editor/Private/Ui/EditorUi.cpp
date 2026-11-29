@@ -33,7 +33,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace
 {
@@ -229,6 +231,10 @@ struct FEditorUi::FImplementation
 	FUiRequests Requests;
 	FUiContent Content;
 	FUiDroppedFiles DroppedFiles;
+
+	/** Files dropped in a frame in which the window lost the keyboard, which the next frame takes: see Draw. */
+	std::vector<std::string> HeldDroppedFiles;
+
 	FImportQueue Imports;
 	FUiThumbnails Thumbnails;
 
@@ -313,7 +319,17 @@ bool FEditorUi::Draw(FRenderTarget& Target, const FInputState& Input, double Del
 
 	Ui.Textures.BeginFrame();
 	Ui.Items.BeginFrame();
-	Ui.DroppedFiles = FUiDroppedFiles{Input.GetDroppedFiles(), false};
+	// Files dropped in the frame in which the window loses the keyboard, as it can while files are dragged from
+	// another program, wait for the next frame: Dear ImGui forgets where the mouse is when it is told of the loss,
+	// and is told again in the next frame, where the files were dropped.
+	const bool bHasLostFocus = !Input.HasFocus() && Ui.bHadFocus;
+	std::vector<std::string> Dropped = std::exchange(Ui.HeldDroppedFiles, {});
+	Dropped.insert(Dropped.end(), Input.GetDroppedFiles().begin(), Input.GetDroppedFiles().end());
+	if (bHasLostFocus)
+	{
+		Ui.HeldDroppedFiles = std::exchange(Dropped, {});
+	}
+	Ui.DroppedFiles = FUiDroppedFiles{std::move(Dropped), false};
 	const bool bHasRegainedFocus = Input.HasFocus() && !Ui.bHadFocus;
 	Ui.bHadFocus = Input.HasFocus();
 	ImGui::NewFrame();
