@@ -1,17 +1,15 @@
 #include "Commands/CommandResult.h"
 #include "Commands/TestAssetCommands.h"
-#include "Core/FileHelper.h"
 #include "Editor.h"
 #include "Json/JsonValue.h"
 #include "Scene/SceneSerializer.h"
 #include "TestEditorObjects.h"
+#include "TestSupport/TestDirectoryListing.h"
 
 #include <doctest/doctest.h>
 
-#include <algorithm>
 #include <filesystem>
 #include <format>
-#include <optional>
 #include <ostream>
 #include <string>
 #include <system_error>
@@ -22,17 +20,7 @@ namespace
 	/** Returns everything in the content directory, folders and files, relative to it, in the order of the names. */
 	std::vector<std::string> ListContent(const FAssetCommandTest& Test)
 	{
-		std::vector<std::string> Entries;
-		for (const std::filesystem::directory_entry& Entry :
-			std::filesystem::recursive_directory_iterator(Test.GetContentDirectory()))
-		{
-			const std::optional<std::string> Relative =
-				FFileHelper::ConvertPathToUtf8(Entry.path().lexically_relative(Test.GetContentDirectory()));
-			REQUIRE(Relative.has_value());
-			Entries.push_back(*Relative);
-		}
-		std::ranges::sort(Entries);
-		return Entries;
+		return ListTestDirectory(Test.GetContentDirectory());
 	}
 
 	/** Gives Asset.CreateFolder for a path. */

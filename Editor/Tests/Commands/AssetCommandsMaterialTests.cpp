@@ -20,16 +20,15 @@
 #include "Scene/SceneSerializer.h"
 #include "TestEditorObjects.h"
 #include "TestSupport/ScopedTempDirectory.h"
+#include "TestSupport/TestDirectoryListing.h"
 #include "TestSupport/TestFolderLinks.h"
 
 #include <doctest/doctest.h>
 
-#include <algorithm>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <initializer_list>
-#include <optional>
 #include <ostream>
 #include <string>
 #include <string_view>
@@ -44,17 +43,7 @@ namespace
 	 */
 	std::vector<std::string> ListContent(const FAssetCommandTest& Test)
 	{
-		std::vector<std::string> Entries;
-		for (const std::filesystem::directory_entry& Entry :
-			std::filesystem::recursive_directory_iterator(Test.GetContentDirectory()))
-		{
-			const std::optional<std::string> Relative =
-				FFileHelper::ConvertPathToUtf8(Entry.path().lexically_relative(Test.GetContentDirectory()));
-			REQUIRE(Relative.has_value());
-			Entries.push_back(*Relative);
-		}
-		std::ranges::sort(Entries);
-		return Entries;
+		return ListTestDirectory(Test.GetContentDirectory());
 	}
 
 	/** Returns the text of a file of the content directory. */

@@ -2,6 +2,7 @@
 
 #include "Core/Utf8.h"
 #include "TestSupport/ScopedTempDirectory.h"
+#include "TestSupport/TestDirectoryListing.h"
 
 #include <doctest/doctest.h>
 
@@ -73,13 +74,7 @@ TEST_SUITE("FFileHelper")
 		REQUIRE(FFileHelper::LoadFileToString(Path, Loaded, Error));
 
 		CHECK(Loaded == "second");
-		int32 FileCount = 0;
-		for (const std::filesystem::directory_entry& Entry : std::filesystem::directory_iterator(Directory.GetPath()))
-		{
-			INFO("File: ", Entry.path().string());
-			++FileCount;
-		}
-		CHECK(FileCount == 1);
+		CHECK(ListTestDirectory(Directory.GetPath()) == std::vector<std::string>{"Text.txt"});
 	}
 
 	TEST_CASE("Loading a file that does not exist fails, names the file and leaves the output unchanged")
@@ -423,14 +418,7 @@ TEST_SUITE("FFileHelper")
 			REQUIRE(FFileHelper::LoadFileToString(File, Loaded, Error));
 			CHECK(Loaded == "Second");
 			// The temporary file beside it, which has the name of the device too, is gone.
-			int32 FileCount = 0;
-			for (const std::filesystem::directory_entry& Entry :
-				std::filesystem::directory_iterator(Directory.GetPath()))
-			{
-				INFO("File: ", FFileHelper::PathToUtf8(Entry.path()));
-				++FileCount;
-			}
-			CHECK(FileCount == 1);
+			CHECK(ListTestDirectory(Directory.GetPath()) == std::vector<std::string>{"nul.txt"});
 		}
 		else
 		{

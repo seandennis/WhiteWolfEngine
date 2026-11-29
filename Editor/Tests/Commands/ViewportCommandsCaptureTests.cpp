@@ -17,6 +17,7 @@
 #include "TestEditorObjects.h"
 #include "TestSupport/ScopedLogCapture.h"
 #include "TestSupport/ScopedTempDirectory.h"
+#include "TestSupport/TestDirectoryListing.h"
 #include "Ui/TestEditorUi.h"
 #include "Ui/UiRectangle.h"
 #include "Viewport/ViewportCamera.h"
@@ -25,6 +26,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
@@ -310,13 +312,7 @@ TEST_SUITE("Viewport commands capture")
 			CHECK(Result.GetError() == ExpectedError);
 		}
 		// Nothing was written beside what the test made: no file, and no folder.
-		int32 EntryCount = 0;
-		for ([[maybe_unused]] const std::filesystem::directory_entry& Entry :
-			std::filesystem::recursive_directory_iterator(Directory.GetPath()))
-		{
-			++EntryCount;
-		}
-		CHECK(EntryCount == MadeEntryCount);
+		CHECK(ListTestDirectory(Directory.GetPath()).size() == static_cast<std::size_t>(MadeEntryCount));
 	}
 
 	TEST_CASE("Viewport.Capture fails with a sentence while it cannot open a render device, and works once it can")

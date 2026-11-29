@@ -2,13 +2,14 @@
 #include "Core/FileHelper.h"
 #include "Project/Project.h"
 #include "TestSupport/ScopedTempDirectory.h"
+#include "TestSupport/TestDirectoryListing.h"
 #include "Ui/TestEditorUi.h"
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <filesystem>
-#include <iterator>
 #include <ostream>
 #include <string>
 #include <string_view>
@@ -48,7 +49,8 @@ namespace
 	/** Returns how many files and directories a directory holds, not counting what is inside those. */
 	std::ptrdiff_t CountEntries(const std::filesystem::path& Directory)
 	{
-		return std::distance(std::filesystem::directory_iterator(Directory), std::filesystem::directory_iterator());
+		return std::ranges::count_if(ListTestDirectory(Directory),
+			[](const std::string& Entry) { return Entry.find('/') == std::string::npos; });
 	}
 
 	/** Returns the project file of the project that the editor works on, which a test expects it to have. */
