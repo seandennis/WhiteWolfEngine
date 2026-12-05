@@ -19,4 +19,11 @@ struct FStaticMeshBuffers
 	nvrhi::BufferHandle VertexBuffer;
 	nvrhi::BufferHandle IndexBuffer;
 	uint32 IndexCount = 0;
+
+	/**
+	 * The edges of the triangles, as pairs of corners, for drawing the mesh as lines: null until the mesh is first
+	 * drawn in the wireframe view mode.
+	 */
+	nvrhi::BufferHandle EdgeIndexBuffer;
+	uint32 EdgeIndexCount = 0;
 };

@@ -2,6 +2,7 @@
 #include "Rendering/DirectionalLightComponent.h"
 #include "Rendering/PointLightComponent.h"
 #include "Rendering/SceneRenderer.h"
+#include "Rendering/SceneViewMode.h"
 #include "Rendering/TestRendering.h"
 #include "Rendering/TestSceneLighting.h"
 #include "Rendering/TestSceneRendering.h"
@@ -597,6 +598,44 @@ TEST_SUITE("FSceneRenderer lighting")
 		REQUIRE(Test.Renderer->Render(*Test.Scene.Get(), View, *Target, Error));
 		CHECK(ReadTestTarget(*Target) == Lit);
 		CHECK(Lit.GetPixel(Middle, Middle) != Green);
+		CHECK(CountLoggedErrors(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A picture without lighting reads no light, and warns of none that a lit picture has no room for")
+	{
+		FSceneRenderTest Test(ESceneViewMode::Unlit);
+		AddSquare(*Test.Scene.Get(), MakeTransform(SquareLocation), LinearGreen);
+		for (int32 Index = 0; Index < FSceneRenderer::MaxDirectionalLights + 1; ++Index)
+		{
+			AddSun(*Test.Scene.Get());
+		}
+		for (int32 Index = 0; Index < FSceneRenderer::MaxPointLights + 1; ++Index)
+		{
+			AddLamp(*Test.Scene.Get(), SquareLocation + FVector(0.0, 0.0, 1.0), 1.0f);
+		}
+		SUBCASE("Unlit")
+		{
+		}
+		SUBCASE("Wireframe")
+		{
+			Test.Renderer->ViewMode = ESceneViewMode::Wireframe;
+		}
+		SUBCASE("Ambient occlusion")
+		{
+			Test.Renderer->ViewMode = ESceneViewMode::AmbientOcclusion;
+		}
+
+		RenderPicture(Test);
+
+		CHECK(CountWarnings(Test.Capture) == 0);
+		CHECK(Test.Renderer->GetStatistics().DirectionalLightCount == 0);
+		CHECK(Test.Renderer->GetStatistics().PointLightCount == 0);
+		CHECK(Test.Renderer->GetStatistics().ShadowMapCount == 0);
+
+		// The warning is still owed to the first picture that the lights are read for.
+		Test.Renderer->ViewMode = ESceneViewMode::Lit;
+		RenderPicture(Test);
+		CHECK(CountWarnings(Test.Capture) == 1);
 		CHECK(CountLoggedErrors(Test.Capture) == 0);
 	}
 

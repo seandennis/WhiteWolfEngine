@@ -266,6 +266,16 @@ TEST_SUITE("Viewport commands")
 			Name = "AmbientOcclusion";
 			ExpectedMode = ESceneViewMode::AmbientOcclusion;
 		}
+		SUBCASE("Wireframe")
+		{
+			Name = "Wireframe";
+			ExpectedMode = ESceneViewMode::Wireframe;
+		}
+		SUBCASE("Shadow cascades")
+		{
+			Name = "ShadowCascades";
+			ExpectedMode = ESceneViewMode::ShadowCascades;
+		}
 		SUBCASE("Lit, as it is already")
 		{
 			Name = "Lit";
@@ -288,12 +298,28 @@ TEST_SUITE("Viewport commands")
 		FEditor Editor;
 		Editor.SetViewMode(ESceneViewMode::Unlit);
 
+		std::string Name;
+		SUBCASE("A name that no view mode has")
+		{
+			Name = "Sketch";
+		}
+		SUBCASE("A name as the toolbar writes it, with a space")
+		{
+			Name = "Shadow Cascades";
+		}
+		SUBCASE("A name in other letters than its own")
+		{
+			Name = "wireframe";
+		}
+
 		const FCommandResult Result =
-			Editor.ExecuteCommand("Viewport.SetViewMode", ParseTestJson(R"({"Mode": "Wireframe"})"));
+			Editor.ExecuteCommand("Viewport.SetViewMode", ParseTestJson(R"({"Mode": ")" + Name + R"("})"));
 
 		CHECK_FALSE(Result.HasSucceeded());
 		CHECK(Result.GetError() ==
-			"There is no view mode called 'Wireframe'. The view modes are Lit, Unlit and AmbientOcclusion.");
+			"There is no view mode called '" + Name +
+				"'. The view modes are Lit, Unlit, Wireframe, AmbientOcclusion and "
+				"ShadowCascades.");
 		CHECK(Editor.GetViewMode() == ESceneViewMode::Unlit);
 	}
 

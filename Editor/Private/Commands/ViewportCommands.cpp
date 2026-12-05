@@ -56,10 +56,12 @@ namespace
 	constexpr int64 DefaultCaptureWidth = 960;
 	constexpr int64 DefaultCaptureHeight = 540;
 
-	constexpr std::array<FViewModeName, 3> ViewModeNames{{
+	constexpr std::array<FViewModeName, 5> ViewModeNames{{
 		{ESceneViewMode::Lit, "Lit"},
 		{ESceneViewMode::Unlit, "Unlit"},
+		{ESceneViewMode::Wireframe, "Wireframe"},
 		{ESceneViewMode::AmbientOcclusion, "AmbientOcclusion"},
+		{ESceneViewMode::ShadowCascades, "ShadowCascades"},
 	}};
 
 	std::string_view GetViewModeName(ESceneViewMode Mode)
@@ -276,8 +278,9 @@ namespace
 		const std::optional<ESceneViewMode> Mode = FindViewMode(Name);
 		if (!Mode.has_value())
 		{
-			return FCommandResult::Failure(std::format(
-				"There is no view mode called '{}'. The view modes are Lit, Unlit and AmbientOcclusion.", Name));
+			return FCommandResult::Failure(std::format("There is no view mode called '{}'. The view modes are Lit, "
+													   "Unlit, Wireframe, AmbientOcclusion and ShadowCascades.",
+				Name));
 		}
 
 		Editor.SetViewMode(*Mode);
@@ -415,7 +418,8 @@ void FViewportCommands::Register(FCommandRegistry& Registry)
 		Focus);
 
 	Registry.Register({"Viewport.GetViewMode",
-						  "Returns how the viewport shades the scene: Lit, Unlit or AmbientOcclusion.",
+						  "Returns how the viewport shades the scene: Lit, Unlit, Wireframe, AmbientOcclusion or "
+						  "ShadowCascades.",
 						  {},
 						  ECommandEffect::LeavesScene},
 		GetViewMode);
@@ -426,7 +430,11 @@ void FViewportCommands::Register(FCommandRegistry& Registry)
 			{FCommandParameter::Required("Mode",
 				ECommandArgumentType::String,
 				"Lit for the scene as its lights light it, which is the usual picture; Unlit for every surface in "
-				"exactly its base colour; AmbientOcclusion for the ambient occlusion by itself, in shades of grey.")},
+				"exactly its base colour; Wireframe for the edges of the triangles of every mesh, in its base "
+				"colour, with nothing hidden behind anything; AmbientOcclusion for the ambient occlusion by itself, "
+				"in shades of grey; ShadowCascades for the shadow map of the first directional light that casts "
+				"shadows which reaches each surface, red, green, blue and yellow from the nearest to the farthest, "
+				"white where none does, and down to half as bright the less of that light falls on the surface.")},
 			ECommandEffect::LeavesScene},
 		SetViewMode);
 

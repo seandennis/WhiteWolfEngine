@@ -36,6 +36,21 @@ float ReadShadowMap(int FirstLayer, int Cascade, vec3 RelativePosition)
 	return Sum / SampleCount;
 }
 
+// Returns the cascade that a position is in which is so far from the camera along the way the camera looks, and
+// nearer than the shadow distance.
+int FindShadowCascade(float Distance)
+{
+	int Cascade = 0;
+	for (int Index = 0; Index < ShadowCascadeCount - 1; ++Index)
+	{
+		if (Distance > View.ShadowCascadeFarDistances[Index])
+		{
+			Cascade = Index + 1;
+		}
+	}
+	return Cascade;
+}
+
 // Returns the share of a directional light that reaches a position, from 0, in shadow, to 1, fully lit.
 float GetShadowVisibility(int LightIndex, vec3 RelativePosition)
 {
@@ -53,15 +68,7 @@ float GetShadowVisibility(int LightIndex, vec3 RelativePosition)
 		return 1.0;
 	}
 
-	int Cascade = 0;
-	for (int Index = 0; Index < ShadowCascadeCount - 1; ++Index)
-	{
-		if (Distance > View.ShadowCascadeFarDistances[Index])
-		{
-			Cascade = Index + 1;
-		}
-	}
-
+	int Cascade = FindShadowCascade(Distance);
 	float Visibility = ReadShadowMap(FirstLayer, Cascade, RelativePosition);
 
 	// Towards the end of a cascade its answer gives way to the next one's, so that no line shows where one map

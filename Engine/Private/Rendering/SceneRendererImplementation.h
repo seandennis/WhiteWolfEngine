@@ -72,6 +72,18 @@ struct FSceneRenderer::FImplementation
 	/** Draw meshes in their base colour, straight onto the surface of a render target. */
 	FMeshPipelines UnlitPipelines;
 
+	/**
+	 * Draws the edges of the triangles of meshes as lines in their base colour, straight onto the surface of a render
+	 * target. A line has no back, so one pipeline draws meshes as they are made and mirrored ones.
+	 */
+	nvrhi::GraphicsPipelineHandle WireframePipeline;
+
+	/**
+	 * Draw meshes in the colour of the shadow cascade that reaches them, straight onto the surface of a render
+	 * target.
+	 */
+	FMeshPipelines CascadePipelines;
+
 	/** Draws the lines around outlined meshes. */
 	FOutlines Outlines;
 

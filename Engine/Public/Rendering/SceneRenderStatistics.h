@@ -14,6 +14,12 @@ struct FSceneRenderStatistics
 	/** How many meshes have their geometry on the graphics card, whether or not they were drawn. */
 	int32 CachedMeshCount = 0;
 
+	/**
+	 * How many meshes had the edges of their triangles copied to the graphics card, which only the wireframe view mode
+	 * draws: because the mesh was drawn like that for the first time, or with other geometry than the last time.
+	 */
+	int32 UploadedEdgeListCount = 0;
+
 	/** How many textures had their picture copied to the graphics card, because it was new or had changed. */
 	int32 UploadedTextureCount = 0;
 
@@ -26,19 +32,22 @@ struct FSceneRenderStatistics
 	/** How many environment maps have a copy on the graphics card. */
 	int32 CachedEnvironmentCount = 0;
 
-	/** One if a sky light lit the picture, zero if not. Always zero in the unlit view mode. */
+	/** One if a sky light lit the picture, zero if not. Zero in every view mode but the lit one. */
 	int32 SkyLightCount = 0;
 
-	/** How many shadow maps were drawn: four for each directional light that cast shadows. */
+	/**
+	 * How many shadow maps were drawn: in a lit picture four for each directional light that cast shadows, and in one
+	 * of the shadow cascades the four of the light whose cascades it shows.
+	 */
 	int32 ShadowMapCount = 0;
 
 	/** One if ambient occlusion was worked out for the picture, zero if not. */
 	int32 AmbientOcclusionPassCount = 0;
 
-	/** How many directional lights lit the picture. Always zero in the unlit view mode. */
+	/** How many directional lights lit the picture. Zero in every view mode but the lit one. */
 	int32 DirectionalLightCount = 0;
 
-	/** How many point lights lit the picture. Always zero in the unlit view mode. */
+	/** How many point lights lit the picture. Zero in every view mode but the lit one. */
 	int32 PointLightCount = 0;
 
 	/** How many of the drawn meshes got a line around them; see FSceneRenderer::OutlinedEntities. */

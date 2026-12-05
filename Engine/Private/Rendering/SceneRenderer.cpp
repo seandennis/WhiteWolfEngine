@@ -112,6 +112,37 @@ namespace
 		FStaticMeshBuffers Buffers;
 	};
 
+	/** The edges of a mesh's triangles on their way to the graphics card, for a mesh that is drawn as lines. */
+	struct FEdgeUpload
+	{
+		WStaticMesh* Mesh = nullptr;
+		nvrhi::BufferHandle Buffer;
+		std::vector<uint32> Indices;
+	};
+
+	/** Which lights of a scene a picture needs. */
+	enum class ECollectedLights : uint8
+	{
+		/** None, for a picture without lighting. */
+		None,
+
+		/** The directional lights and no others, for a picture that shows the shadow maps of one. */
+		Directional,
+
+		/** Every light, for a lit picture. */
+		All,
+	};
+
+	/** What of a mesh a pass draws. */
+	enum class EMeshPrimitives : uint8
+	{
+		/** Its triangles, filled in. */
+		Triangles,
+
+		/** The edges of its triangles, as lines. */
+		Edges,
+	};
+
 	glm::vec4 ToVector(const FLinearColor& Color, float Scale)
 	{
 		return glm::vec4(Color.R * Scale, Color.G * Scale, Color.B * Scale, 0.0f);
@@ -272,7 +303,7 @@ namespace
 	/**
 	 * Walks the entities of a scene once and collects what a picture of it needs.
 	 *
-	 * @param bCollectLights False for a picture without lighting, which leaves the lights out.
+	 * @param CollectedLights Which lights the picture needs: the others are left out.
 	 * @param HiddenEntities The identifiers of the entities that are left out, with the entities below them.
 	 * @param OutlinedEntities The identifiers of the entities that get a line around what they and the entities
 	 * below them show.
@@ -280,7 +311,7 @@ namespace
 	FSceneContents CollectScene(const WScene& Scene,
 		const FCameraView& View,
 		float AspectRatio,
-		bool bCollectLights,
+		ECollectedLights CollectedLights,
 		std::span<const int64> HiddenEntities,
 		std::span<const int64> OutlinedEntities)
 	{
@@ -340,7 +371,7 @@ namespace
 				{
 					CollectMesh(*Mesh, WorldTransform, View, RelativeToClip, bIsOutlined, Contents);
 				}
-				else if (!bCollectLights)
+				else if (CollectedLights == ECollectedLights::None)
 				{
 					continue;
 				}
@@ -348,6 +379,10 @@ namespace
 							 Cast<WDirectionalLightComponent>(Component.Get()))
 				{
 					CollectDirectionalLight(*Sun, WorldTransform, Contents);
+				}
+				else if (CollectedLights == ECollectedLights::Directional)
+				{
+					continue;
 				}
 				else if (const WPointLightComponent* const Lamp = Cast<WPointLightComponent>(Component.Get()))
 				{
@@ -386,6 +421,40 @@ namespace
 		OutBuffers.VertexBuffer = Device.createBuffer(VertexDescription);
 		OutBuffers.IndexBuffer = Device.createBuffer(IndexDescription);
 		return OutBuffers.VertexBuffer != nullptr && OutBuffers.IndexBuffer != nullptr;
+	}
+
+	/**
+	 * Returns the corners of the edges of a mesh's triangles: two for each edge and three edges for each triangle,
+	 * which is what the wireframe view mode draws lines between. An edge that two triangles share is there twice.
+	 */
+	std::vector<uint32> MakeEdgeIndices(const std::vector<uint32>& TriangleIndices)
+	{
+		constexpr std::size_t CornersPerTriangle = 3;
+		constexpr std::size_t CornersPerEdge = 2;
+		std::vector<uint32> EdgeIndices;
+		EdgeIndices.reserve(TriangleIndices.size() * CornersPerEdge);
+		for (std::size_t First = 0; First + CornersPerTriangle <= TriangleIndices.size(); First += CornersPerTriangle)
+		{
+			for (std::size_t Corner = 0; Corner < CornersPerTriangle; ++Corner)
+			{
+				EdgeIndices.push_back(TriangleIndices[First + Corner]);
+				EdgeIndices.push_back(TriangleIndices[First + (Corner + 1) % CornersPerTriangle]);
+			}
+		}
+		return EdgeIndices;
+	}
+
+	/** Creates the buffer for the edges of a mesh's triangles on the graphics card. Its content is written separately.
+	 */
+	nvrhi::BufferHandle CreateEdgeBuffer(nvrhi::IDevice& Device, std::size_t EdgeIndexCount)
+	{
+		nvrhi::BufferDesc Description;
+		Description.byteSize = EdgeIndexCount * sizeof(uint32);
+		Description.isIndexBuffer = true;
+		Description.debugName = "StaticMeshEdges";
+		Description.initialState = nvrhi::ResourceStates::IndexBuffer;
+		Description.keepInitialState = true;
+		return Device.createBuffer(Description);
 	}
 
 	/**
@@ -432,6 +501,45 @@ namespace
 		Description.renderState.rasterState.frontCounterClockwise = false;
 		Pipelines.Mirrored = Device.createGraphicsPipeline(Description, TargetFormats);
 		return Pipelines;
+	}
+
+	/**
+	 * Creates the pipeline that draws the edges of the triangles of static meshes, as lines a pixel wide, with depth
+	 * testing, so that of two lines that cross the nearer is seen. It is given the corners of the edges in place of
+	 * those of the triangles (MakeEdgeIndices). A line has no back: the edges of triangles that face away are drawn
+	 * like the others, and a mirrored mesh needs no pipeline of its own.
+	 *
+	 * @param BindingLayouts The layouts of what the shaders read, in the order of their descriptor sets.
+	 * @param ColorFormat The format of the surface the pipeline draws on.
+	 * @param DepthFormat The format of the depth buffer that goes with it.
+	 */
+	nvrhi::GraphicsPipelineHandle CreateWireframePipeline(nvrhi::IDevice& Device,
+		nvrhi::IInputLayout* InputLayout,
+		nvrhi::IShader* VertexShader,
+		nvrhi::IShader* FragmentShader,
+		std::span<nvrhi::IBindingLayout* const> BindingLayouts,
+		nvrhi::Format ColorFormat,
+		nvrhi::Format DepthFormat)
+	{
+		nvrhi::GraphicsPipelineDesc Description;
+		Description.primType = nvrhi::PrimitiveType::LineList;
+		Description.inputLayout = InputLayout;
+		Description.VS = VertexShader;
+		Description.PS = FragmentShader;
+		for (nvrhi::IBindingLayout* const BindingLayout : BindingLayouts)
+		{
+			Description.bindingLayouts.push_back(BindingLayout);
+		}
+		Description.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
+		Description.renderState.rasterState.depthClipEnable = true;
+		Description.renderState.depthStencilState.depthTestEnable = true;
+		Description.renderState.depthStencilState.depthWriteEnable = true;
+		Description.renderState.depthStencilState.depthFunc = nvrhi::ComparisonFunc::GreaterOrEqual;
+
+		nvrhi::FramebufferInfo TargetFormats;
+		TargetFormats.addColorFormat(ColorFormat);
+		TargetFormats.setDepthFormat(DepthFormat);
+		return Device.createGraphicsPipeline(Description, TargetFormats);
 	}
 
 	/**
@@ -512,7 +620,9 @@ std::unique_ptr<FSceneRenderer> FSceneRenderer::Create(FRenderDevice& Device, st
 		FShaderLibrary::CreateShader(RenderInterface, "Lit.frag", nvrhi::ShaderType::Pixel);
 	const nvrhi::ShaderHandle UnlitShader =
 		FShaderLibrary::CreateShader(RenderInterface, "Unlit.frag", nvrhi::ShaderType::Pixel);
-	if (VertexShader == nullptr || LitShader == nullptr || UnlitShader == nullptr)
+	const nvrhi::ShaderHandle CascadeShader =
+		FShaderLibrary::CreateShader(RenderInterface, "ShadowCascades.frag", nvrhi::ShaderType::Pixel);
+	if (VertexShader == nullptr || LitShader == nullptr || UnlitShader == nullptr || CascadeShader == nullptr)
 	{
 		OutError = "the graphics card did not accept the engine's shaders";
 		return nullptr;
@@ -632,6 +742,7 @@ std::unique_ptr<FSceneRenderer> FSceneRenderer::Create(FRenderDevice& Device, st
 	const std::array<nvrhi::IBindingLayout*, 3> LitLayouts{SceneLayout, MaterialLayout, TargetLayout};
 	const std::array<nvrhi::IBindingLayout*, 2> UnlitLayouts{SceneLayout, MaterialLayout};
 	const std::array<nvrhi::IBindingLayout*, 1> PrepassLayouts{SceneLayout};
+	const std::array<nvrhi::IBindingLayout*, 1> CascadeLayouts{SceneLayout};
 
 	NewImplementation->LitPipelines = CreateMeshPipelines(RenderInterface,
 		InputLayout,
@@ -654,6 +765,20 @@ std::unique_ptr<FSceneRenderer> FSceneRenderer::Create(FRenderDevice& Device, st
 		PrepassLayouts,
 		FRenderTarget::FImplementation::NormalFormat,
 		FRenderTarget::FImplementation::DepthFormat);
+	NewImplementation->WireframePipeline = CreateWireframePipeline(RenderInterface,
+		InputLayout,
+		VertexShader,
+		UnlitShader,
+		UnlitLayouts,
+		FRenderTarget::FImplementation::ColorFormat,
+		FRenderTarget::FImplementation::DepthFormat);
+	NewImplementation->CascadePipelines = CreateMeshPipelines(RenderInterface,
+		InputLayout,
+		VertexShader,
+		CascadeShader,
+		CascadeLayouts,
+		FRenderTarget::FImplementation::ColorFormat,
+		FRenderTarget::FImplementation::DepthFormat);
 	NewImplementation->TonemapPipeline = CreateTonemapPipeline(
 		RenderInterface, NewImplementation->TonemapBindingLayout, FRenderTarget::FImplementation::ColorFormat);
 	NewImplementation->SkyPipeline = CreateSkyPipeline(RenderInterface,
@@ -672,7 +797,8 @@ std::unique_ptr<FSceneRenderer> FSceneRenderer::Create(FRenderDevice& Device, st
 	}
 
 	const bool bHasMeshPipelines = NewImplementation->LitPipelines.IsComplete() &&
-		NewImplementation->UnlitPipelines.IsComplete() && NewImplementation->PrepassPipelines.IsComplete();
+		NewImplementation->UnlitPipelines.IsComplete() && NewImplementation->PrepassPipelines.IsComplete() &&
+		NewImplementation->CascadePipelines.IsComplete() && NewImplementation->WireframePipeline != nullptr;
 	if (!bHasMeshPipelines || NewImplementation->TonemapPipeline == nullptr ||
 		NewImplementation->SkyPipeline == nullptr)
 	{
@@ -722,11 +848,19 @@ bool FSceneRenderer::Render(const WScene& Scene, const FCameraView& View, FRende
 
 	const bool bIsLit = ViewMode == ESceneViewMode::Lit;
 	const bool bShowsOcclusion = ViewMode == ESceneViewMode::AmbientOcclusion;
+	const bool bIsWireframe = ViewMode == ESceneViewMode::Wireframe;
+	const bool bShowsCascades = ViewMode == ESceneViewMode::ShadowCascades;
+	// A lit picture reads every light of the scene. One of the shadow cascades reads the directional lights, for the
+	// shadow maps of the first that casts shadows, and no picture but those two reads any light.
+	const bool bReadsLights = bIsLit || bShowsCascades;
+	const ECollectedLights CollectedLights =
+		bIsLit ? ECollectedLights::All : (bShowsCascades ? ECollectedLights::Directional : ECollectedLights::None);
 	const bool bOcclusionIsSwitchedOn = std::isfinite(AmbientOcclusionRadius) && AmbientOcclusionRadius > 0.0f &&
 		std::isfinite(AmbientOcclusionIntensity) && AmbientOcclusionIntensity > 0.0f;
 	const bool bHasOcclusion = (bIsLit || bShowsOcclusion) && bOcclusionIsSwitchedOn;
 	const float AspectRatio = static_cast<float>(TargetData.Width) / static_cast<float>(TargetData.Height);
-	const FSceneContents Contents = CollectScene(Scene, View, AspectRatio, bIsLit, HiddenEntities, OutlinedEntities);
+	const FSceneContents Contents =
+		CollectScene(Scene, View, AspectRatio, CollectedLights, HiddenEntities, OutlinedEntities);
 	const int32 DrawCount = static_cast<int32>(Contents.Meshes.size());
 
 	// A line is drawn if there is something to draw it around and it has a width. A width that is no number is
@@ -762,6 +896,38 @@ bool FSceneRenderer::Render(const WScene& Scene, const FCameraView& View, FRende
 		Uploads.push_back(std::move(Upload));
 	}
 
+	// A picture of edges needs the corners of the edges of each mesh, which are made from those of its triangles
+	// the first time the mesh is drawn like that, and again when it has other geometry. No other picture needs them.
+	std::vector<FEdgeUpload> EdgeUploads;
+	if (bIsWireframe)
+	{
+		for (WStaticMesh* const Mesh : Contents.Meshes)
+		{
+			const auto Existing = Implementation->MeshBuffers.find(Mesh);
+			const bool bHasEdges = Existing != Implementation->MeshBuffers.end() &&
+				Existing->second.GeometryVersion == Mesh->GetGeometryVersion() &&
+				Existing->second.EdgeIndexBuffer != nullptr;
+			const bool bIsPending =
+				std::ranges::any_of(EdgeUploads, [Mesh](const FEdgeUpload& Upload) { return Upload.Mesh == Mesh; });
+			if (bHasEdges || bIsPending)
+			{
+				continue;
+			}
+
+			FEdgeUpload Upload;
+			Upload.Mesh = Mesh;
+			Upload.Indices = MakeEdgeIndices(Mesh->GetIndices());
+			Upload.Buffer = CreateEdgeBuffer(Device, Upload.Indices.size());
+			if (Upload.Buffer == nullptr)
+			{
+				OutError = std::format(
+					"the graphics card has no room for the edges of a mesh of {} triangles", Mesh->GetTriangleCount());
+				return false;
+			}
+			EdgeUploads.push_back(std::move(Upload));
+		}
+	}
+
 	std::vector<nvrhi::IBindingSet*> MaterialBindingSets;
 	MaterialBindingSets.reserve(Contents.Materials.size());
 	for (WMaterial* const Material : Contents.Materials)
@@ -776,10 +942,10 @@ bool FSceneRenderer::Render(const WScene& Scene, const FCameraView& View, FRende
 	}
 
 	// Each directional light that casts shadows gets one shadow map for each cascade. There are none in a picture
-	// without lighting, without a usable shadow distance, or in which nothing casts a shadow.
+	// that reads no lights, without a usable shadow distance, or in which nothing casts a shadow.
 	const bool bAnyMeshCastsShadows = std::ranges::find(Contents.CastsShadows, true) != Contents.CastsShadows.end();
 	const bool bShadowsArePossible =
-		bIsLit && bAnyMeshCastsShadows && std::isfinite(ShadowDistance) && ShadowDistance > 0.0f;
+		bReadsLights && bAnyMeshCastsShadows && std::isfinite(ShadowDistance) && ShadowDistance > 0.0f;
 	std::vector<int32> ShadowLights;
 	for (int32 LightIndex = 0; bShadowsArePossible && LightIndex < Contents.ViewConstants.LightCounts.x; ++LightIndex)
 	{
@@ -787,6 +953,12 @@ bool FSceneRenderer::Render(const WScene& Scene, const FCameraView& View, FRende
 		{
 			ShadowLights.push_back(LightIndex);
 		}
+	}
+	// A picture of the shadow cascades shows the shadow maps of one light, the first that has any, and of no other.
+	const std::size_t ShownShadowLightCount = 1;
+	if (bShowsCascades && ShadowLights.size() > ShownShadowLightCount)
+	{
+		ShadowLights.resize(ShownShadowLightCount);
 	}
 	const int32 ShadowMapCount = static_cast<int32>(ShadowLights.size()) * FShadowCascades::CascadeCount;
 	const int32 ClampedShadowMapSize = std::clamp(ShadowMapSize, MinShadowMapSize, MaxShadowMapSize);
@@ -1028,6 +1200,15 @@ bool FSceneRenderer::Render(const WScene& Scene, const FCameraView& View, FRende
 		Implementation->MeshBuffers.insert_or_assign(Upload.Mesh, std::move(Upload.Buffers));
 	}
 
+	// Every mesh of the picture has its copy on the graphics card by now, which the edges are kept with.
+	for (FEdgeUpload& Upload : EdgeUploads)
+	{
+		CommandList.writeBuffer(Upload.Buffer, Upload.Indices.data(), Upload.Indices.size() * sizeof(uint32));
+		FStaticMeshBuffers& Buffers = Implementation->MeshBuffers.at(Upload.Mesh);
+		Buffers.EdgeIndexBuffer = std::move(Upload.Buffer);
+		Buffers.EdgeIndexCount = static_cast<uint32>(Upload.Indices.size());
+	}
+
 	const int32 UploadedTextureCount = Implementation->Textures.WritePending(CommandList);
 	const int32 UploadedEnvironmentCount = Implementation->Environments.ProcessPending(CommandList);
 
@@ -1036,7 +1217,7 @@ bool FSceneRenderer::Render(const WScene& Scene, const FCameraView& View, FRende
 		CommandList.writeBuffer(
 			Implementation->DrawBuffer, Contents.DrawData.data(), Contents.DrawData.size() * sizeof(FDrawData));
 	}
-	if (bIsLit)
+	if (bReadsLights)
 	{
 		CommandList.writeBuffer(Implementation->ViewBuffer, &ViewConstants, sizeof(FViewConstants));
 	}
@@ -1096,12 +1277,15 @@ bool FSceneRenderer::Render(const WScene& Scene, const FCameraView& View, FRende
 
 	// Draws every mesh of the picture in one way, each with the pipeline for meshes as they are made or the one
 	// for mirrored meshes. MaterialBindings is false for pipelines that do not read materials, and TargetBindings
-	// null for ones that read nothing of the render target.
+	// null for ones that read nothing of the render target. Pipelines that draw edges are given the corners of the
+	// edges of the triangles in place of those of the triangles.
 	const auto DrawMeshes = [&](const FMeshPipelines& Pipelines,
 								nvrhi::IFramebuffer* Framebuffer,
 								bool bMaterialBindings,
-								nvrhi::IBindingSet* TargetBindings)
+								nvrhi::IBindingSet* TargetBindings,
+								EMeshPrimitives Primitives)
 	{
+		const bool bDrawsEdges = Primitives == EMeshPrimitives::Edges;
 		nvrhi::GraphicsState State;
 		State.framebuffer = Framebuffer;
 		State.viewport.addViewportAndScissorRect(Viewport);
@@ -1123,7 +1307,7 @@ bool FSceneRenderer::Render(const WScene& Scene, const FCameraView& View, FRende
 			State.vertexBuffers[0] =
 				nvrhi::VertexBufferBinding().setBuffer(Buffers.VertexBuffer).setSlot(0).setOffset(0);
 			State.indexBuffer = nvrhi::IndexBufferBinding()
-									.setBuffer(Buffers.IndexBuffer)
+									.setBuffer(bDrawsEdges ? Buffers.EdgeIndexBuffer : Buffers.IndexBuffer)
 									.setFormat(nvrhi::Format::R32_UINT)
 									.setOffset(0);
 			if (bMaterialBindings)
@@ -1136,7 +1320,7 @@ bool FSceneRenderer::Render(const WScene& Scene, const FCameraView& View, FRende
 
 			// The instance number is how the shaders find this mesh's FDrawData.
 			CommandList.drawIndexed(nvrhi::DrawArguments()
-										.setVertexCount(Buffers.IndexCount)
+										.setVertexCount(bDrawsEdges ? Buffers.EdgeIndexCount : Buffers.IndexCount)
 										.setStartInstanceLocation(static_cast<uint32>(DrawIndex)));
 		}
 	};
@@ -1148,7 +1332,11 @@ bool FSceneRenderer::Render(const WScene& Scene, const FCameraView& View, FRende
 		const nvrhi::Color NoSurface(0.5f, 0.5f, 1.0f, 1.0f);
 		CommandList.clearTextureFloat(TargetData.NormalTexture, nvrhi::AllSubresources, NoSurface);
 		const bool bPrepassReadsMaterials = false;
-		DrawMeshes(Implementation->PrepassPipelines, TargetData.PrepassFramebuffer, bPrepassReadsMaterials, nullptr);
+		DrawMeshes(Implementation->PrepassPipelines,
+			TargetData.PrepassFramebuffer,
+			bPrepassReadsMaterials,
+			nullptr,
+			EMeshPrimitives::Triangles);
 		Implementation->Occlusion.Draw(CommandList,
 			TargetData.OcclusionBindings,
 			TargetData.OcclusionFramebuffers[0],
@@ -1184,12 +1372,36 @@ bool FSceneRenderer::Render(const WScene& Scene, const FCameraView& View, FRende
 		const bool bReadsMaterials = true;
 		if (bIsLit)
 		{
-			DrawMeshes(
-				Implementation->LitPipelines, TargetData.SceneFramebuffer, bReadsMaterials, TargetData.LitBindingSet);
+			DrawMeshes(Implementation->LitPipelines,
+				TargetData.SceneFramebuffer,
+				bReadsMaterials,
+				TargetData.LitBindingSet,
+				EMeshPrimitives::Triangles);
+		}
+		else if (bIsWireframe)
+		{
+			// The edges have no back: one pipeline draws them for meshes as they are made and for mirrored ones.
+			FMeshPipelines EdgePipelines;
+			EdgePipelines.AsMade = Implementation->WireframePipeline;
+			EdgePipelines.Mirrored = Implementation->WireframePipeline;
+			DrawMeshes(EdgePipelines, TargetData.Framebuffer, bReadsMaterials, nullptr, EMeshPrimitives::Edges);
+		}
+		else if (bShowsCascades)
+		{
+			const bool bCascadesReadMaterials = false;
+			DrawMeshes(Implementation->CascadePipelines,
+				TargetData.Framebuffer,
+				bCascadesReadMaterials,
+				nullptr,
+				EMeshPrimitives::Triangles);
 		}
 		else
 		{
-			DrawMeshes(Implementation->UnlitPipelines, TargetData.Framebuffer, bReadsMaterials, nullptr);
+			DrawMeshes(Implementation->UnlitPipelines,
+				TargetData.Framebuffer,
+				bReadsMaterials,
+				nullptr,
+				EMeshPrimitives::Triangles);
 		}
 	}
 
@@ -1271,6 +1483,7 @@ bool FSceneRenderer::Render(const WScene& Scene, const FCameraView& View, FRende
 
 	Implementation->Statistics.DrawnMeshCount = DrawCount;
 	Implementation->Statistics.UploadedMeshCount = static_cast<int32>(Uploads.size());
+	Implementation->Statistics.UploadedEdgeListCount = static_cast<int32>(EdgeUploads.size());
 	Implementation->Statistics.CachedMeshCount = static_cast<int32>(Implementation->MeshBuffers.size());
 	Implementation->Statistics.UploadedTextureCount = UploadedTextureCount;
 	Implementation->Statistics.CachedTextureCount = Implementation->Textures.GetCount();
@@ -1279,7 +1492,9 @@ bool FSceneRenderer::Render(const WScene& Scene, const FCameraView& View, FRende
 	Implementation->Statistics.SkyLightCount = bHasSky ? 1 : 0;
 	Implementation->Statistics.ShadowMapCount = ShadowMapCount;
 	Implementation->Statistics.AmbientOcclusionPassCount = bHasOcclusion ? 1 : 0;
-	Implementation->Statistics.DirectionalLightCount = Contents.ViewConstants.LightCounts.x;
+	// Only a lit picture is lit by the lights: one of the shadow cascades reads the directional ones for the shadow
+	// maps of one of them.
+	Implementation->Statistics.DirectionalLightCount = bIsLit ? Contents.ViewConstants.LightCounts.x : 0;
 	Implementation->Statistics.PointLightCount = Contents.ViewConstants.LightCounts.y;
 	Implementation->Statistics.OutlinedMeshCount = bHasOutlines ? Contents.OutlinedMeshCount : 0;
 	return true;

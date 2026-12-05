@@ -558,6 +558,25 @@ TEST_SUITE("FSceneRenderer environment")
 		CHECK(Test.Renderer->GetStatistics().SkyLightCount == 0);
 	}
 
+	TEST_CASE("A picture of the shadow cascades has no sky, and copies no environment to the graphics card")
+	{
+		FSceneRenderTest Test(ESceneViewMode::ShadowCascades);
+		Test.Renderer->BackgroundColor = LinearMagenta;
+		AddSquare(*Test.Scene.Get(), MakeTransform(SquareLocation), LinearGreen);
+		AddSun(*Test.Scene.Get());
+		AddSkyLight(*Test.Scene.Get(), MakeEvenEnvironment(FReferenceColor(5.0)));
+
+		const FImage Image = Test.Render(MakeWideView());
+
+		// The square faces the sun two metres ahead, where the sun's nearest cascade is, which is shown in red.
+		CHECK(Image.GetPixel(32, 32) == Red);
+		CHECK(Image.GetPixel(2, 2) == Magenta);
+		CHECK(Test.Renderer->GetStatistics().SkyLightCount == 0);
+		CHECK(Test.Renderer->GetStatistics().UploadedEnvironmentCount == 0);
+		CHECK(Test.Renderer->GetStatistics().CachedEnvironmentCount == 0);
+		CHECK(CountLoggedErrors(Test.Capture) == 0);
+	}
+
 	TEST_CASE("A scene lit by a sky light is the same a thousand and ten billion kilometres from the world origin")
 	{
 		std::vector<FImage> Images;

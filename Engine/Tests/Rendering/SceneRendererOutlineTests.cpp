@@ -223,6 +223,14 @@ TEST_SUITE("FSceneRenderer outlines")
 		{
 			ViewMode = ESceneViewMode::AmbientOcclusion;
 		}
+		SUBCASE("Wireframe")
+		{
+			ViewMode = ESceneViewMode::Wireframe;
+		}
+		SUBCASE("Shadow cascades")
+		{
+			ViewMode = ESceneViewMode::ShadowCascades;
+		}
 
 		FSceneRenderTest Test(ViewMode);
 		AddOutlinedSquare(Test, MakeTransform(SquarePlace));

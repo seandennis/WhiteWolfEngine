@@ -90,10 +90,12 @@ namespace
 		const char* Label;
 	};
 
-	constexpr std::array<FViewModeEntry, 3> ViewModes = {{
+	constexpr std::array<FViewModeEntry, 5> ViewModes = {{
 		{ESceneViewMode::Lit, "Lit"},
 		{ESceneViewMode::Unlit, "Unlit"},
+		{ESceneViewMode::Wireframe, "Wireframe"},
 		{ESceneViewMode::AmbientOcclusion, "Ambient Occlusion"},
+		{ESceneViewMode::ShadowCascades, "Shadow Cascades"},
 	}};
 
 	/** The widest that the speed of the camera is written, which its field is made wide enough for. */

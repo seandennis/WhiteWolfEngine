@@ -155,6 +155,33 @@ TEST_SUITE("Viewport commands capture")
 		CHECK(CountLoggedErrors(Test.LogCapture) == 0);
 	}
 
+	TEST_CASE("Viewport.Capture in the wireframe view mode shows the edges of the cube, and not what is between them")
+	{
+		FCaptureTest Test;
+		const auto CountWhitePixels = [&Test]()
+		{
+			const FImage Picture = ReadReturnedPicture(Test.Capture(R"({"Width": 512, "Height": 288})"));
+			int32 Count = 0;
+			for (const FColor& Pixel : Picture.GetPixels())
+			{
+				Count += IsGrey(Pixel, 255) ? 1 : 0;
+			}
+			return Count;
+		};
+		// From in front the cube is a square some 55 pixels wide.
+		const int32 SurfacePixelCount = CountWhitePixels();
+		REQUIRE(SurfacePixelCount > 2000);
+
+		ExecuteOrFail(Test.Editor, "Viewport.SetViewMode", R"({"Mode": "Wireframe"})");
+		const int32 EdgePixelCount = CountWhitePixels();
+
+		// The edges of the triangles of its front and, seen through that, of its back and its sides: lines a pixel
+		// wide, which come to far fewer pixels than the square.
+		CHECK(EdgePixelCount > 100);
+		CHECK(EdgePixelCount < SurfacePixelCount / 3);
+		CHECK(CountLoggedErrors(Test.LogCapture) == 0);
+	}
+
 	TEST_CASE("Viewport.Capture draws no line around what is selected")
 	{
 		FCaptureTest Test;

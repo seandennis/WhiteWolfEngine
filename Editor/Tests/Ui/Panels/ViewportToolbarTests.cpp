@@ -1,5 +1,6 @@
 #include "Assets/TestAssets.h"
 #include "Math/Color.h"
+#include "Math/Srgb.h"
 #include "Math/Transform.h"
 #include "Math/Vector.h"
 #include "Rendering/Image.h"
@@ -8,17 +9,21 @@
 #include "Scene/Scene.h"
 #include "Ui/Panels/TestViewport.h"
 #include "Ui/TestEditorUi.h"
+#include "Ui/UiRectangle.h"
 #include "Viewport/GizmoMode.h"
 #include "Viewport/GizmoSettings.h"
 #include "Viewport/GizmoSpace.h"
 #include "Viewport/ViewportCamera.h"
+#include "Viewport/ViewportPicture.h"
 
 #include <doctest/doctest.h>
 
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <format>
 #include <initializer_list>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <string_view>
@@ -386,24 +391,141 @@ TEST_SUITE("FViewportToolbar")
 	TEST_CASE("The last list chooses how the scene is shaded")
 	{
 		FEditorUiTest Test;
+		// Something for each way of shading to draw.
+		AddBox(Test, "Crate", Test.Editor.GetViewportCamera().GetFocusPoint());
 		REQUIRE(Test.Editor.GetViewMode() == ESceneViewMode::Lit);
 		CHECK_FALSE(Test.HasItem(Tool("ViewMode/Unlit")));
 
 		Test.Click(Tool("ViewMode"));
 		REQUIRE(Test.HasItem(Tool("ViewMode/Lit")));
 		REQUIRE(Test.HasItem(Tool("ViewMode/Unlit")));
+		REQUIRE(Test.HasItem(Tool("ViewMode/Wireframe")));
 		REQUIRE(Test.HasItem(Tool("ViewMode/Ambient Occlusion")));
+		REQUIRE(Test.HasItem(Tool("ViewMode/Shadow Cascades")));
 		Test.Click(Tool("ViewMode/Unlit"));
 		CHECK(Test.Editor.GetViewMode() == ESceneViewMode::Unlit);
 		CHECK_FALSE(Test.HasItem(Tool("ViewMode/Unlit")));
+
+		Test.Click(Tool("ViewMode"));
+		Test.Click(Tool("ViewMode/Wireframe"));
+		CHECK(Test.Editor.GetViewMode() == ESceneViewMode::Wireframe);
 
 		Test.Click(Tool("ViewMode"));
 		Test.Click(Tool("ViewMode/Ambient Occlusion"));
 		CHECK(Test.Editor.GetViewMode() == ESceneViewMode::AmbientOcclusion);
 
 		Test.Click(Tool("ViewMode"));
+		Test.Click(Tool("ViewMode/Shadow Cascades"));
+		CHECK(Test.Editor.GetViewMode() == ESceneViewMode::ShadowCascades);
+
+		Test.Click(Tool("ViewMode"));
 		Test.Click(Tool("ViewMode/Lit"));
 		CHECK(Test.Editor.GetViewMode() == ESceneViewMode::Lit);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("In the wireframe view mode the viewport shows the edges of a box, and the ground between them")
+	{
+		FEditorUiTest Test;
+		AddWall(Test);
+
+		/** How many pixels of a part of the picture are the white of the wall, and how many the ground. */
+		struct FCounts
+		{
+			int32 White = 0;
+			int32 Ground = 0;
+		};
+		// Counted in the lower half of the picture, which the toolbar does not lie over.
+		const auto CountPixels = [&Test]()
+		{
+			Test.DrawFrames(2);
+			const float Encoded = FSrgb::Encode(FViewportPicture::GetEmptySpaceColor(ESceneViewMode::Unlit).R);
+			const int32 Ground = static_cast<int32>(std::lround(Encoded * 255.0f));
+			const FUiRectangle Viewport = Test.RequireItem("Viewport");
+			const FImage Picture = Test.ReadPicture();
+			FCounts Counts;
+			for (int32 Y = static_cast<int32>(Viewport.GetCenter().y); Y < static_cast<int32>(Viewport.Bottom); ++Y)
+			{
+				for (int32 X = static_cast<int32>(Viewport.Left); X < static_cast<int32>(Viewport.Right); ++X)
+				{
+					const FColor Pixel = Picture.GetPixel(X, Y);
+					const bool bIsGround = std::abs(Pixel.R - Ground) <= 1 && std::abs(Pixel.G - Ground) <= 1 &&
+						std::abs(Pixel.B - Ground) <= 1;
+					Counts.White += Pixel == FColor(255, 255, 255) ? 1 : 0;
+					Counts.Ground += bIsGround ? 1 : 0;
+				}
+			}
+			return Counts;
+		};
+
+		// The wall, which has no material and is white, takes up much of the picture with its surfaces.
+		Test.Editor.SetViewMode(ESceneViewMode::Unlit);
+		const FCounts Surfaces = CountPixels();
+		REQUIRE(Surfaces.White > 10000);
+
+		Test.Editor.SetViewMode(ESceneViewMode::Wireframe);
+		const FCounts Edges = CountPixels();
+
+		// Of its surfaces only the edges of their triangles are left, and where the rest was, the ground is seen.
+		CHECK(Edges.White > 20);
+		CHECK(Edges.White < Surfaces.White / 10);
+		CHECK(Edges.Ground - Surfaces.Ground == Surfaces.White - Edges.White);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("In the wireframe view mode a click selects the mesh whose surface is under it, between its edges too")
+	{
+		FEditorUiTest Test;
+		const int64 Wall = AddWall(Test);
+		Test.Editor.SetViewMode(ESceneViewMode::Unlit);
+		Test.DrawFrames(2);
+		const FImage Surfaces = Test.ReadPicture();
+		Test.Editor.SetViewMode(ESceneViewMode::Wireframe);
+		Test.DrawFrames(2);
+		const FImage Edges = Test.ReadPicture();
+
+		// A place on a surface of the wall that none of its edges comes near, in the lower half of the picture, which
+		// the toolbar does not lie over.
+		constexpr int32 Clearance = 4;
+		const FColor WallColor(255, 255, 255);
+		const FUiRectangle Viewport = Test.RequireItem("Viewport");
+		const auto IsClear = [&](int32 X, int32 Y)
+		{
+			for (int32 OffsetY = -Clearance; OffsetY <= Clearance; ++OffsetY)
+			{
+				for (int32 OffsetX = -Clearance; OffsetX <= Clearance; ++OffsetX)
+				{
+					const bool bIsSurface = Surfaces.GetPixel(X + OffsetX, Y + OffsetY) == WallColor;
+					const bool bIsEdge = Edges.GetPixel(X + OffsetX, Y + OffsetY) == WallColor;
+					if (!bIsSurface || bIsEdge)
+					{
+						return false;
+					}
+				}
+			}
+			return true;
+		};
+		std::optional<FVector2D> Place;
+		const int32 Top = static_cast<int32>(Viewport.GetCenter().y) + Clearance;
+		const int32 Bottom = static_cast<int32>(Viewport.Bottom) - Clearance;
+		const int32 Left = static_cast<int32>(Viewport.Left) + Clearance;
+		const int32 Right = static_cast<int32>(Viewport.Right) - Clearance;
+		for (int32 Y = Top; Y < Bottom && !Place.has_value(); ++Y)
+		{
+			for (int32 X = Left; X < Right && !Place.has_value(); ++X)
+			{
+				if (IsClear(X, Y))
+				{
+					Place = FVector2D(X + 0.5, Y + 0.5);
+				}
+			}
+		}
+		REQUIRE(Place.has_value());
+		REQUIRE(Test.Editor.GetSelection().empty());
+
+		Test.ClickAt(*Place);
+
+		CHECK(Test.Editor.GetSelection() == std::vector<int64>{Wall});
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
