@@ -1,3 +1,6 @@
+#include "Math/LinearColor.h"
+#include "Math/Vector.h"
+#include "Rendering/Image.h"
 #include "Rendering/SceneRenderer.h"
 #include "Rendering/StaticMeshComponent.h"
 #include "Rendering/TestRendering.h"
@@ -54,6 +57,53 @@ TEST_SUITE("FSceneRenderer hidden entities")
 		CHECK(Image.GetPixel(32, 32) == Magenta);
 		CHECK(Image.GetPixel(52, 32) == Green);
 		CHECK(Test.Renderer->GetStatistics().DrawnMeshCount == 1);
+		CHECK(CountLoggedErrors(Test.Capture) == 0);
+	}
+
+	TEST_CASE(
+		"An entity hidden below another takes what is below it along, and leaves its parent and what is beside it")
+	{
+		FSceneRenderTest Test;
+		WScene& Scene = *Test.Scene.Get();
+		// A cart with an axle and a seat on it, and a wheel on the axle, each a square of its own: the cart to the
+		// right, the axle in the middle, the wheel to the left and the seat above the cart.
+		const FVector OneLeft(-1.25, 0.0, 0.0);
+		const FVector OneUp(0.0, 1.25, 0.0);
+		WEntity* const Cart = AddSquare(Scene, MakeTransform(BesidePlace), LinearGreen)->GetOwner();
+		WEntity* const Axle = AddSquare(Scene, MakeTransform(OneLeft), LinearRed, Cart)->GetOwner();
+		const WEntity* const Wheel = AddSquare(Scene, MakeTransform(OneLeft), LinearBlue, Axle)->GetOwner();
+		AddSquare(Scene, MakeTransform(OneUp), FLinearColor(1.0f, 1.0f, 1.0f), Cart);
+		const FImage Shown = Test.Render(MakeWideView());
+		REQUIRE(Shown.GetPixel(52, 32) == Green);
+		REQUIRE(Shown.GetPixel(32, 32) == Red);
+		REQUIRE(Shown.GetPixel(12, 32) == Blue);
+		REQUIRE(Shown.GetPixel(52, 12) == White);
+
+		Test.Renderer->HiddenEntities = {Axle->GetId()};
+		const FImage WithoutAxle = Test.Render(MakeWideView());
+		CHECK(WithoutAxle.GetPixel(52, 32) == Green);
+		CHECK(WithoutAxle.GetPixel(32, 32) == Magenta);
+		CHECK(WithoutAxle.GetPixel(12, 32) == Magenta);
+		CHECK(WithoutAxle.GetPixel(52, 12) == White);
+		CHECK(Test.Renderer->GetStatistics().DrawnMeshCount == 2);
+
+		// The wheel is two below the root: only it goes.
+		Test.Renderer->HiddenEntities = {Wheel->GetId()};
+		const FImage WithoutWheel = Test.Render(MakeWideView());
+		CHECK(WithoutWheel.GetPixel(52, 32) == Green);
+		CHECK(WithoutWheel.GetPixel(32, 32) == Red);
+		CHECK(WithoutWheel.GetPixel(12, 32) == Magenta);
+		CHECK(WithoutWheel.GetPixel(52, 12) == White);
+		CHECK(Test.Renderer->GetStatistics().DrawnMeshCount == 3);
+
+		// The cart shows something itself, and is left out with all that is on it.
+		Test.Renderer->HiddenEntities = {Cart->GetId()};
+		const FImage WithoutCart = Test.Render(MakeWideView());
+		CHECK(WithoutCart.GetPixel(52, 32) == Magenta);
+		CHECK(WithoutCart.GetPixel(32, 32) == Magenta);
+		CHECK(WithoutCart.GetPixel(12, 32) == Magenta);
+		CHECK(WithoutCart.GetPixel(52, 12) == Magenta);
+		CHECK(Test.Renderer->GetStatistics().DrawnMeshCount == 0);
 		CHECK(CountLoggedErrors(Test.Capture) == 0);
 	}
 

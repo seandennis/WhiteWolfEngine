@@ -12,6 +12,7 @@
 
 #include <doctest/doctest.h>
 
+#include <initializer_list>
 #include <optional>
 #include <vector>
 
@@ -156,6 +157,52 @@ TEST_SUITE("FSceneRayCast")
 		const std::optional<FSceneRayHit> First = FSceneRayCast::FindFirstHit(*Scene.Get(), Ray, NothingHidden);
 		REQUIRE(First.has_value());
 		CHECK(First->Component == Near);
+	}
+
+	TEST_CASE(
+		"A ray goes through an entity hidden below another and all below it, and meets what is above and beside it")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		// The door, the handle and the knob are each below the one before, and nearer to where the ray begins. The
+		// porch and the window are on the house beside the door, the one made before the door and the other after it.
+		const WStaticMeshComponent* const House = AddCube(*Scene.Get(), "House", FVector(0.0, 0.0, -40.0));
+		const WStaticMeshComponent* const Porch =
+			AddCube(*Scene.Get(), "Porch", FVector(0.0, 0.0, -35.0), House->GetOwner());
+		const WStaticMeshComponent* const Door =
+			AddCube(*Scene.Get(), "Door", FVector(0.0, 0.0, -20.0), House->GetOwner());
+		const WStaticMeshComponent* const Handle =
+			AddCube(*Scene.Get(), "Handle", FVector(0.0, 0.0, -5.0), Door->GetOwner());
+		const WStaticMeshComponent* const Knob =
+			AddCube(*Scene.Get(), "Knob", FVector(0.0, 0.0, 0.0), Handle->GetOwner());
+		const WStaticMeshComponent* const Window =
+			AddCube(*Scene.Get(), "Window", FVector(0.0, 0.0, -30.0), House->GetOwner());
+		const FRay Ray = MakeRayAhead(FVector(0.0, 0.0, 10.0));
+		const auto FindPast = [&Scene, &Ray](std::initializer_list<const WStaticMeshComponent*> Hidden)
+		{
+			std::vector<int64> HiddenEntities;
+			for (const WStaticMeshComponent* const Component : Hidden)
+			{
+				HiddenEntities.push_back(Component->GetOwner()->GetId());
+			}
+			const std::optional<FSceneRayHit> Hit = FSceneRayCast::FindFirstHit(*Scene.Get(), Ray, HiddenEntities);
+			REQUIRE(Hit.has_value());
+			return *Hit;
+		};
+		REQUIRE(FindPast({}).Component == Knob);
+
+		// What is hidden at the end of a branch leaves the rest of the branch.
+		CHECK(FindPast({Knob}).Component == Handle);
+		// The handle takes the knob below it along, and leaves the door that it is on.
+		CHECK(FindPast({Handle}).Component == Door);
+		// The door is no root, and the knob is two below it. What is beside the door on the house is still met: the
+		// window, which comes after the door among what is on the house, and behind it the porch, which comes before.
+		CHECK(FindPast({Door}).Component == Window);
+		CHECK(FindPast({Door}).Distance == doctest::Approx(39.0));
+		CHECK(FindPast({Door, Window}).Component == Porch);
+		// And behind all that is on it, the house itself.
+		CHECK(FindPast({Door, Window, Porch}).Component == House);
+		CHECK(FindPast({Door, Window, Porch}).Distance == doctest::Approx(49.0));
 	}
 
 	TEST_CASE("The meshes of entities below others are met where their parents put them")

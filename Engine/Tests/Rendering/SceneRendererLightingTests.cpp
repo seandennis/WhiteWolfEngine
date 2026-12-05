@@ -5,6 +5,8 @@
 #include "Rendering/TestRendering.h"
 #include "Rendering/TestSceneLighting.h"
 #include "Rendering/TestSceneRendering.h"
+#include "Scene/Entity.h"
+#include "Scene/Scene.h"
 
 #include <doctest/doctest.h>
 #include <glm/geometric.hpp>
@@ -497,6 +499,32 @@ TEST_SUITE("FSceneRenderer lighting")
 		CHECK(RenderPicture(Test).GetPixel(Middle, Middle) == Black);
 		CHECK(Test.Renderer->GetStatistics().DirectionalLightCount == 0);
 		CHECK(Test.Renderer->GetStatistics().PointLightCount == 0);
+		CHECK(CountLoggedErrors(Test.Capture) == 0);
+	}
+
+	TEST_CASE("The lamp of a hidden entity, and of an entity below a hidden one, lights nothing")
+	{
+		FSceneRenderTest Test(ESceneViewMode::Lit);
+		AddSurface(*Test.Scene.Get(), FReferenceSurface());
+		WEntity* const Post = Test.Scene->CreateEntity("Post");
+		REQUIRE(Post != nullptr);
+		WPointLightComponent* const Lamp = AddLamp(*Test.Scene.Get(), FVector(0.0, 0.0, -1.0), 5.0f);
+		REQUIRE(RenderPicture(Test).GetPixel(Middle, Middle) != Black);
+		REQUIRE(Test.Renderer->GetStatistics().PointLightCount == 1);
+
+		Test.Renderer->HiddenEntities = {Lamp->GetOwner()->GetId()};
+		CHECK(RenderPicture(Test).GetPixel(Middle, Middle) == Black);
+		CHECK(Test.Renderer->GetStatistics().PointLightCount == 0);
+
+		// On a post, the lamp is hidden with the post, and lights again once nothing is hidden.
+		REQUIRE(Lamp->GetOwner()->SetParent(Post));
+		Test.Renderer->HiddenEntities = {Post->GetId()};
+		CHECK(RenderPicture(Test).GetPixel(Middle, Middle) == Black);
+		CHECK(Test.Renderer->GetStatistics().PointLightCount == 0);
+
+		Test.Renderer->HiddenEntities.clear();
+		CHECK(RenderPicture(Test).GetPixel(Middle, Middle) != Black);
+		CHECK(Test.Renderer->GetStatistics().PointLightCount == 1);
 		CHECK(CountLoggedErrors(Test.Capture) == 0);
 	}
 

@@ -6,6 +6,8 @@
 #include "Rendering/TestSceneLighting.h"
 #include "Rendering/TestSceneRendering.h"
 #include "Rendering/Texture.h"
+#include "Scene/Entity.h"
+#include "Scene/Scene.h"
 
 #include <doctest/doctest.h>
 #include <glm/geometric.hpp>
@@ -389,6 +391,54 @@ TEST_SUITE("FSceneRenderer environment")
 		CheckPixel(Image, Middle, Middle, ReferencePixel(ReferenceReflectEvenEnvironment(Surface, First)));
 		CHECK(Test.Renderer->GetStatistics().SkyLightCount == 1);
 		CHECK(Test.Renderer->GetStatistics().CachedEnvironmentCount == 1);
+	}
+
+	TEST_CASE(
+		"The sky light of a hidden entity neither lights a scene nor is its sky, and the next one is both instead")
+	{
+		FSceneRenderTest Test(ESceneViewMode::Lit);
+		Test.Renderer->BackgroundColor = FLinearColor(0.0f, 0.0f, 1.0f);
+		const FReferenceSurface Surface;
+		AddSurface(*Test.Scene.Get(), Surface);
+		// The rig is made first, so that a sky light put on it is still the first of the scene.
+		WEntity* const Rig = Test.Scene->CreateEntity("Rig");
+		REQUIRE(Rig != nullptr);
+		const FReferenceColor First(0.5, 0.0, 0.0);
+		const FReferenceColor Second(0.0, 0.5, 0.0);
+		const WSkyLightComponent* const FirstSky = AddSkyLight(*Test.Scene.Get(), MakeEvenEnvironment(First));
+		const WSkyLightComponent* const SecondSky = AddSkyLight(*Test.Scene.Get(), MakeEvenEnvironment(Second));
+		const FImage Shown = RenderPicture(Test);
+		CheckPixel(Shown, Middle, Middle, ReferencePixel(ReferenceReflectEvenEnvironment(Surface, First)));
+		CheckPixel(Shown, 2, 2, ReferencePixel(First));
+
+		const auto CheckLitBySecond = [&Test, &Surface, &Second]()
+		{
+			const FImage Image = RenderPicture(Test);
+			CheckPixel(Image, Middle, Middle, ReferencePixel(ReferenceReflectEvenEnvironment(Surface, Second)));
+			CheckPixel(Image, 2, 2, ReferencePixel(Second));
+			CHECK(Test.Renderer->GetStatistics().SkyLightCount == 1);
+		};
+		SUBCASE("Hidden itself")
+		{
+			Test.Renderer->HiddenEntities = {FirstSky->GetOwner()->GetId()};
+			CheckLitBySecond();
+		}
+		SUBCASE("Below a hidden entity")
+		{
+			REQUIRE(FirstSky->GetOwner()->SetParent(Rig));
+			CheckPixel(RenderPicture(Test), 2, 2, ReferencePixel(First));
+			Test.Renderer->HiddenEntities = {Rig->GetId()};
+			CheckLitBySecond();
+		}
+		SUBCASE("Both hidden: the surface is black and the background colour shows")
+		{
+			Test.Renderer->HiddenEntities = {FirstSky->GetOwner()->GetId(), SecondSky->GetOwner()->GetId()};
+			const FImage Image = RenderPicture(Test);
+			CHECK(Image.GetPixel(Middle, Middle) == Black);
+			CheckPixel(Image, 2, 2, ReferencePixel(FReferenceColor(0.0, 0.0, 1.0)));
+			CHECK(Test.Renderer->GetStatistics().SkyLightCount == 0);
+		}
+		CHECK(CountLoggedErrors(Test.Capture) == 0);
 	}
 
 	TEST_CASE(
