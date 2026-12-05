@@ -3,8 +3,8 @@
 #include "CoreMinimal.h"
 
 /**
- * Small square buttons that show a sign instead of a word, each as high as a line of widgets. The signs are drawn
- * with lines, in the colour of text, so they are sharp at every scale of the user interface.
+ * Small square buttons that show a sign instead of a word, each as high as a line of widgets unless it is given a
+ * size. The signs are drawn with lines, in the colour of text, so they are sharp at every scale of the user interface.
  */
 class FUiIcons
 {

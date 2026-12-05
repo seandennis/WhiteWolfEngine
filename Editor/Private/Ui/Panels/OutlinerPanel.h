@@ -62,7 +62,8 @@ private:
 	void DrawTree(FUiFrame& Frame, const WEntity& Entity);
 
 	/**
-	 * Lays out the row of one entity.
+	 * Lays out the row of one entity, as high as its name, with its eye at its end. A name that the row cuts off is
+	 * shown whole while the mouse rests on the row.
 	 *
 	 * @param bHasChildRows True if the rows of the entity's children are to follow when the row is open.
 	 * @return True if the row is open and has child rows: they follow, and then ImGui::TreePop.
@@ -81,7 +82,9 @@ private:
 
 	/**
 	 * Lays out the eye at the end of the row of an entity, which hides the entity in the viewport, or shows it again:
-	 * an open eye while it is shown, one that is struck through while it is hidden.
+	 * an open eye while the entity is not hidden itself, one that is struck through while it is. An entity below a
+	 * hidden one keeps the eye that is its own; that the viewport leaves it out, its dimmed name says. The row ends
+	 * where the eye begins, so the eye is no part of the row: a click on it is none on the row.
 	 *
 	 * @param Corner Where its top left corner is on the surface.
 	 * @param Size How wide and high it is: as high as the row.

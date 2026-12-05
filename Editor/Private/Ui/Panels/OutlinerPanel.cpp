@@ -15,9 +15,11 @@
 #include "Ui/UiWorkspace.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <format>
+#include <limits>
 #include <utility>
 
 namespace
@@ -47,18 +49,8 @@ namespace
 		return bWasChosen;
 	}
 
-	/** Returns true if the viewport leaves an entity out: it is hidden, or an entity above it is. */
-	bool IsLeftOutOfViewport(const FEditor& Editor, const WEntity& Entity)
-	{
-		for (const WEntity* Current = &Entity; Current != nullptr; Current = Current->GetParent())
-		{
-			if (Editor.IsHidden(Current->GetId()))
-			{
-				return true;
-			}
-		}
-		return false;
-	}
+	/** How wide the tooltip that shows a name whole is at most, in heights of a letter. */
+	constexpr float TooltipWidth = 40.0f;
 }
 
 void FOutlinerPanel::Draw(FUiFrame& Frame)
@@ -68,6 +60,11 @@ void FOutlinerPanel::Draw(FUiFrame& Frame)
 		return;
 	}
 
+	// The panel does not scroll sideways. The library gives a row the room of its whole name, also where the name is
+	// cut off, and would let the wheel scroll a panel with a long name in it sideways: the rows and their eyes would
+	// leave the panel, and nothing more of the name would come into sight, as the row ends where its eye begins.
+	constexpr float Unchanged = -1.0f;
+	ImGui::SetNextWindowScroll(ImVec2(0.0f, Unchanged));
 	if (FUiPanel::Begin(Frame, Title, Frame.Workspace.bShowOutliner))
 	{
 		ImGui::SetNextItemWidth(-1.0f);
@@ -153,27 +150,55 @@ bool FOutlinerPanel::DrawRow(FUiFrame& Frame, const WEntity& Entity, bool bHasCh
 	{
 		Flags |= ImGuiTreeNodeFlags_Selected;
 	}
+	if (bIsBeingRenamed)
+	{
+		// The text field lies on the row, where the name was.
+		Flags |= ImGuiTreeNodeFlags_AllowOverlap;
+	}
+
+	// The name is measured before the row is laid out, as the library measures it for the row: a row is as high as its
+	// name, a line of text or more where the name has line breaks in it, and where it ends has to be known first.
+	const char* const Label = bIsBeingRenamed ? "" : Entity.GetName().c_str();
+	const ImVec2 LabelSize = ImGui::CalcTextSize(Label);
+
+	// A game shows everything, and nothing is hidden in it: there are no eyes while one plays. An eye is a square as
+	// high as its row, at the end of the row, and begins on a whole pixel.
+	const bool bHasEye = !Frame.Editor.IsPlaying();
+	const float RowLeft = ImGui::GetCursorScreenPos().x;
+	const float RowRight = RowLeft + ImGui::GetContentRegionAvail().x;
+	const float EyeSize = LabelSize.y;
+	const float EyeLeft = std::floor(RowRight - EyeSize);
+	const float NameRight = RowLeft + ImGui::GetTreeNodeToLabelSpacing() + LabelSize.x;
+	const bool bIsNameCut = NameRight > (bHasEye ? EyeLeft : RowRight);
 
 	// What the viewport leaves out has its name in the colour of what cannot be used.
-	const float RowRight = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
-	const bool bIsLeftOut = IsLeftOutOfViewport(Frame.Editor, Entity);
+	const bool bIsLeftOut = Frame.Editor.IsLeftOutOfViewport(EntityId);
 	if (bIsLeftOut)
 	{
 		ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetColorU32(ImGuiCol_TextDisabled));
 	}
-	// Dear ImGui tells rows apart by the identifier, so two entities may have the same name. The text field and the
-	// eye lie on the row, where the name was and at its end: what the mouse is on there is theirs, and no click on the
-	// row, which the library then takes the row not to be under the mouse for.
+	if (bHasEye)
+	{
+		// The row ends where its eye begins: its name and the bar behind it are cut off there, and the library takes
+		// an item to be under the mouse only where it can be seen. So nothing of a row lies on its eye, the mouse on
+		// the eye is on the eye alone from the first frame on, and a row is used as it was before there were eyes.
+		constexpr float Unbounded = std::numeric_limits<float>::max();
+		ImGui::PushClipRect(ImVec2(-Unbounded, -Unbounded), ImVec2(EyeLeft, Unbounded), true);
+	}
+	// Dear ImGui tells rows apart by the identifier, so two entities may have the same name.
 	const void* const RowId = reinterpret_cast<const void*>(static_cast<std::intptr_t>(EntityId));
-	ImGui::SetNextItemAllowOverlap();
-	const bool bIsOpen = ImGui::TreeNodeEx(RowId, Flags, "%s", bIsBeingRenamed ? "" : Entity.GetName().c_str());
+	const bool bIsOpen = ImGui::TreeNodeEx(RowId, Flags, "%s", Label);
+	// Named while it is cut off: the row is what can be seen of it.
+	Frame.Items.NameLastItem(std::format("Outliner/{}", EntityId));
+	if (bHasEye)
+	{
+		ImGui::PopClipRect();
+	}
 	if (bIsLeftOut)
 	{
 		ImGui::PopStyleColor();
 	}
-	Frame.Items.NameLastItem(std::format("Outliner/{}", EntityId));
-	const ImVec2 RowMin = ImGui::GetItemRectMin();
-	const float RowHeight = ImGui::GetItemRectSize().y;
+	const float RowTop = ImGui::GetItemRectMin().y;
 
 	// A click on the arrow opens or closes the row and selects nothing. Pressing the button on a row that is
 	// selected with others may be the start of dragging them all, so it selects that row alone only once the
@@ -212,15 +237,24 @@ bool FOutlinerPanel::DrawRow(FUiFrame& Frame, const WEntity& Entity, bool bHasCh
 
 	DrawRowMenu(Frame, Entity);
 
-	// A game shows everything, and nothing is hidden in it: there are no eyes while one plays.
-	const bool bHasEye = !Frame.Editor.IsPlaying();
+	// A name that its row cuts off is shown whole while the mouse rests on the row. Not while something is dragged:
+	// what is dragged is then named beside the mouse.
+	if (bIsNameCut && ImGui::GetDragDropPayload() == nullptr && ImGui::BeginItemTooltip())
+	{
+		ImGui::PushTextWrapPos(ImGui::GetFontSize() * TooltipWidth);
+		ImGui::TextUnformatted(Label);
+		Frame.Items.NameLastItem(std::format("Outliner/{}/Whole", EntityId));
+		ImGui::PopTextWrapPos();
+		ImGui::EndTooltip();
+	}
+
 	if (bIsBeingRenamed)
 	{
-		DrawRenameField(Frame, bHasEye ? RowHeight + ImGui::GetStyle().ItemSpacing.x : 0.0f);
+		DrawRenameField(Frame, bHasEye ? RowRight - EyeLeft + ImGui::GetStyle().ItemSpacing.x : 0.0f);
 	}
 	if (bHasEye)
 	{
-		DrawEye(Frame, Entity, FVector2f(RowRight - RowHeight, RowMin.y), RowHeight);
+		DrawEye(Frame, Entity, FVector2f(EyeLeft, RowTop), EyeSize);
 	}
 	return bIsOpen && bHasChildRows;
 }
@@ -240,6 +274,9 @@ void FOutlinerPanel::DrawEye(FUiFrame& Frame, const WEntity& Entity, const FVect
 	{
 		Pending.EyeClickedEntityId = EntityId;
 	}
+	// The row is no place to drop on where its eye is, so the eye is one itself: what is let go of anywhere along the
+	// row goes below the row's entity.
+	AcceptDroppedEntities(Frame, EntityId);
 }
 
 void FOutlinerPanel::DrawRowMenu(FUiFrame& Frame, const WEntity& Entity)

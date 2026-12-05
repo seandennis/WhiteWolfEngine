@@ -155,6 +155,7 @@ bool FUiIcons::HiddenButton(const char* Id, float Size)
 		Canvas.Thickness);
 	return bWasClicked;
 }
+
 float FUiIcons::GetButtonSize()
 {
 	return ImGui::GetFrameHeight();
