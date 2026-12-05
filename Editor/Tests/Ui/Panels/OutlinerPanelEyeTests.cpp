@@ -14,7 +14,9 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <cstddef>
 #include <format>
+#include <initializer_list>
 #include <ostream>
 #include <string>
 #include <vector>
@@ -342,6 +344,38 @@ TEST_SUITE("FOutlinerPanel eyes")
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
+	TEST_CASE("The outliner scrolls up and down as before, when it has more rows than it has room for")
+	{
+		FEditorUiTest Test;
+		WScene& Scene = Test.Editor.GetScene();
+		const int64 First = Scene.CreateEntity("First")->GetId();
+		int64 Last = First;
+		constexpr int32 FurtherRowCount = 60;
+		for (int32 Index = 0; Index < FurtherRowCount; ++Index)
+		{
+			Last = Scene.CreateEntity("Thing")->GetId();
+		}
+		// The bar to scroll with comes a frame after the rows.
+		Test.DrawFrames(3);
+		const FUiRectangle FirstRow = Test.RequireItem(Row(First));
+		REQUIRE_FALSE(Test.HasItem(Row(Last)));
+
+		Test.MoveMouse(FirstRow.GetCenter());
+		constexpr int32 MaxNotchCount = 100;
+		for (int32 Notch = 0; Notch < MaxNotchCount && !Test.HasItem(Row(Last)); ++Notch)
+		{
+			Test.Input.HandleScroll(FVector2D(0.0, -1.0));
+			Test.DrawFrame();
+		}
+
+		CHECK(Test.HasItem(Row(Last)));
+		CHECK_FALSE(Test.HasItem(Row(First)));
+		// The rows have gone up and not to the side.
+		CHECK(Test.RequireItem(Row(Last)).Left == FirstRow.Left);
+		CHECK(IsWithinAPixel(Test.RequireItem(Eye(Last)).Left, Test.RequireItem(Row(Last)).Right));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
 	TEST_CASE("A name that its row cuts off is shown whole while the mouse rests on the row, and one that fits is not")
 	{
 		FEditorUiTest Test;
@@ -372,6 +406,69 @@ TEST_SUITE("FOutlinerPanel eyes")
 		Test.DrawFrames(RestingFrameCount);
 		CHECK_FALSE(Test.HasItem(WholeOfLong));
 		Test.ReleaseMouseButton();
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A name is cut off from where its eye begins, and while a game plays only from where its row ends")
+	{
+		FEditorUiTest Test;
+		const int64 Probe = Test.Editor.GetScene().CreateEntity("I")->GetId();
+		const std::string Whole = std::format("Outliner/{}/Whole", Probe);
+		Test.DrawFrame();
+		Test.MoveMouse(Test.RequireItem(Row(Probe)).GetCenter());
+
+		// Gives the entity a name of so many letters, and says whether it is shown whole once the mouse has rested.
+		const auto IsShownWhole = [&Test, &Whole, Probe](std::size_t LetterCount)
+		{
+			Test.Editor.GetScene().FindEntityById(Probe)->SetName(std::string(LetterCount, 'I'));
+			Test.DrawFrames(RestingFrameCount);
+			return Test.HasItem(Whole);
+		};
+
+		// The shortest name that the row cuts off: a letter fits, and so many letters are wider than the panel.
+		constexpr std::size_t LongLetterCount = 200;
+		std::size_t FittingCount = 1;
+		std::size_t CutCount = LongLetterCount;
+		REQUIRE_FALSE(IsShownWhole(FittingCount));
+		REQUIRE(IsShownWhole(CutCount));
+		while (CutCount - FittingCount > 1)
+		{
+			const std::size_t MiddleCount = (FittingCount + CutCount) / 2;
+			if (IsShownWhole(MiddleCount))
+			{
+				CutCount = MiddleCount;
+			}
+			else
+			{
+				FittingCount = MiddleCount;
+			}
+		}
+
+		// That name ends less than a letter past where the eye begins. The line that shows it whole is as wide as the
+		// name is: by itself the name would end before the eye, and less than two eyes before it. It is the room of
+		// the arrow before a name, which is narrower than that, that takes it under the eye.
+		REQUIRE(IsShownWhole(CutCount));
+		const float NameWidth = Test.RequireItem(Whole).GetWidth();
+		const float LetterWidth = NameWidth / static_cast<float>(CutCount);
+		const FUiRectangle RowWithEye = Test.RequireItem(Row(Probe));
+		const FUiRectangle ProbeEye = Test.RequireItem(Eye(Probe));
+		CHECK(RowWithEye.Left + NameWidth < ProbeEye.Left);
+		CHECK(RowWithEye.Left + NameWidth + ProbeEye.GetWidth() * 2.0f > ProbeEye.Left);
+		REQUIRE(LetterWidth < ProbeEye.GetWidth());
+
+		// The row of a game has no eye and the room of one more, which is more than a letter: there the name fits, and
+		// one that is longer than the row is cut off as before.
+		Test.Editor.StartPlay();
+		Test.DrawFrames(3);
+		Test.MoveMouse(Test.RequireItem(Row(Probe)).GetCenter());
+		CHECK_FALSE(IsShownWhole(CutCount));
+		CHECK(IsShownWhole(LongLetterCount));
+
+		Test.Editor.StopPlay();
+		Test.DrawFrames(3);
+		Test.MoveMouse(Test.RequireItem(Row(Probe)).GetCenter());
+		CHECK(IsShownWhole(CutCount));
+		CHECK_FALSE(IsShownWhole(FittingCount));
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
