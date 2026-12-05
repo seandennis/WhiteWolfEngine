@@ -478,7 +478,9 @@ TEST_SUITE("Viewport commands")
 		const FScopedEditorTest EditorTest;
 		FEditor Editor;
 		const int64 Wall = Editor.GetScene().CreateEntity("Wall")->GetId();
-		Editor.SetHiddenEntities({Wall});
+		const int64 Roof = Editor.GetScene().CreateEntity("Roof")->GetId();
+		// Another entity is hidden than the one that the refused command names: hiding that one would show.
+		Editor.SetHiddenEntities({Roof});
 		std::string ArgumentText;
 		std::string ExpectedError;
 		SUBCASE("Entities is not a list")
@@ -496,7 +498,7 @@ TEST_SUITE("Viewport commands")
 
 		CHECK_FALSE(Result.HasSucceeded());
 		CHECK(Result.GetError() == ExpectedError);
-		CHECK(Editor.GetHiddenEntities() == std::vector<int64>{Wall});
+		CHECK(Editor.GetHiddenEntities() == std::vector<int64>{Roof});
 	}
 
 	TEST_CASE("While a game plays, Viewport.SetHidden is refused, and Viewport.GetHidden names nothing")

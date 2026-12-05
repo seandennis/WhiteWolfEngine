@@ -277,8 +277,10 @@ public:
 	 * Returns the identifiers of the entities that the viewport leaves out of the scene being edited, with everything
 	 * below them, in the order they were hidden: what its picture, a picture that Viewport.Capture takes, a click and
 	 * a drop leave out (FSceneRenderer::HiddenEntities). None while a game plays, which shows everything. An entity
-	 * that no longer exists is not among them, and is hidden again if an undo or a redo brings it back, unless the
-	 * scene was taken back to a state from before the entity was made: the scene gives its identifier out again then.
+	 * that is deleted is not among them, and is hidden again when an undo brings it back, whatever was hidden or
+	 * shown while it was gone: it then counts before the entities that were set hidden meanwhile. One that an undo
+	 * takes back to before it was made is let go of at once, as the scene gives its identifier out again: a redo that
+	 * makes it once more makes it shown.
 	 */
 	EDITOR_API std::vector<int64> GetHiddenEntities() const;
 
@@ -287,9 +289,16 @@ public:
 	EDITOR_API bool IsHidden(int64 EntityId) const;
 
 	/**
-	 * Hides the given entities and shows every other. What is hidden is not part of the scene: hiding is not a step of
-	 * the history, and a scene that replaces the one being edited (SetScene) starts with nothing hidden. A game cannot
-	 * be hidden in: calling this while a game plays is a fatal error.
+	 * Returns true if the viewport leaves the entity with the given identifier out: the entity exists, and it or an
+	 * entity above it is hidden. Never while a game plays.
+	 */
+	EDITOR_API bool IsLeftOutOfViewport(int64 EntityId) const;
+
+	/**
+	 * Hides the given entities and shows every other entity of the scene. What is remembered of hidden entities that
+	 * are deleted stays as it is, for the undo that brings one back. What is hidden is not part of the scene: hiding is
+	 * not a step of the history, and a scene that replaces the one being edited (SetScene) starts with nothing hidden.
+	 * A game cannot be hidden in: calling this while a game plays is a fatal error.
 	 *
 	 * @param EntityIds The identifiers of the entities, in the order they count as hidden. An identifier that is given
 	 * more than once counts once, where it is given first, and one that no entity of the scene has is ignored.

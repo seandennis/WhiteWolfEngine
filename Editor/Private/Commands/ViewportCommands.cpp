@@ -432,11 +432,12 @@ void FViewportCommands::Register(FCommandRegistry& Registry)
 
 	Registry.Register(
 		{"Viewport.SetHidden",
-			"Hides entities in the viewport, with everything below them, and shows every other entity, as the eyes of "
-			"the outliner do: the viewport's picture, Viewport.Capture and a click or a drop on the picture leave them "
-			"out, as if they were not there. It is a way of looking at the scene: nothing in the scene changes, a game "
-			"shows everything, and hiding cannot be undone and is not saved. An entity that is deleted is shown when "
-			"an undo brings it back after the scene has gone back to before it was made.",
+			"Hides entities in the viewport, with everything below them, and shows every other entity of the scene, "
+			"as the eyes of the outliner do: the viewport's picture, Viewport.Capture and a click or a drop on the "
+			"picture leave them out, as if they were not there. It is a way of looking at the scene: nothing in the "
+			"scene changes, a game shows everything, and hiding cannot be undone and is not saved. A hidden entity "
+			"that is deleted is hidden again when an undo brings it back. One that an undo takes back to before it "
+			"was made is shown when a redo makes it again.",
 			{FCommandParameter::Required("Entities",
 				ECommandArgumentType::Json,
 				"An array of the identifiers of the entities to hide. An empty array shows everything.")},
@@ -446,7 +447,8 @@ void FViewportCommands::Register(FCommandRegistry& Registry)
 
 	Registry.Register({"Viewport.GetHidden",
 						  "Returns the identifiers of the entities that the viewport hides, in the order they were "
-						  "hidden: none while a game plays.",
+						  "hidden, one that an undo brought back before those that Viewport.SetHidden named while "
+						  "it was gone: none while a game plays.",
 						  {},
 						  ECommandEffect::LeavesScene},
 		GetHidden);

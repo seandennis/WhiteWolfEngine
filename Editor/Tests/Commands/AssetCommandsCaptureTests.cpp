@@ -619,6 +619,31 @@ TEST_SUITE("Asset commands capture")
 		CHECK(Test.Editor.GetContentRevision() == ContentRevision);
 	}
 
+	TEST_CASE("The picture of an asset hides nothing, whatever the viewport hides of the scene being edited")
+	{
+		FStageCaptureTest Test;
+		MakeMaterial(Test, "Paint.wwmaterial", "[1, 0, 0, 1]");
+		const FImage Before = CapturePicture(Test, "Paint.wwmaterial");
+
+		// The stage is a scene of its own, whose sun, sky and ball have the identifiers that any scene gives out
+		// first: those of the first entities of the scene being edited, which the viewport is told to hide.
+		std::vector<int64> Entities;
+		for (int32 Index = 0; Index < 8; ++Index)
+		{
+			Entities.push_back(Test.Editor.GetScene().CreateEntity("Thing")->GetId());
+		}
+		REQUIRE(Entities.front() == 1);
+		Test.Editor.SetHiddenEntities(Entities);
+		REQUIRE(Test.Editor.GetHiddenEntities() == Entities);
+		// A picture of the viewport, which is drawn with the same renderer, leaves them out just before.
+		REQUIRE(Test.Execute("Viewport.Capture", R"({"Width": 16, "Height": 16})").HasSucceeded());
+
+		const FImage After = CapturePicture(Test, "Paint.wwmaterial");
+
+		CHECK(After.GetPixels() == Before.GetPixels());
+		CHECK(CountLoggedErrors(Test.LogCapture) == 0);
+	}
+
 	TEST_CASE("Asset.Capture works while a game plays, and leaves the game as it was")
 	{
 		FStageCaptureTest Test;

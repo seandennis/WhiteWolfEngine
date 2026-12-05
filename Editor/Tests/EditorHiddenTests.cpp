@@ -86,13 +86,82 @@ TEST_SUITE("FEditor hidden entities")
 		const std::vector<std::string> Steps = Editor.GetHistory().GetUndoStepNames();
 
 		Editor.SetHiddenEntities({Wall});
+		// A step that begins writes down first what has changed without a command since the last one: hiding changed
+		// nothing that the history keeps, so no step is added for it, and none for a step in which nothing changed.
+		Editor.BeginStep("Nothing");
+		Editor.EndStep();
 		CHECK(Editor.GetHistory().GetUndoStepNames() == Steps);
+		REQUIRE(Editor.IsHidden(Wall));
 
+		// The other scene's wall has the identifier of the one that was hidden.
 		WScene* const Other = NewObject<WScene>();
 		const int64 OtherWall = Other->CreateEntity("Wall")->GetId();
+		REQUIRE(OtherWall == Wall);
 		Editor.SetScene(*Other, {});
 		CHECK(Editor.GetHiddenEntities().empty());
 		CHECK_FALSE(Editor.IsHidden(OtherWall));
+	}
+
+	TEST_CASE("A new scene gives the identifiers of what was hidden to entities that are shown")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		const int64 Wall = CreateEntity(Editor, "Wall");
+		const int64 Roof = CreateEntity(Editor, "Roof");
+		const int64 Floor = CreateEntity(Editor, "Floor");
+		Editor.SetHiddenEntities({Roof, Floor});
+		// The floor is deleted and stays remembered, also when what is hidden is set again.
+		REQUIRE(Editor.ExecuteCommand("Entity.Delete", ParseTestJson(std::format(R"({{"Entity": {}}})", Floor)))
+					.HasSucceeded());
+		Editor.SetHiddenEntities({Roof});
+
+		// A new scene has no entities: neither identifier names anything in it when it becomes the scene.
+		REQUIRE(Editor.ExecuteCommand("Scene.New", FJsonValue()).HasSucceeded());
+		CHECK(Editor.GetHiddenEntities().empty());
+
+		// It gives them out again, to entities that nobody hid.
+		REQUIRE(CreateEntity(Editor, "Door") == Wall);
+		const int64 Window = CreateEntity(Editor, "Window");
+		const int64 Stair = CreateEntity(Editor, "Stair");
+		REQUIRE(Window == Roof);
+		REQUIRE(Stair == Floor);
+		CHECK(Editor.GetHiddenEntities().empty());
+		CHECK_FALSE(Editor.IsHidden(Window));
+		CHECK_FALSE(Editor.IsHidden(Stair));
+		CHECK_FALSE(Editor.IsLeftOutOfViewport(Window));
+		CHECK_FALSE(Editor.IsLeftOutOfViewport(Stair));
+	}
+
+	TEST_CASE("The viewport leaves out what is hidden and all that is below it, and nothing while a game plays")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		WScene& Scene = Editor.GetScene();
+		WEntity* const House = Scene.CreateEntity("House");
+		WEntity* const Door = Scene.CreateEntity("Door", House);
+		const int64 Handle = Scene.CreateEntity("Handle", Door)->GetId();
+		const int64 Window = Scene.CreateEntity("Window", House)->GetId();
+		const int64 Tree = Scene.CreateEntity("Tree")->GetId();
+		const int64 NextIdentifier = Scene.GetNextId();
+		CHECK_FALSE(Editor.IsLeftOutOfViewport(Door->GetId()));
+
+		Editor.SetHiddenEntities({Door->GetId()});
+
+		CHECK(Editor.IsLeftOutOfViewport(Door->GetId()));
+		CHECK(Editor.IsLeftOutOfViewport(Handle));
+		CHECK_FALSE(Editor.IsLeftOutOfViewport(House->GetId()));
+		CHECK_FALSE(Editor.IsLeftOutOfViewport(Window));
+		CHECK_FALSE(Editor.IsLeftOutOfViewport(Tree));
+		CHECK_FALSE(Editor.IsLeftOutOfViewport(NextIdentifier));
+		// Only the door is hidden itself.
+		CHECK_FALSE(Editor.IsHidden(Handle));
+
+		const int64 DoorId = Door->GetId();
+		Editor.StartPlay();
+		CHECK_FALSE(Editor.IsLeftOutOfViewport(DoorId));
+		CHECK_FALSE(Editor.IsLeftOutOfViewport(Handle));
+		Editor.StopPlay();
+		CHECK(Editor.IsLeftOutOfViewport(Handle));
 	}
 
 	TEST_CASE("A hidden entity that is deleted is hidden no longer, and is hidden again when an undo brings it back")
@@ -107,10 +176,54 @@ TEST_SUITE("FEditor hidden entities")
 					.HasSucceeded());
 		CHECK(Editor.GetHiddenEntities() == std::vector<int64>{Roof});
 		CHECK_FALSE(Editor.IsHidden(Wall));
+		// Its identifier is still remembered, but the viewport leaves out only what is there.
+		CHECK_FALSE(Editor.IsLeftOutOfViewport(Wall));
 
 		REQUIRE(Editor.Undo().has_value());
 		CHECK(Editor.GetHiddenEntities() == std::vector<int64>{Wall, Roof});
 		CHECK(Editor.IsHidden(Wall));
+		CHECK(Editor.IsLeftOutOfViewport(Wall));
+	}
+
+	TEST_CASE(
+		"What is hidden or shown while a hidden entity is deleted leaves it hidden for the undo that brings it back")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		const int64 Wall = CreateEntity(Editor, "Wall");
+		const int64 Roof = CreateEntity(Editor, "Roof");
+		const int64 Floor = CreateEntity(Editor, "Floor");
+		Editor.SetHiddenEntities({Roof, Wall});
+		REQUIRE(Editor.ExecuteCommand("Entity.Delete", ParseTestJson(std::format(R"({{"Entity": {}}})", Wall)))
+					.HasSucceeded());
+		std::vector<int64> ExpectedAfterUndo;
+		SUBCASE("Another entity is hidden as well")
+		{
+			Editor.SetHiddenEntities({Roof, Floor});
+			CHECK(Editor.GetHiddenEntities() == std::vector<int64>{Roof, Floor});
+			// The wall counts before those that were hidden while it was gone.
+			ExpectedAfterUndo = {Wall, Roof, Floor};
+		}
+		SUBCASE("Everything is shown")
+		{
+			Editor.SetHiddenEntities({});
+			CHECK(Editor.GetHiddenEntities().empty());
+			ExpectedAfterUndo = {Wall};
+		}
+		SUBCASE("The same entities are hidden again")
+		{
+			Editor.SetHiddenEntities({Roof});
+			ExpectedAfterUndo = {Wall, Roof};
+		}
+		CHECK_FALSE(Editor.IsHidden(Wall));
+
+		REQUIRE(Editor.Undo().has_value());
+
+		CHECK(Editor.GetHiddenEntities() == ExpectedAfterUndo);
+		CHECK(Editor.IsHidden(Wall));
+		// Once it is back, it is shown like any other.
+		Editor.SetHiddenEntities({});
+		CHECK(Editor.GetHiddenEntities().empty());
 	}
 
 	TEST_CASE("An entity that an undo takes back to before it was made is shown when a redo brings it back")

@@ -98,7 +98,7 @@ namespace
 		return Point;
 	}
 
-	/** Returns true if a sky light lights the scene that it is in, as the renderer takes the first that does. */
+	/** Returns true if a sky light lights the picture of its scene, as the renderer takes the first that does. */
 	bool LightsScene(const WSkyLightComponent& Light)
 	{
 		const WEnvironmentMap* const Environment = Light.Environment.Get();
@@ -113,12 +113,21 @@ namespace
 	}
 
 	/**
-	 * Returns the sky light that an environment is given to: the one that lights the scene, or else the first that
-	 * could, or null where none could.
+	 * Returns the sky light that an environment is given to: the one that lights the viewport's picture of the scene,
+	 * or else the first that could, or null where none could. The sky lights that the viewport leaves out are passed
+	 * over, as its picture passes over them: the picture would not show what one of them was given.
 	 */
-	const WSkyLightComponent* FindSkyLightToGive(const WScene& Scene)
+	const WSkyLightComponent* FindSkyLightToGive(const FEditor& Editor)
 	{
-		const std::vector<WSkyLightComponent*> Lights = Scene.GetComponents<WSkyLightComponent>();
+		std::vector<const WSkyLightComponent*> Lights;
+		for (const WSkyLightComponent* const Light : Editor.GetScene().GetComponents<WSkyLightComponent>())
+		{
+			// A component that a scene lists is on one of its entities.
+			if (!Editor.IsLeftOutOfViewport(Light->GetOwner()->GetId()))
+			{
+				Lights.push_back(Light);
+			}
+		}
 		for (const WSkyLightComponent* const Light : Lights)
 		{
 			if (LightsScene(*Light))
@@ -202,7 +211,7 @@ FViewportDrop FViewportDrop::Find(const FEditor& Editor,
 
 	if (Kind == EContentKind::Environment)
 	{
-		if (const WSkyLightComponent* const Light = FindSkyLightToGive(Editor.GetScene()))
+		if (const WSkyLightComponent* const Light = FindSkyLightToGive(Editor))
 		{
 			Drop.EntityName = GetEntityName(*Light);
 			const WEnvironmentMap* const Environment = Light->Environment.Get();

@@ -21,6 +21,7 @@
 #include "Json/JsonWriter.h"
 #include "Logging/Log.h"
 #include "Object/ObjectGlobals.h"
+#include "Scene/Entity.h"
 #include "Scene/PlaySession.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
@@ -422,11 +423,31 @@ bool FEditor::IsHidden(int64 EntityId) const
 	return !IsPlaying() && bIsAmongHidden && GetScene().FindEntityById(EntityId) != nullptr;
 }
 
+bool FEditor::IsLeftOutOfViewport(int64 EntityId) const
+{
+	if (IsPlaying())
+	{
+		return false;
+	}
+	// The entities above one that exists exist too, so being among the hidden identifiers is being hidden.
+	for (const WEntity* Entity = GetScene().FindEntityById(EntityId); Entity != nullptr; Entity = Entity->GetParent())
+	{
+		if (std::ranges::find(HiddenEntityIds, Entity->GetId()) != HiddenEntityIds.end())
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 void FEditor::SetHiddenEntities(const std::vector<int64>& EntityIds)
 {
 	WW_CHECKF(!IsPlaying(), "Entities of the scene being edited were hidden while a game played");
 	const WScene& CurrentScene = GetScene();
-	HiddenEntityIds.clear();
+	// What is set is which of the entities that are there are hidden. The identifiers of hidden entities that are
+	// deleted stay: an undo that brings one back brings it back hidden, whatever was hidden or shown meanwhile.
+	std::erase_if(
+		HiddenEntityIds, [&CurrentScene](int64 EntityId) { return CurrentScene.FindEntityById(EntityId) != nullptr; });
 	for (const int64 EntityId : EntityIds)
 	{
 		const bool bIsNew = std::ranges::find(HiddenEntityIds, EntityId) == HiddenEntityIds.end();

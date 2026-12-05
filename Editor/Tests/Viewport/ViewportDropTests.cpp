@@ -497,6 +497,96 @@ TEST_SUITE("FViewportDrop")
 		CHECK(Drop.Sentence == "\"Sky\" lights the scene with this environment already.");
 	}
 
+	TEST_CASE("An environment passes over the sky lights that the viewport hides, as the viewport's picture does")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteEnvironment("Evening.hdr")).HasSucceeded());
+		REQUIRE(Test.Import(Test.WriteEnvironment("Night.hdr")).HasSucceeded());
+		LookFromFront(Test.Editor);
+		// The rig is made first, so that a sky light put on it is still the first of the scene.
+		WEntity* const Rig = Test.Editor.GetScene().CreateEntity("Rig");
+		REQUIRE(Rig != nullptr);
+		WSkyLightComponent& Day = AddSkyLight(Test.Editor, "Day");
+		Day.Environment = LoadEnvironment("Evening.hdr");
+		WSkyLightComponent& Night = AddSkyLight(Test.Editor, "Night");
+		Night.Environment = LoadEnvironment("Night.hdr");
+		const auto FindSentence = [&Test](const char* Path)
+		{
+			return FViewportDrop::Find(Test.Editor, EContentKind::Environment, Path, Middle, PictureSize).Sentence;
+		};
+		const std::string ToDay = "Light the scene with it, through the sky light of \"Day\"";
+		REQUIRE(FindSentence("Night.hdr") == ToDay);
+		SUBCASE("Hidden itself")
+		{
+			Test.Editor.SetHiddenEntities({Day.GetOwner()->GetId()});
+		}
+		SUBCASE("Below a hidden entity")
+		{
+			REQUIRE(Day.GetOwner()->SetParent(Rig));
+			REQUIRE(FindSentence("Night.hdr") == ToDay);
+			Test.Editor.SetHiddenEntities({Rig->GetId()});
+		}
+
+		// The picture is lit by the night, which is given the environment that the day has: the day, which the
+		// viewport leaves out, has it already, and that refuses nothing.
+		const FViewportDrop Drop =
+			FViewportDrop::Find(Test.Editor, EContentKind::Environment, "Evening.hdr", Middle, PictureSize);
+
+		CHECK(Drop.Action == EViewportDropAction::SetEnvironment);
+		CHECK(Drop.ComponentId == Night.GetId());
+		CHECK(Drop.Sentence == "Light the scene with it, through the sky light of \"Night\"");
+
+		// A game shows everything, and its copy is lit by the day again.
+		Test.Editor.StartPlay();
+		CHECK(FindSentence("Night.hdr") == ToDay);
+		Test.Editor.StopPlay();
+	}
+
+	TEST_CASE("Where the viewport hides the sky light that lights the scene, another's own environment is refused")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteEnvironment("Evening.hdr")).HasSucceeded());
+		REQUIRE(Test.Import(Test.WriteEnvironment("Night.hdr")).HasSucceeded());
+		LookFromFront(Test.Editor);
+		WSkyLightComponent& Day = AddSkyLight(Test.Editor, "Day");
+		Day.Environment = LoadEnvironment("Evening.hdr");
+		AddSkyLight(Test.Editor, "Night").Environment = LoadEnvironment("Night.hdr");
+		Test.Editor.SetHiddenEntities({Day.GetOwner()->GetId()});
+
+		const FViewportDrop Drop =
+			FViewportDrop::Find(Test.Editor, EContentKind::Environment, "Night.hdr", Middle, PictureSize);
+
+		CHECK(Drop.Action == EViewportDropAction::None);
+		CHECK(Drop.Sentence == "\"Night\" lights the scene with this environment already.");
+	}
+
+	TEST_CASE("Where the viewport hides the only sky light, an environment is placed as a new Sky Light")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteEnvironment("Evening.hdr")).HasSucceeded());
+		REQUIRE(Test.Import(Test.WriteEnvironment("Night.hdr")).HasSucceeded());
+		LookFromFront(Test.Editor);
+		WSkyLightComponent& Sky = AddSkyLight(Test.Editor, "Sky");
+		Sky.Environment = LoadEnvironment("Night.hdr");
+		Test.Editor.SetHiddenEntities({Sky.GetOwner()->GetId()});
+		const char* Path = nullptr;
+		SUBCASE("Another environment than the hidden sky light has")
+		{
+			Path = "Evening.hdr";
+		}
+		SUBCASE("The environment that the hidden sky light has")
+		{
+			Path = "Night.hdr";
+		}
+
+		const FViewportDrop Drop =
+			FViewportDrop::Find(Test.Editor, EContentKind::Environment, Path, Middle, PictureSize);
+
+		CHECK(Drop.Action == EViewportDropAction::Place);
+		CHECK(Drop.EntityName == "Sky Light");
+		CHECK(Drop.Sentence == "Place a Sky Light that lights the scene with it");
+	}
+
 	TEST_CASE("A picture and a scene go nowhere and say why, a scene also where its path is no asset path")
 	{
 		FAssetCommandTest Test;

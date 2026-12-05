@@ -20,9 +20,12 @@ class FEditor;
  * world's ground, y = 0, within GroundReach times the camera's focus distance, there, standing on it; or else in the
  * air, as far along the view as the focus point, which in the middle of the picture is the focus point itself. A
  * material goes to the static mesh component that is seen under the mouse. An environment goes to the sky light that
- * lights the scene, or else to the first that would light it once it had an environment, visible and of an intensity
- * above zero, as the renderer chooses; where there is none, it is placed as a new Sky Light. A picture and a scene do
- * nothing, and neither does what is already where it would go. The place is rounded to the centimetre.
+ * lights the viewport's picture, or else to the first that would light it once it had an environment, visible and of
+ * an intensity above zero, as the renderer chooses; where there is none, it is placed as a new Sky Light. A picture
+ * and a scene do nothing, and neither does what is already where it would go. The place is rounded to the centimetre.
+ *
+ * What the viewport hides (FEditor::GetHiddenEntities) is left out as its picture leaves it out: the ray goes through
+ * the meshes of hidden entities and of those below them, and their sky lights are passed over.
  */
 struct FViewportDrop
 {
