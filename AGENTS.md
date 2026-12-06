@@ -138,8 +138,9 @@ Engine/                   The core engine module (WhiteWolfEngine.dll)
                           WeakObjectPtr.h (TWeakObjectPtr), ObjectGlobals.h (NewObject, Cast, IsValid,
                           CollectGarbage), GarbageCollector.h (FGarbageCollector), ObjectMacros.h (class
                           registration)
-    Platform/             The window system: Platform.h (FPlatform), Window.h (FWindow). The directories that the
-                          system keeps for a user, for settings and for documents: UserDirectories.h (FUserDirectories)
+    Platform/             The window system: Platform.h (FPlatform, with the clipboard), Window.h (FWindow). The
+                          directories that the system keeps for a user, for settings and for documents:
+                          UserDirectories.h (FUserDirectories)
     Rendering/            The renderer: RenderDevice.h (FRenderDevice), RenderTarget.h (FRenderTarget), Image.h (FImage),
                           HdrImage.h (FHdrImage), ImageFile.h (FImageFile: PNG, JPEG and Radiance HDR files),
                           ImageDifference.h (FImageDifference),
@@ -435,6 +436,7 @@ A `WScene` is a tree of `WEntity` objects; each entity has a name, a transform r
 - **A window can be minimised and restored** (`FWindow::Minimize`, `Restore`), as its buttons do, and `IsMinimized` says whether it is. A window in memory keeps its size while it is minimised, so whatever asks whether there is anything to draw asks that too.
 - **A window knows the scale of its display.** `FWindow::GetContentScale()` is what the user has set the display to, 1 for the usual pixel density and 1.25 or 1.5 or 2 for denser ones; a window is given real pixels, so whatever draws a user interface into it multiplies its sizes by that. `FWindowDescription::bMaximized` opens a window as large as its screen allows.
 - **Input can be simulated.** The `Handle...` functions of `FInputState` are public: a window calls them with real events, and tests and tools call them to press keys, type text and move the mouse without a person. Never read keys from GLFW directly.
+- **The clipboard is the platform layer's** (D-108). `FPlatform::GetClipboardText()` and `SetClipboardText(Text)` read and write its text: the system's clipboard in windowed mode, which every program of the user shares, and in headless mode one of the platform layer's own, kept in memory, empty when the platform layer starts and gone when it shuts down, so that nothing which runs headless reads or changes what the user has copied. What is read is UTF-8 throughout and may be anything that another program put there, or nothing, as for a picture: take it as text from outside (D-099).
 - **A window that loses the keyboard focus lets go of every key and button** (`FInputState::HandleFocusLost`), because their releases then go to another window. `HasFocus` is false until the focus is back, for whoever has to tell keys that the focus took from keys that a hand let go of, as the editor's user interface does for Alt (D-071).
 - No GLFW type or header appears outside `Engine/Private/Platform/`. Include `Platform/Glfw.h` there, never `<GLFW/glfw3.h>`. `FWindow::GetNativeHandle()` is the window as the operating system knows it, for handing it to something that is not the engine's; it is null for a window that exists in memory only.
 

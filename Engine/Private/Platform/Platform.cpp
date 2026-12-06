@@ -1,5 +1,6 @@
 #include "Platform/Platform.h"
 
+#include "Core/Utf8.h"
 #include "Platform/Glfw.h"
 #include "Platform/PlatformState.h"
 #include "Platform/Window.h"
@@ -14,6 +15,18 @@ namespace
 		FPlatformState& State = FPlatformState::Get();
 		State.LastError = Description != nullptr ? Description : "unknown error";
 		WW_LOG(LogPlatform, Error, "The window system reported error {}: {}", ErrorCode, State.LastError);
+	}
+
+	/**
+	 * Receives the errors that the window system reports while the clipboard is read. A clipboard that holds no text,
+	 * one that is empty or holds a picture, is reported as an error and is none: that report is left out.
+	 */
+	void HandleClipboardReadError(int ErrorCode, const char* Description)
+	{
+		if (ErrorCode != GLFW_FORMAT_UNAVAILABLE)
+		{
+			HandleWindowSystemError(ErrorCode, Description);
+		}
 	}
 }
 
@@ -90,4 +103,27 @@ void FPlatform::PollEvents()
 	}
 
 	glfwPollEvents();
+}
+
+std::string FPlatform::GetClipboardText()
+{
+	const FPlatformState& State = FPlatformState::Get();
+	WW_CHECKF(State.bIsInitialized, "FPlatform::GetClipboardText was called before FPlatform::Initialize");
+
+	glfwSetErrorCallback(&HandleClipboardReadError);
+	const char* const Text = glfwGetClipboardString(nullptr);
+	glfwSetErrorCallback(&HandleWindowSystemError);
+
+	// Another program can have put anything there.
+	return Text != nullptr ? FUtf8::MakeValid(Text) : std::string();
+}
+
+void FPlatform::SetClipboardText(std::string_view Text)
+{
+	const FPlatformState& State = FPlatformState::Get();
+	WW_CHECKF(State.bIsInitialized, "FPlatform::SetClipboardText was called before FPlatform::Initialize");
+
+	// The window system takes text that ends at its first U+0000, and takes it for UTF-8.
+	const std::string CheckedText = FUtf8::MakeValidName(Text);
+	glfwSetClipboardString(nullptr, CheckedText.c_str());
 }

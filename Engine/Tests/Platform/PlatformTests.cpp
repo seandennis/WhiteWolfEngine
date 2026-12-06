@@ -9,6 +9,7 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 
 TEST_SUITE("FPlatform")
 {
@@ -83,6 +84,74 @@ TEST_SUITE("FPlatform")
 		CHECK(Second->GetInput().GetScrollDelta() == FVector2D(0.0));
 	}
 
+	TEST_CASE("The clipboard of a headless platform layer holds no text when it starts")
+	{
+		const FScopedHeadlessPlatform Platform;
+		const FScopedLogCapture Capture;
+
+		CHECK(FPlatform::GetClipboardText().empty());
+
+		// A clipboard without text is nothing to tell anybody of.
+		CHECK(Capture.GetMessages().empty());
+	}
+
+	TEST_CASE("Text put on the clipboard is what it holds, in any letters, until other text is put there")
+	{
+		const FScopedHeadlessPlatform Platform;
+		const FScopedLogCapture Capture;
+		const std::string Greeting = "Gr\xC3\xBC\xC3\x9F"
+									 "e, \xE4\xB8\x96\xE7\x95\x8C \xF0\x9F\x90\xBA\r\n\tand a second line";
+
+		FPlatform::SetClipboardText(Greeting);
+
+		CHECK(FPlatform::GetClipboardText() == Greeting);
+		// Reading takes nothing off it.
+		CHECK(FPlatform::GetClipboardText() == Greeting);
+
+		FPlatform::SetClipboardText("other text");
+		CHECK(FPlatform::GetClipboardText() == "other text");
+
+		FPlatform::SetClipboardText("");
+		CHECK(FPlatform::GetClipboardText().empty());
+		CHECK(Capture.GetMessages().empty());
+	}
+
+	TEST_CASE("The clipboard takes part of a longer text, without what comes after it")
+	{
+		const FScopedHeadlessPlatform Platform;
+		const std::string Text = "one two three";
+
+		// What is given is not a text that ends at a zero byte.
+		FPlatform::SetClipboardText(std::string_view(Text).substr(4, 3));
+
+		CHECK(FPlatform::GetClipboardText() == "two");
+	}
+
+	TEST_CASE("What is put on the clipboard is text: no byte that is no character, and nothing that ends it early")
+	{
+		const FScopedHeadlessPlatform Platform;
+		const std::string Replacement = "\xEF\xBF\xBD";
+
+		FPlatform::SetClipboardText("Caf\xE9!");
+		CHECK(FPlatform::GetClipboardText() == "Caf" + Replacement + "!");
+
+		FPlatform::SetClipboardText(std::string_view("before\0after", 12));
+		CHECK(FPlatform::GetClipboardText() == "before" + Replacement + "after");
+	}
+
+	TEST_CASE("A headless clipboard is gone with its platform layer, and so reaches nothing outside the program")
+	{
+		{
+			const FScopedHeadlessPlatform Platform;
+			FPlatform::SetClipboardText("left behind");
+			REQUIRE(FPlatform::GetClipboardText() == "left behind");
+		}
+
+		const FScopedHeadlessPlatform Platform;
+
+		CHECK(FPlatform::GetClipboardText().empty());
+	}
+
 	TEST_CASE("Using the platform layer in the wrong state is a fatal error")
 	{
 		const FScopedLogCapture Capture;
@@ -90,6 +159,8 @@ TEST_SUITE("FPlatform")
 
 		CHECK_THROWS_AS(FPlatform::GetMode(), FFatalErrorException);
 		CHECK_THROWS_AS(FPlatform::PollEvents(), FFatalErrorException);
+		CHECK_THROWS_AS(FPlatform::GetClipboardText(), FFatalErrorException);
+		CHECK_THROWS_AS(FPlatform::SetClipboardText("text"), FFatalErrorException);
 
 		{
 			const FScopedHeadlessPlatform Platform;
