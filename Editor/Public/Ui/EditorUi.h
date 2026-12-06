@@ -14,6 +14,7 @@ class FEditor;
 class FInputState;
 class FRenderDevice;
 class FRenderTarget;
+class IClipboard;
 
 /**
  * The editor's user interface: the menu bar and the panels through which a person works on the scene that an
@@ -78,6 +79,17 @@ public:
 
 	/** Returns the scale of the user interface. */
 	EDITOR_API float GetScale() const;
+
+	/**
+	 * Gives the user interface the clipboard that it copies to and pastes from: the entities that are selected, with
+	 * Ctrl+C and Ctrl+V, as the text of a document of entities (Entity.Copy), and what is selected in a text field.
+	 * Whoever shows the user interface in a window gives it the clipboard of the system.
+	 *
+	 * @param Clipboard The clipboard, which has to outlive the user interface or be taken away again. Null, which is
+	 * what a user interface begins with, for a clipboard of its own that it keeps in memory and that no other program
+	 * sees: what was copied to another clipboard is not on it.
+	 */
+	EDITOR_API void SetClipboard(IClipboard* Clipboard);
 
 	/**
 	 * Returns where an item of the user interface was drawn in the last frame, or nothing if it was not drawn or

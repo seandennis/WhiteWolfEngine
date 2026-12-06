@@ -13,6 +13,7 @@ class FRenderDevice;
 class FRenderTarget;
 class FSwapChain;
 class FWindow;
+class IClipboard;
 
 /**
  * The editor's main window: a window of the platform layer, the graphics card, and the editor's user interface
@@ -22,6 +23,10 @@ class FWindow;
  * headless mode the window exists in memory only, and everything happens as it does on a desktop: the window has a
  * size and input, and each frame is drawn. The picture is then shown nowhere, which is how tests run the editor's
  * window; GetPicture is what a window on the desktop would show.
+ *
+ * What is copied in the window goes to the clipboard of the platform layer (FPlatform::GetClipboardText), and what
+ * is pasted comes from it: the system's on a desktop, where the user copies and pastes between the editor and other
+ * programs, and the platform layer's own in its headless mode.
  *
  * It draws with the editor's render device (FEditor::GetGraphics), which it opens if nothing has yet. Create and
  * use it on the main thread. The editor has to outlive it.
@@ -108,6 +113,9 @@ private:
 
 	/** Null for a window that exists in memory only, on a machine whose graphics driver cannot show pictures there. */
 	std::unique_ptr<FSwapChain> SwapChain;
+
+	/** The clipboard of the platform layer, which the user interface copies to and pastes from. */
+	std::unique_ptr<IClipboard> Clipboard;
 
 	std::unique_ptr<FEditorUi> Ui;
 

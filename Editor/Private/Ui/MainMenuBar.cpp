@@ -87,6 +87,21 @@ namespace
 		return ImGui::Shortcut(Keys, ImGuiInputFlags_RouteGlobal);
 	}
 
+	/**
+	 * Returns true if a text field has the keyboard for its text, or is given it in this frame.
+	 *
+	 * Dear ImGui gives a shortcut to whoever asked for it in the frame before, and a text field asks for the keys of
+	 * its own only from the frame after the one in which it got the keyboard. So in the first two frames of a field,
+	 * the keys that it has a meaning for are still given to the menu bar, while the user sees a field with its text
+	 * selected. In the second of the two the library says that a field wants text. In the first it knows only that
+	 * something is given the keyboard without the mouse, as F2 gives it to the field that renames: a click gives it
+	 * in the frame of the click, and the library takes in no key that comes after a mouse button in the same frame.
+	 */
+	bool IsTextFieldTakingKeyboard()
+	{
+		return ImGui::GetIO().WantTextInput || GImGui->NavActivateId != 0;
+	}
+
 	/** Sets what dragging the gizmo of the viewport does. */
 	void SetGizmoMode(FEditor& Editor, EGizmoMode Mode)
 	{
@@ -287,6 +302,18 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 			{
 				FUiCommands::Redo(Frame.Editor);
 			}
+			// A text field that is being typed into keeps Ctrl+C and Ctrl+V for its text, as it keeps Ctrl+Z. The two
+			// are what is pressed straight after a field opens, to copy the name that it shows or to paste one: in the
+			// frames in which the library still gives them to the menu bar, they are lost, and not turned on the scene.
+			const bool bIsFieldTakingKeyboard = IsTextFieldTakingKeyboard();
+			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_C) && !bIsFieldTakingKeyboard)
+			{
+				FUiCommands::CopyEntitiesToClipboard(Frame.Editor, Frame.Clipboard, Frame.Editor.GetSelection());
+			}
+			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_V) && !bIsFieldTakingKeyboard)
+			{
+				FUiCommands::PasteEntitiesFromClipboard(Frame.Editor, Frame.Clipboard);
+			}
 			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_D))
 			{
 				FUiCommands::DuplicateEntities(Frame.Editor, Frame.Editor.GetSelection());
@@ -458,7 +485,16 @@ void FMainMenuBar::DrawEditMenu(FUiFrame& Frame)
 {
 	if (!BeginNamedMenu(Frame, "Edit"))
 	{
+		bIsEditMenuOpen = false;
 		return;
+	}
+
+	// Whether there is something to paste is found out once, when the menu opens: the clipboard may hold a great deal
+	// of text, which is not read and taken apart in every frame for the sake of one entry.
+	if (!bIsEditMenuOpen)
+	{
+		bCanPasteEntities = FUiCommands::CanPasteEntities(Frame.Clipboard);
+		bIsEditMenuOpen = true;
 	}
 
 	// Each entry says what it would undo or redo, as the history calls it.
@@ -487,6 +523,15 @@ void FMainMenuBar::DrawEditMenu(FUiFrame& Frame)
 	ImGui::Separator();
 	const std::vector<int64> Selection = Frame.Editor.GetSelection();
 	const bool bHasSelection = !Selection.empty();
+	if (MenuEntry(Frame, "Edit", "Copy", "Ctrl+C", bHasSelection))
+	{
+		FUiCommands::CopyEntitiesToClipboard(Frame.Editor, Frame.Clipboard, Selection);
+	}
+	// What is pasted is what the clipboard holds, whatever is selected.
+	if (MenuEntry(Frame, "Edit", "Paste", "Ctrl+V", bCanPasteEntities))
+	{
+		FUiCommands::PasteEntitiesFromClipboard(Frame.Editor, Frame.Clipboard);
+	}
 	if (MenuEntry(Frame, "Edit", "Duplicate", "Ctrl+D", bHasSelection))
 	{
 		FUiCommands::DuplicateEntities(Frame.Editor, Selection);

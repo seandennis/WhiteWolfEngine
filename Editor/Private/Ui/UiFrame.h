@@ -4,6 +4,7 @@
 
 class FEditor;
 class FImportQueue;
+class FUiClipboard;
 class FUiContent;
 class FUiItems;
 class FUiTextures;
@@ -44,4 +45,7 @@ struct FUiFrame
 
 	/** How much of some of its work the user interface has done, which the parts that do that work count. */
 	FUiStatistics& Statistics;
+
+	/** The clipboard that entities are copied to and pasted from. */
+	FUiClipboard& Clipboard;
 };

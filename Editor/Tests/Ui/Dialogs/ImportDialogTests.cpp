@@ -2,7 +2,9 @@
 #include "Core/FileHelper.h"
 #include "Input/Key.h"
 #include "TestSupport/TestDirectoryListing.h"
+#include "Ui/EditorUi.h"
 #include "Ui/Panels/TestContentBrowser.h"
+#include "Ui/TestClipboard.h"
 #include "Ui/TestEditorUi.h"
 
 #include <doctest/doctest.h>
@@ -45,6 +47,25 @@ TEST_SUITE("FImportDialog")
 		CHECK(Test.IsTileSelected("ContentBrowser/Tile/Textures/Oak.png"));
 		// It is no change to the scene, and no step of the history.
 		CHECK_FALSE(Test.Editor.GetHistory().CanUndo());
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("The path of a file that was copied in another program is pasted into the window with Ctrl+V")
+	{
+		FTestClipboard Clipboard;
+		FContentBrowserTest Test;
+		Test.Ui->SetClipboard(&Clipboard);
+		const std::filesystem::path Source = Test.WriteDownload("Oak.png");
+		Clipboard.Text = FFileHelper::PathToUtf8(Source);
+
+		OpenImportWindow(Test);
+		Test.PressKey(EKey::V, {EKey::LeftControl});
+		Test.PressKey(EKey::Enter);
+
+		CHECK_FALSE(Test.HasItem("Import/Source"));
+		CHECK(std::filesystem::is_regular_file(Test.Content / "Oak.png"));
+		// The field read the clipboard and left it as it was.
+		CHECK(Clipboard.WriteCount == 0);
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 

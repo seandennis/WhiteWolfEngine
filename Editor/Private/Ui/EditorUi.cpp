@@ -20,6 +20,7 @@
 #include "Ui/Panels/OutputLogPanel.h"
 #include "Ui/Panels/ViewportPanel.h"
 #include "Ui/StatusBar.h"
+#include "Ui/UiClipboard.h"
 #include "Ui/UiContent.h"
 #include "Ui/UiDrawData.h"
 #include "Ui/UiDroppedFiles.h"
@@ -189,8 +190,17 @@ struct FEditorUi::FImplementation
 		// The content is read again when the editor says that it changed, and when it may have changed elsewhere.
 		Content.Refresh(Editor, bForceContentRefresh);
 
-		FUiFrame Frame{
-			Editor, Items, Textures, Workspace, Requests, Content, DroppedFiles, Imports, Thumbnails, Statistics};
+		FUiFrame Frame{Editor,
+			Items,
+			Textures,
+			Workspace,
+			Requests,
+			Content,
+			DroppedFiles,
+			Imports,
+			Thumbnails,
+			Statistics,
+			Clipboard};
 		MenuBar.Draw(Frame);
 		Toolbar.Draw(Frame);
 		StatusBar.Draw(Frame);
@@ -273,6 +283,9 @@ struct FEditorUi::FImplementation
 	/** See FEditorUi::GetStatistics. */
 	FUiStatistics Statistics;
 
+	/** What the user interface, and Dear ImGui for its text fields, copies to and pastes from. */
+	FUiClipboard Clipboard;
+
 	/**
 	 * True while the window had the keyboard in the last frame. When it gets it back, the user was in another
 	 * program, which may have changed the files of the project, and the content is read again.
@@ -326,6 +339,9 @@ std::unique_ptr<FEditorUi> FEditorUi::Create(FEditor& Editor, FRenderDevice& Dev
 	Io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard;
 	// A panel is moved by its tab; dragging inside it is for what the panel shows.
 	Io.ConfigWindowsMoveFromTitleBarOnly = true;
+	// Dear ImGui is built without a way to the clipboard of the system: its text fields copy to and paste from the
+	// clipboard that the user interface is given.
+	NewImplementation->Clipboard.Attach();
 
 	FUiTheme::AddFonts();
 	FUiTheme::Apply(NewImplementation->Scale);
@@ -411,6 +427,11 @@ void FEditorUi::SetScale(float NewScale)
 float FEditorUi::GetScale() const
 {
 	return Implementation->Scale;
+}
+
+void FEditorUi::SetClipboard(IClipboard* Clipboard)
+{
+	Implementation->Clipboard.SetClipboard(Clipboard);
 }
 
 std::optional<FUiRectangle> FEditorUi::FindItem(std::string_view Name) const

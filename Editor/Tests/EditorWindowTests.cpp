@@ -1,10 +1,13 @@
 #include "EditorWindow.h"
 
+#include "Assets/TestAssets.h"
 #include "Core/FileHelper.h"
 #include "Editor.h"
 #include "Input/InputEvent.h"
 #include "Input/InputState.h"
+#include "Input/Key.h"
 #include "Input/MouseButton.h"
+#include "Json/JsonWriter.h"
 #include "Math/Color.h"
 #include "Platform/Platform.h"
 #include "Platform/ScopedHeadlessPlatform.h"
@@ -17,6 +20,7 @@
 #include "Rendering/TestRendering.h"
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
+#include "Scene/SceneSerializer.h"
 #include "TestEditorObjects.h"
 #include "TestSupport/ScopedLogCapture.h"
 #include "TestSupport/ScopedTempDirectory.h"
@@ -207,6 +211,51 @@ TEST_SUITE("FEditorWindow")
 		Test.RunFrames(2);
 
 		CHECK(Test.Editor.GetSelection() == std::vector<int64>{Player});
+	}
+
+	TEST_CASE(
+		"What is copied in the window is on the clipboard of the platform layer, and what is pasted comes from it")
+	{
+		FEditorWindowTest Test;
+		const int64 Player = Test.Editor.GetScene().CreateEntity("Player")->GetId();
+		Test.Editor.SetSelection({Player});
+		Test.RunFrames(3);
+		FInputState& Input = Test.Window->GetWindow().GetInput();
+		// Each step is what the window system would report between two frames.
+		const auto PressWithCtrl = [&Test, &Input](EKey Key)
+		{
+			FPlatform::PollEvents();
+			Input.HandleKeyEvent(EKey::LeftControl, EInputEvent::Pressed);
+			Test.DrawFrame();
+			FPlatform::PollEvents();
+			Input.HandleKeyEvent(Key, EInputEvent::Pressed);
+			Test.DrawFrame();
+			FPlatform::PollEvents();
+			Input.HandleKeyEvent(Key, EInputEvent::Released);
+			Test.DrawFrame();
+			FPlatform::PollEvents();
+			Input.HandleKeyEvent(EKey::LeftControl, EInputEvent::Released);
+			Test.DrawFrame();
+			Test.RunFrames(2);
+		};
+		// The platform layer of a test is headless: its clipboard is its own, and nobody's that runs the test.
+		REQUIRE(FPlatform::GetClipboardText().empty());
+
+		PressWithCtrl(EKey::C);
+		const std::string Copied =
+			FJsonWriter::Write(FSceneSerializer::SaveEntitiesToJson(Test.Editor.GetScene(), {Player}));
+		CHECK(FPlatform::GetClipboardText() == Copied);
+
+		// What another program put there is pasted as what the editor copied is.
+		WEntity* const Crate = Test.Editor.GetScene().CreateEntity("Crate");
+		FPlatform::SetClipboardText(
+			FJsonWriter::Write(FSceneSerializer::SaveEntitiesToJson(Test.Editor.GetScene(), {Crate->GetId()})));
+		Crate->Destroy();
+		REQUIRE(Test.Editor.GetScene().GetAllEntities().size() == 1);
+		PressWithCtrl(EKey::V);
+		REQUIRE(Test.Editor.GetScene().GetRootEntities().size() == 2);
+		CHECK(Test.Editor.GetScene().GetRootEntities()[1]->GetName() == "Crate");
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
 	TEST_CASE("The window takes the mouse while the viewport's camera is steered, and gives it back after")

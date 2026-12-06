@@ -4,6 +4,7 @@
 #include "Platform/Platform.h"
 #include "Platform/Window.h"
 #include "Platform/WindowDescription.h"
+#include "PlatformClipboard.h"
 #include "Project/Project.h"
 #include "Rendering/RenderDevice.h"
 #include "Rendering/RenderDeviceDescription.h"
@@ -82,8 +83,10 @@ FEditorWindow::FEditorWindow(FEditor& InEditor,
 	, Window(std::move(InWindow))
 	, Device(InDevice)
 	, SwapChain(std::move(InSwapChain))
+	, Clipboard(std::make_unique<FPlatformClipboard>())
 	, Ui(std::move(InUi))
 {
+	Ui->SetClipboard(Clipboard.get());
 }
 
 FEditorWindow::~FEditorWindow() = default;

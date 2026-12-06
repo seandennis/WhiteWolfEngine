@@ -12,6 +12,7 @@
 
 class FEditor;
 class FJsonValue;
+class FUiClipboard;
 struct FTransform;
 struct FUiAsset;
 struct FUiNewEntity;
@@ -189,6 +190,27 @@ public:
 	 * refused to copy one.
 	 */
 	static std::vector<std::optional<int64>> CopyEntities(FEditor& Editor, const std::vector<int64>& EntityIds);
+
+	/**
+	 * Entity.Copy: puts the entities that are not below one of the others on a clipboard, each with its components
+	 * and with everything below it, as the text of a document of entities, which PasteEntitiesFromClipboard makes
+	 * copies from, in this editor or in another. It is no step: nothing in the scene changes. If none of the entities
+	 * exists, nothing is copied and the clipboard keeps what it holds.
+	 */
+	static void CopyEntitiesToClipboard(FEditor& Editor, FUiClipboard& Clipboard, const std::vector<int64>& EntityIds);
+
+	/**
+	 * Returns true if a clipboard holds what PasteEntitiesFromClipboard makes entities from: the text of a document
+	 * of entities. Whether the editor can read all of it is found out by pasting it.
+	 */
+	static bool CanPasteEntities(const FUiClipboard& Clipboard);
+
+	/**
+	 * Entity.Paste: makes the entities of the document that a clipboard holds, and selects those of them that are not
+	 * below another. One step, named "Paste". Does nothing if the clipboard holds anything else, as text that was
+	 * copied in another program. A document that cannot be read as a whole the editor refuses, and logs why.
+	 */
+	static void PasteEntitiesFromClipboard(FEditor& Editor, const FUiClipboard& Clipboard);
 
 	/**
 	 * Entity.SetParent for each of the entities that is not below one of the others, as one step: they keep their

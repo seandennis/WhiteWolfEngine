@@ -3,15 +3,19 @@
 #include "Editor.h"
 #include "Input/Key.h"
 #include "Json/JsonValue.h"
+#include "Json/JsonWriter.h"
 #include "Math/Color.h"
 #include "Project/Project.h"
 #include "Rendering/Image.h"
 #include "Rendering/ImageFile.h"
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
+#include "Scene/SceneSerializer.h"
 #include "TestEditorObjects.h"
 #include "TestSupport/ScopedTempDirectory.h"
+#include "Ui/EditorUi.h"
 #include "Ui/Panels/TestContentBrowser.h"
+#include "Ui/TestClipboard.h"
 #include "Ui/TestEditorUi.h"
 #include "Ui/UiRectangle.h"
 
@@ -343,6 +347,44 @@ TEST_SUITE("FContentBrowserPanel")
 		Test.Click(std::format("Outliner/{}", PlayerId));
 		Test.PressKey(EKey::Delete);
 		CHECK(Test.Editor.GetScene().FindEntityById(PlayerId) == nullptr);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("While the keyboard is in the browser, Ctrl+C and Ctrl+V neither copy nor paste entities")
+	{
+		FTestClipboard Clipboard;
+		FContentBrowserTest Test;
+		Test.Ui->SetClipboard(&Clipboard);
+		Test.WritePicture("Wood.png");
+		Test.WritePicture("Textures/Grass.png");
+		Test.Refresh();
+		const int64 PlayerId =
+			RunCommand(Test, "Entity.Create", R"({"Name": "Player"})").FindMember("Id")->GetInteger();
+		Test.Editor.SetSelection({PlayerId});
+		Test.DrawFrames(3);
+		SUBCASE("In its tiles")
+		{
+			Test.Click("ContentBrowser/Tile/Wood.png");
+		}
+		SUBCASE("In its tree, where no menu is open")
+		{
+			Test.Click("ContentBrowser/Tree/Content/Textures");
+		}
+
+		Test.PressKey(EKey::C, {EKey::LeftControl});
+		CHECK(Clipboard.WriteCount == 0);
+
+		// Entities that wait on the clipboard are not pasted from here either.
+		Clipboard.Text = FJsonWriter::Write(FSceneSerializer::SaveEntitiesToJson(Test.Editor.GetScene(), {PlayerId}));
+		Test.PressKey(EKey::V, {EKey::LeftControl});
+		CHECK(Test.Editor.GetScene().GetRootEntities().size() == 1);
+
+		// In the outliner the keys are the scene's again.
+		Test.Click(std::format("Outliner/{}", PlayerId));
+		Test.PressKey(EKey::C, {EKey::LeftControl});
+		CHECK(Clipboard.WriteCount == 1);
+		Test.PressKey(EKey::V, {EKey::LeftControl});
+		CHECK(Test.Editor.GetScene().GetRootEntities().size() == 2);
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 

@@ -3,10 +3,14 @@
 #include "Input/Key.h"
 #include "Input/MouseButton.h"
 #include "Json/JsonValue.h"
+#include "Json/JsonWriter.h"
 #include "Math/Vector.h"
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
+#include "Scene/SceneSerializer.h"
+#include "Ui/EditorUi.h"
 #include "Ui/Panels/TestContentBrowser.h"
+#include "Ui/TestClipboard.h"
 #include "Ui/TestEditorUi.h"
 #include "Ui/UiRectangle.h"
 
@@ -130,20 +134,28 @@ TEST_SUITE("FContentBrowserPanel menus")
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
-	TEST_CASE("Delete, F2 and Ctrl+D leave the scene alone while the menu of a folder is open, and once it has made "
-			  "something")
+	TEST_CASE("The keys that act on entities leave the scene alone while the menu of a folder is open, and once it has "
+			  "made something")
 	{
+		FTestClipboard Clipboard;
 		FContentBrowserTest Test;
+		Test.Ui->SetClipboard(&Clipboard);
 		std::filesystem::create_directories(Test.Content / "Models");
 		Test.Refresh();
 		const int64 PlayerId =
 			RunCommand(Test, "Entity.Create", R"({"Name": "Player"})").FindMember("Id")->GetInteger();
 		Test.DrawFrames(3);
-		const auto CheckSceneAlone = [&Test, PlayerId]()
+		const auto CheckSceneAlone = [&Test, &Clipboard, PlayerId]()
 		{
 			Test.PressKey(EKey::Delete);
 			Test.PressKey(EKey::F2);
 			Test.PressKey(EKey::D, {EKey::LeftControl});
+			Test.PressKey(EKey::C, {EKey::LeftControl});
+			CHECK(Clipboard.WriteCount == 0);
+			// Entities that wait on the clipboard are not pasted either.
+			Clipboard.Text =
+				FJsonWriter::Write(FSceneSerializer::SaveEntitiesToJson(Test.Editor.GetScene(), {PlayerId}));
+			Test.PressKey(EKey::V, {EKey::LeftControl});
 			CHECK(Test.Editor.GetScene().FindEntityById(PlayerId) != nullptr);
 			CHECK(Test.Editor.GetScene().GetRootEntities().size() == 1);
 			CHECK_FALSE(Test.HasItem("Outliner/Rename"));

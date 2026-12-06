@@ -2,7 +2,10 @@
 
 #include "Commands/CommandResult.h"
 #include "Editor.h"
+#include "Json/JsonFormat.h"
+#include "Json/JsonReader.h"
 #include "Json/JsonValue.h"
+#include "Json/JsonWriter.h"
 #include "Math/Transform.h"
 #include "Object/Class.h"
 #include "Object/ObjectGlobals.h"
@@ -11,7 +14,9 @@
 #include "Scene/Entity.h"
 #include "Scene/MissingComponent.h"
 #include "Scene/Scene.h"
+#include "Scene/SceneSerializer.h"
 #include "Ui/UiAsset.h"
+#include "Ui/UiClipboard.h"
 #include "Ui/UiNewEntity.h"
 #include "Ui/UiText.h"
 #include "Viewport/ViewportCamera.h"
@@ -61,6 +66,36 @@ namespace
 		FJsonValue Arguments = FJsonValue::MakeObject();
 		Arguments.SetMember("Entity", EntityId);
 		return Arguments;
+	}
+
+	/** Returns the arguments of a command that acts on a list of entities. */
+	FJsonValue MakeEntitiesArguments(const std::vector<int64>& EntityIds)
+	{
+		FJsonValue Entities = FJsonValue::MakeArray();
+		for (const int64 EntityId : EntityIds)
+		{
+			Entities.AddElement(EntityId);
+		}
+
+		FJsonValue Arguments = FJsonValue::MakeObject();
+		Arguments.SetMember("Entities", std::move(Entities));
+		return Arguments;
+	}
+
+	/**
+	 * Returns the document of entities that a clipboard holds, or nothing if it holds anything else: no text, text
+	 * that is no JSON, or JSON that does not say that it is a document of entities.
+	 */
+	std::optional<FJsonValue> ReadEntitiesDocument(const FUiClipboard& Clipboard)
+	{
+		FJsonValue Document;
+		std::string Error;
+		const bool bIsJson = FJsonReader::Parse(Clipboard.GetText(), Document, Error);
+		if (!bIsJson || !FSceneSerializer::IsEntitiesDocument(Document))
+		{
+			return std::nullopt;
+		}
+		return Document;
 	}
 
 	/** The properties that the user interface sets by name: where an entity is, and what a mesh component shows. */
@@ -298,15 +333,7 @@ void FUiCommands::StopPlay(FEditor& Editor)
 
 void FUiCommands::SetSelection(FEditor& Editor, const std::vector<int64>& EntityIds)
 {
-	FJsonValue Entities = FJsonValue::MakeArray();
-	for (const int64 EntityId : EntityIds)
-	{
-		Entities.AddElement(EntityId);
-	}
-
-	FJsonValue Arguments = FJsonValue::MakeObject();
-	Arguments.SetMember("Entities", std::move(Entities));
-	Editor.ExecuteCommand("Selection.Set", Arguments);
+	Editor.ExecuteCommand("Selection.Set", MakeEntitiesArguments(EntityIds));
 }
 
 void FUiCommands::ToggleSelection(FEditor& Editor, int64 EntityId)
@@ -326,15 +353,7 @@ void FUiCommands::ToggleSelection(FEditor& Editor, int64 EntityId)
 
 void FUiCommands::SetHidden(FEditor& Editor, const std::vector<int64>& EntityIds)
 {
-	FJsonValue Entities = FJsonValue::MakeArray();
-	for (const int64 EntityId : EntityIds)
-	{
-		Entities.AddElement(EntityId);
-	}
-
-	FJsonValue Arguments = FJsonValue::MakeObject();
-	Arguments.SetMember("Entities", std::move(Entities));
-	Editor.ExecuteCommand("Viewport.SetHidden", Arguments);
+	Editor.ExecuteCommand("Viewport.SetHidden", MakeEntitiesArguments(EntityIds));
 }
 
 void FUiCommands::ToggleHidden(FEditor& Editor, int64 EntityId)
@@ -425,6 +444,59 @@ std::vector<std::optional<int64>> FUiCommands::CopyEntities(FEditor& Editor, con
 	// The copies are what the user goes on to work with, as after a paste.
 	SetSelection(Editor, NewSelection);
 	return Copies;
+}
+
+void FUiCommands::CopyEntitiesToClipboard(FEditor& Editor, FUiClipboard& Clipboard, const std::vector<int64>& EntityIds)
+{
+	// With nothing to copy, the clipboard keeps what it holds, as it does in other programs.
+	const std::vector<int64> Originals = GetTopmostEntities(Editor, EntityIds);
+	if (Originals.empty())
+	{
+		return;
+	}
+
+	// As text that a person can read, which is what another program shows when it is pasted there.
+	const FJsonValue Document = ExecuteOwnCommand(Editor, "Entity.Copy", MakeEntitiesArguments(Originals));
+	Clipboard.SetText(FJsonWriter::Write(Document, EJsonFormat::Pretty));
+}
+
+bool FUiCommands::CanPasteEntities(const FUiClipboard& Clipboard)
+{
+	return ReadEntitiesDocument(Clipboard).has_value();
+}
+
+void FUiCommands::PasteEntitiesFromClipboard(FEditor& Editor, const FUiClipboard& Clipboard)
+{
+	// Whatever else the clipboard holds, as text that was copied in another program, is nothing to paste here, and a
+	// key that is pressed for it no failure worth a line in the log.
+	std::optional<FJsonValue> Document = ReadEntitiesDocument(Clipboard);
+	if (!Document.has_value())
+	{
+		return;
+	}
+
+	FJsonValue Arguments = FJsonValue::MakeObject();
+	Arguments.SetMember("Document", std::move(*Document));
+
+	// A document that cannot be read as a whole, as one that a later version of the editor wrote, is refused: the
+	// editor logs why.
+	const FUserStep Step(Editor, "Paste");
+	const FCommandResult Result = Editor.ExecuteCommand("Entity.Paste", Arguments);
+	if (!Result.HasSucceeded())
+	{
+		return;
+	}
+
+	std::vector<int64> Copies;
+	for (const FJsonValue& Copy : Result.GetValue().FindMember("Entities")->GetElements())
+	{
+		Copies.push_back(Copy.GetInteger());
+	}
+	// The copies are what the user goes on to work with. A document without entities leaves what is selected.
+	if (!Copies.empty())
+	{
+		SetSelection(Editor, Copies);
+	}
 }
 
 void FUiCommands::AttachEntities(FEditor& Editor, const std::vector<int64>& EntityIds, std::optional<int64> ParentId)

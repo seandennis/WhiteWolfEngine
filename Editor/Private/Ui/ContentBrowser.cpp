@@ -218,15 +218,18 @@ namespace
 	}
 
 	/**
-	 * Keeps the keys that act on what is selected in the scene, Delete, F2 and Ctrl+D, for the window that is being
-	 * laid out, while the keyboard is in it, which is once the user has clicked into it: there they do nothing, rather
-	 * than deleting, renaming or copying entities that the user does not look at. Asked for in every frame, as every
-	 * shortcut is.
+	 * Keeps the keys that act on the entities of the scene, Delete, F2, Ctrl+D, Ctrl+C and Ctrl+V, for the window that
+	 * is being laid out, while the keyboard is in it, which is once the user has clicked into it: there they do
+	 * nothing, rather than deleting, renaming, copying or pasting entities that the user does not look at. Asked for
+	 * in every frame, as every shortcut is.
 	 */
 	void KeepSceneKeys()
 	{
-		for (const ImGuiKeyChord Keys :
-			{ImGuiKeyChord(ImGuiKey_Delete), ImGuiKeyChord(ImGuiKey_F2), ImGuiKeyChord(ImGuiMod_Ctrl | ImGuiKey_D)})
+		for (const ImGuiKeyChord Keys : {ImGuiKeyChord(ImGuiKey_Delete),
+				 ImGuiKeyChord(ImGuiKey_F2),
+				 ImGuiKeyChord(ImGuiMod_Ctrl | ImGuiKey_D),
+				 ImGuiKeyChord(ImGuiMod_Ctrl | ImGuiKey_C),
+				 ImGuiKeyChord(ImGuiMod_Ctrl | ImGuiKey_V)})
 		{
 			static_cast<void>(ImGui::Shortcut(Keys, ImGuiInputFlags_RouteFocused));
 		}

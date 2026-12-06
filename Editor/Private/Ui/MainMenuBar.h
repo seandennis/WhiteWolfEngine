@@ -47,6 +47,15 @@ private:
 	/** Set by Help > About: the window that says what the editor is opens in the same frame. */
 	bool bWantsAboutWindow = false;
 
+	/** True while the Edit menu is open, from the frame in which it opened. */
+	bool bIsEditMenuOpen = false;
+
+	/**
+	 * True if the clipboard held entities to paste when the Edit menu opened, which is what its Paste entry goes by
+	 * for as long as the menu stays open.
+	 */
+	bool bCanPasteEntities = false;
+
 	FNewProjectDialog NewProjectDialog;
 	FOpenProjectDialog OpenProjectDialog;
 	FSaveSceneDialog SaveSceneDialog;
