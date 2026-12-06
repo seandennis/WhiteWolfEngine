@@ -137,6 +137,13 @@ namespace
 			return;
 		}
 
+		// A letter that comes as a text field opens is meant for the field. The library keeps a letter from a
+		// shortcut only once the field has the keyboard, which is a frame later.
+		if (IsTextFieldTakingKeyboard())
+		{
+			return;
+		}
+
 		FEditor& Editor = Frame.Editor;
 		if (bWantsFocus)
 		{
@@ -209,14 +216,16 @@ namespace
 	 * list with Escape, lets go of an item that is held, as the picture of the viewport is while the camera flies
 	 * or the gizmo is dragged, and takes the keyboard from the tabs of the panels, but only while nobody has asked for
 	 * the key: once a shortcut asks for it, the key is the shortcut's from the next frame on. So the key is asked for
-	 * only in a frame that begins with none of those to be done. The mark of the keyboard is no reason to wait: it
-	 * needs Escape only to be hidden, and it is shown after typing, so that waiting for it would cost the user a
-	 * press of Escape that seems to do nothing.
+	 * only in a frame that begins with none of those to be done. A text field that is given the keyboard in this frame
+	 * is not held yet, and the Escape that comes with it is meant to end its typing all the same. The mark of the
+	 * keyboard is no reason to wait: it needs Escape only to be hidden, and it is shown after typing, so that waiting
+	 * for it would cost the user a press of Escape that seems to do nothing.
 	 */
 	bool IsEscapeFree()
 	{
 		const bool bIsListOpen = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
-		return !bIsListOpen && ImGui::GetActiveID() == 0 && GImGui->NavLayer == ImGuiNavLayer_Main;
+		const bool bIsItemHeld = ImGui::GetActiveID() != 0;
+		return !bIsListOpen && !bIsItemHeld && !IsTextFieldTakingKeyboard() && GImGui->NavLayer == ImGuiNavLayer_Main;
 	}
 
 	/**
@@ -228,9 +237,10 @@ namespace
 		FEditor& Editor = Frame.Editor;
 
 		// Asked for in every frame, as the keys of the viewport are: a key goes to whoever asked for it the frame
-		// before. While a mouse button is held, the hand is busy with something else.
+		// before. While a mouse button is held, the hand is busy with something else, and a letter that comes as a
+		// text field opens is meant for the field.
 		const bool bWantsPlay = IsShortcutPressed(ImGuiMod_Alt | ImGuiKey_P);
-		if (bWantsPlay && !ImGui::IsAnyMouseDown())
+		if (bWantsPlay && !ImGui::IsAnyMouseDown() && !IsTextFieldTakingKeyboard())
 		{
 			CarryOutPlayAction(
 				Editor, Editor.GetPlayState() == EPlayState::Paused ? EUiPlayAction::Resume : EUiPlayAction::Start);
@@ -293,19 +303,21 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 			{
 				Save(Frame);
 			}
-			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_Z))
+			// A text field that is being typed into keeps the keys that it has a meaning for: Ctrl+Z and Ctrl+Y for
+			// what was typed, Ctrl+C and Ctrl+V for its text, and Delete. They are what is pressed straight after a
+			// field opens, to copy the name that it shows, to paste one or to clear it: in the frames in which the
+			// library still gives them to the menu bar, they are lost, and not turned on the scene.
+			const bool bIsFieldTakingKeyboard = IsTextFieldTakingKeyboard();
+			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_Z) && !bIsFieldTakingKeyboard)
 			{
 				FUiCommands::Undo(Frame.Editor);
 			}
-			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_Y) ||
-				IsShortcutPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z))
+			const bool bWantsRedo = IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_Y) ||
+				IsShortcutPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z);
+			if (bWantsRedo && !bIsFieldTakingKeyboard)
 			{
 				FUiCommands::Redo(Frame.Editor);
 			}
-			// A text field that is being typed into keeps Ctrl+C and Ctrl+V for its text, as it keeps Ctrl+Z. The two
-			// are what is pressed straight after a field opens, to copy the name that it shows or to paste one: in the
-			// frames in which the library still gives them to the menu bar, they are lost, and not turned on the scene.
-			const bool bIsFieldTakingKeyboard = IsTextFieldTakingKeyboard();
 			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_C) && !bIsFieldTakingKeyboard)
 			{
 				FUiCommands::CopyEntitiesToClipboard(Frame.Editor, Frame.Clipboard, Frame.Editor.GetSelection());
@@ -318,7 +330,7 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 			{
 				FUiCommands::DuplicateEntities(Frame.Editor, Frame.Editor.GetSelection());
 			}
-			if (IsShortcutPressed(ImGuiKey_Delete))
+			if (IsShortcutPressed(ImGuiKey_Delete) && !bIsFieldTakingKeyboard)
 			{
 				FUiCommands::DeleteEntities(Frame.Editor, Frame.Editor.GetSelection());
 			}
