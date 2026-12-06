@@ -3,18 +3,16 @@
 #include "Editor.h"
 #include "Project/Project.h"
 #include "Settings/EditorSettings.h"
+#include "Settings/TestEditorSettings.h"
 #include "TestEditorObjects.h"
 #include "TestSupport/ScopedLogCapture.h"
 #include "TestSupport/ScopedTempDirectory.h"
 
 #include <doctest/doctest.h>
 
-#include <algorithm>
 #include <filesystem>
-#include <optional>
 #include <ostream>
 #include <string>
-#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -40,25 +38,6 @@ namespace
 		FJsonValue Arguments = FJsonValue::MakeObject();
 		Arguments.SetMember("Path", FFileHelper::PathToUtf8(Path));
 		return Editor.ExecuteCommand("Project.Open", Arguments).HasSucceeded();
-	}
-
-	/** Returns true if a warning that begins with the given words was logged. */
-	bool WasWarned(const FScopedLogCapture& Capture, std::string_view Beginning)
-	{
-		const std::vector<FLogMessage> Messages = Capture.GetMessages();
-		return std::ranges::any_of(Messages,
-			[Beginning](const FLogMessage& Message)
-			{ return Message.Verbosity == ELogVerbosity::Warning && Message.Text.starts_with(Beginning); });
-	}
-
-	/** Returns the settings that a file holds, which a test expects to be a settings file. */
-	FEditorSettings LoadSettings(const std::filesystem::path& File)
-	{
-		std::string Error;
-		const std::optional<FEditorSettings> Settings = FEditorSettings::Load(File, Error);
-		INFO("Error: ", Error);
-		REQUIRE(Settings.has_value());
-		return *Settings;
 	}
 }
 
@@ -196,12 +175,12 @@ TEST_SUITE("FEditor recent projects")
 		const std::filesystem::path Tetris = CreateProject(Editor, Directory.GetPath(), "Tetris");
 
 		REQUIRE(std::filesystem::is_regular_file(File));
-		CHECK(LoadSettings(File).GetRecentProjects() == std::vector<std::filesystem::path>{Tetris});
+		CHECK(LoadTestSettings(File).GetRecentProjects() == std::vector<std::filesystem::path>{Tetris});
 
 		const std::filesystem::path Maze = CreateProject(Editor, Directory.GetPath(), "Maze");
 
-		CHECK(LoadSettings(File).GetRecentProjects() == std::vector<std::filesystem::path>{Maze, Tetris});
-		CHECK(LoadSettings(File) == Editor.GetSettings());
+		CHECK(LoadTestSettings(File).GetRecentProjects() == std::vector<std::filesystem::path>{Maze, Tetris});
+		CHECK(LoadTestSettings(File) == Editor.GetSettings());
 		CHECK(CountLoggedProblems(Capture) == 0);
 	}
 
@@ -237,7 +216,7 @@ TEST_SUITE("FEditor recent projects")
 
 		// Another editor, run by the same person, opens a project of its own.
 		const std::filesystem::path Chess = Directory.GetPath() / "Chess" / "Chess.wwproject";
-		FEditorSettings Others = LoadSettings(File);
+		FEditorSettings Others = LoadTestSettings(File);
 		Others.AddRecentProject(Chess);
 		std::string Error;
 		REQUIRE(Others.Save(File, Error));
@@ -246,7 +225,24 @@ TEST_SUITE("FEditor recent projects")
 
 		const std::vector<std::filesystem::path> Expected = {Maze, Chess, Tetris};
 		CHECK(Editor.GetSettings().GetRecentProjects() == Expected);
-		CHECK(LoadSettings(File).GetRecentProjects() == Expected);
+		CHECK(LoadTestSettings(File).GetRecentProjects() == Expected);
+	}
+
+	TEST_CASE("A project that is opened leaves the layout of the user interface as it is remembered")
+	{
+		const FScopedEditorTest EditorTest;
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path File = Directory.GetPath() / "Editor.json";
+		FEditor Editor;
+		Editor.SetSettingsFile(File);
+		Editor.SetUiLayout("A layout");
+
+		const std::filesystem::path Tetris = CreateProject(Editor, Directory.GetPath(), "Tetris");
+
+		CHECK(Editor.GetSettings().GetUiLayout() == "A layout");
+		const FEditorSettings Written = LoadTestSettings(File);
+		CHECK(Written.GetUiLayout() == "A layout");
+		CHECK(Written.GetRecentProjects() == std::vector<std::filesystem::path>{Tetris});
 	}
 
 	TEST_CASE("A settings file that cannot be read is reported, and replaced when a project is opened")
@@ -267,7 +263,7 @@ TEST_SUITE("FEditor recent projects")
 		// What is in the file is told again before it is replaced.
 		const std::filesystem::path Tetris = CreateProject(Editor, Directory.GetPath(), "Tetris");
 
-		CHECK(LoadSettings(File).GetRecentProjects() == std::vector<std::filesystem::path>{Tetris});
+		CHECK(LoadTestSettings(File).GetRecentProjects() == std::vector<std::filesystem::path>{Tetris});
 		CHECK(CountLoggedProblems(Capture) == 2);
 	}
 
@@ -305,6 +301,6 @@ TEST_SUITE("FEditor recent projects")
 
 		// The editor goes on remembering; the file stays as it was.
 		CHECK(Editor.GetSettings().GetRecentProjects() == std::vector<std::filesystem::path>{Maze, Tetris});
-		CHECK(LoadSettings(File).GetRecentProjects() == std::vector<std::filesystem::path>{Tetris});
+		CHECK(LoadTestSettings(File).GetRecentProjects() == std::vector<std::filesystem::path>{Tetris});
 	}
 }

@@ -27,6 +27,12 @@ class IClipboard;
  * Whatever the user interface does to the scene, it does by giving the editor a command (FEditor::ExecuteCommand):
  * the same commands that agents and tests give.
  *
+ * How its panels are laid out, it has the editor remember (FEditor::SetUiLayout): where each is docked or floats and
+ * how large it is, which tab of a row is in front, how wide the tree of the Content Browser is and which panels are
+ * open. A user interface is laid out as the editor remembers that when it is created, and otherwise by default;
+ * Window > Load Default Layout brings the default back. The editor remembers from one run to the next only if it
+ * keeps its settings in a file.
+ *
  * Create and use it on the main thread. The editor and the render device have to outlive it.
  */
 class FEditorUi
@@ -40,7 +46,17 @@ public:
 	static constexpr float MaxScale = 4.0f;
 
 	/**
-	 * Creates the user interface of an editor.
+	 * How long after the layout of the panels was changed the editor is given it to remember, in seconds of the time
+	 * that the frames are said to take: not at once, so that a panel which is dragged is not written to the file of
+	 * the settings in every frame. A change that has not waited that long when the user interface is destroyed is
+	 * remembered then.
+	 */
+	static constexpr double LayoutSaveSeconds = 5.0;
+
+	/**
+	 * Creates the user interface of an editor, laid out as the editor remembers its last one
+	 * (FEditorSettings::GetUiLayout). A layout that cannot be taken, as one that was changed by hand, is logged as a
+	 * warning, and the user interface is laid out by default.
 	 *
 	 * @param Device The graphics card that the user interface, and the scene in its viewport, are drawn with.
 	 * @param OutError Receives the reason on failure.

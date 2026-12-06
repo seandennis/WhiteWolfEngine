@@ -48,4 +48,10 @@ struct FUiFrame
 
 	/** The clipboard that entities are copied to and pasted from. */
 	FUiClipboard& Clipboard;
+
+	/**
+	 * True once the frame has put the panels where the default layout has them, which it does before it lays them out:
+	 * what a panel keeps of how the user laid it out is then as it is to begin with.
+	 */
+	bool bHasNewDefaultLayout = false;
 };

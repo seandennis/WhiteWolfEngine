@@ -5,19 +5,23 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 /**
  * What the editor remembers from one run to the next for the person who uses it, whichever project is being worked
- * on: the projects that were opened last.
+ * on: the projects that were opened last, and how the user interface was laid out.
  *
  * The settings are kept as JSON text in a file:
  *
  *     {
  *       "Format": "WhiteWolfEditorSettings",
  *       "Version": 1,
- *       "RecentProjects": ["C:\\Games\\Tetris\\Tetris.wwproject", "C:\\Games\\Maze\\Maze.wwproject"]
+ *       "RecentProjects": ["C:\\Games\\Tetris\\Tetris.wwproject", "C:\\Games\\Maze\\Maze.wwproject"],
+ *       "UiLayout": "WhiteWolfEditorLayout 1 2f6d0c9a41b7e358\n[Window][Viewport]\n..."
  *     }
+ *
+ * Settings that remember no layout have no "UiLayout".
  */
 class FEditorSettings
 {
@@ -72,8 +76,25 @@ public:
 	 */
 	EDITOR_API void AddRecentProject(const std::filesystem::path& ProjectFile);
 
+	/**
+	 * Returns how the editor's user interface was laid out when it was last remembered: the text that the user
+	 * interface made of its layout (FUiLayoutText), which only it reads, or no text if no layout is remembered.
+	 */
+	const std::string& GetUiLayout() const
+	{
+		return UiLayout;
+	}
+
+	/** Remembers a layout of the user interface, in the place of the one before; no layout with a text of nothing. */
+	void SetUiLayout(std::string Layout)
+	{
+		UiLayout = std::move(Layout);
+	}
+
 	bool operator==(const FEditorSettings& Other) const = default;
 
 private:
 	std::vector<std::filesystem::path> RecentProjects;
+
+	std::string UiLayout;
 };

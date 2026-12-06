@@ -20,7 +20,10 @@ bool FUiDialog::Begin(const char* Title)
 {
 	const ImGuiViewport* const MainViewport = ImGui::GetMainViewport();
 	ImGui::SetNextWindowPos(MainViewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-	if (!ImGui::BeginPopupModal(Title, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+	// Where the window is and how large is worked out whenever it opens, so Dear ImGui has nothing of it to keep with
+	// the layout of the panels, which the editor remembers (FUiLayout).
+	constexpr ImGuiWindowFlags Flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
+	if (!ImGui::BeginPopupModal(Title, nullptr, Flags))
 	{
 		return false;
 	}

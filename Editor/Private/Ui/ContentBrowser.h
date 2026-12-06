@@ -57,7 +57,8 @@ struct FUiFrame;
  * The view keeps its own place, and which of its tiles is selected: neither is part of the scene or of the editor.
  * Its items are named after the prefix it is made with: "<Prefix>/Tree/Content/Models" is the row of the folder
  * Models in the tree, "<Prefix>/Folder/Models" the tile of that folder, "<Prefix>/Tile/Models/Crate.glb" the tile of
- * a file, "<Prefix>/Tile/Engine/Shapes#Cube" the tile of an asset, and "<Prefix>/Tiles" the area of the tiles;
+ * a file, "<Prefix>/Tile/Engine/Shapes#Cube" the tile of an asset, "<Prefix>/Tiles" the area of the tiles and
+ * "<Prefix>/Tree" that of the tree, whose right edge is dragged to make it wider or narrower;
  * "<Prefix>/Search" is the field, "<Prefix>/Filters" the button that opens the list of kinds and
  * "<Prefix>/Filters/Pictures" a line of it, "<Prefix>/Import" the button that imports, and
  * "<Prefix>/Menu/New Folder..." an entry of the menu of a folder. "<Prefix>/Drag" is the name in the tooltip of the
@@ -80,6 +81,12 @@ public:
 	 * in every frame, also while the view is not laid out, so that what was made is shown whenever the view is next.
 	 */
 	void TakeMadeContent(FUiFrame& Frame);
+
+	/**
+	 * Has the tree be as wide as it is to begin with from when the view is next laid out, whatever the user dragged it
+	 * to, as the default layout has it. Where the view looks and what is selected in it stay.
+	 */
+	void ResetTreeWidth();
 
 private:
 	/** Which of the two trees a place is in. */
@@ -262,6 +269,9 @@ private:
 
 	/** True from the frame in which a window made something until the tiles, which select it, have the keyboard. */
 	bool bFocusTiles = false;
+
+	/** True from when the tree is to be as wide as it is to begin with until the view is laid out with it so. */
+	bool bResetTreeWidth = false;
 
 	/** The content directory that the place is in: for another one, or none, the view begins again at the top. */
 	std::filesystem::path ShownContentDirectory;

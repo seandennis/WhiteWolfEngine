@@ -120,6 +120,18 @@ std::optional<FEditorSettings> FEditorSettings::Load(const std::filesystem::path
 			}
 		}
 	}
+
+	// Settings that say nothing about a layout remember none. What the text of one holds is the user interface's to
+	// read, and to refuse.
+	if (const FJsonValue* const Layout = Document.FindMember("UiLayout"))
+	{
+		if (!Layout->IsString())
+		{
+			OutError = std::format("'{}' does not give the layout of the user interface as text", FileText);
+			return std::nullopt;
+		}
+		Settings.UiLayout = Layout->GetString();
+	}
 	return Settings;
 }
 
@@ -135,6 +147,10 @@ bool FEditorSettings::Save(const std::filesystem::path& File, std::string& OutEr
 	Document.SetMember("Format", FormatName);
 	Document.SetMember("Version", FormatVersion);
 	Document.SetMember("RecentProjects", std::move(Projects));
+	if (!UiLayout.empty())
+	{
+		Document.SetMember("UiLayout", UiLayout);
+	}
 	return FFileHelper::SaveStringToFile(FJsonWriter::Write(Document) + "\n", File, OutError);
 }
 

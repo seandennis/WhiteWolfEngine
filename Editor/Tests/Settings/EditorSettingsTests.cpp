@@ -47,6 +47,40 @@ TEST_SUITE("FEditorSettings")
 		CHECK(Settings.GetRecentProjects().empty());
 	}
 
+	TEST_CASE("New settings remember no layout of the user interface")
+	{
+		const FEditorSettings Settings;
+
+		CHECK(Settings.GetUiLayout().empty());
+	}
+
+	TEST_CASE("A layout that is set is the one that is remembered, in the place of the one before")
+	{
+		FEditorSettings Settings;
+
+		Settings.SetUiLayout("First");
+		CHECK(Settings.GetUiLayout() == "First");
+
+		Settings.SetUiLayout("Second");
+		CHECK(Settings.GetUiLayout() == "Second");
+
+		// A text of nothing is no layout.
+		Settings.SetUiLayout(std::string());
+		CHECK(Settings.GetUiLayout().empty());
+		CHECK(Settings == FEditorSettings());
+	}
+
+	TEST_CASE("Settings that remember another layout are other settings")
+	{
+		FEditorSettings First;
+		First.SetUiLayout("One layout");
+		FEditorSettings Second;
+		Second.SetUiLayout("Another layout");
+
+		CHECK_FALSE(First == Second);
+		CHECK_FALSE(First == FEditorSettings());
+	}
+
 	TEST_CASE("A project that is added comes before the ones that were added earlier")
 	{
 		const FScopedTempDirectory Directory;
@@ -199,6 +233,63 @@ TEST_SUITE("FEditorSettings")
 
 		REQUIRE(Loaded.has_value());
 		CHECK(Loaded->GetRecentProjects().empty());
+		CHECK(Loaded->GetUiLayout().empty());
+	}
+
+	TEST_CASE("A layout of the user interface is saved and read back character for character")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path File = Directory.GetPath() / "Editor.json";
+		// What a layout text has: lines, brackets, signs that JSON writes another way, and letters outside ASCII, as
+		// the name of a window may have them, here "Café" as UTF-8.
+		const std::string Layout = "WhiteWolfEditorLayout 1 0123456789abcdef\n[Window][Caf\xC3\xA9 \"A\\B\"]\n"
+								   "Pos=60,60\tSize=400,400\r\n\n[Docking][Data]\n";
+		FEditorSettings Settings;
+		Settings.AddRecentProject(MakeProjectFile(Directory.GetPath(), 1));
+		Settings.SetUiLayout(Layout);
+		std::string Error;
+
+		const bool bSaved = Settings.Save(File, Error);
+
+		INFO("Error: ", Error);
+		REQUIRE(bSaved);
+		const std::optional<FEditorSettings> Loaded = FEditorSettings::Load(File, Error);
+		INFO("Error: ", Error);
+		REQUIRE(Loaded.has_value());
+		CHECK(Loaded->GetUiLayout() == Layout);
+		CHECK(*Loaded == Settings);
+	}
+
+	TEST_CASE("A settings file gives the layout as one text, and says nothing of a layout that is not remembered")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path File = Directory.GetPath() / "Editor.json";
+		FEditorSettings Settings;
+		std::string Error;
+
+		REQUIRE(Settings.Save(File, Error));
+		std::string Text;
+		REQUIRE(FFileHelper::LoadFileToString(File, Text, Error));
+		FJsonValue Document;
+		REQUIRE(FJsonReader::Parse(Text, Document, Error));
+		CHECK(Document.FindMember("UiLayout") == nullptr);
+
+		Settings.SetUiLayout("A layout\nof two lines");
+		REQUIRE(Settings.Save(File, Error));
+		REQUIRE(FFileHelper::LoadFileToString(File, Text, Error));
+		REQUIRE(FJsonReader::Parse(Text, Document, Error));
+		REQUIRE(Document.FindMember("UiLayout") != nullptr);
+		CHECK(*Document.FindMember("UiLayout") == FJsonValue("A layout\nof two lines"));
+		// The version of the format is the one that an editor without layouts reads, which leaves out what it does
+		// not know.
+		CHECK(*Document.FindMember("Version") == FJsonValue(1));
+
+		// A layout that is forgotten is gone from the file.
+		Settings.SetUiLayout(std::string());
+		REQUIRE(Settings.Save(File, Error));
+		REQUIRE(FFileHelper::LoadFileToString(File, Text, Error));
+		REQUIRE(FJsonReader::Parse(Text, Document, Error));
+		CHECK(Document.FindMember("UiLayout") == nullptr);
 	}
 
 	TEST_CASE("A settings file says what it is, in which version, and names each project by its whole file")
@@ -336,6 +427,21 @@ TEST_SUITE("FEditorSettings")
 			WriteFile(File, FJsonWriter::Write(Document));
 			ExpectedReason = "does not give the recent projects as a list of their files";
 		}
+		SUBCASE("A layout that is a number")
+		{
+			WriteFile(File, R"({"Format": "WhiteWolfEditorSettings", "Version": 1, "UiLayout": 5})");
+			ExpectedReason = "does not give the layout of the user interface as text";
+		}
+		SUBCASE("A layout that is a list of lines")
+		{
+			WriteFile(File, R"({"Format": "WhiteWolfEditorSettings", "Version": 1, "UiLayout": ["A", "B"]})");
+			ExpectedReason = "does not give the layout of the user interface as text";
+		}
+		SUBCASE("A layout that is null")
+		{
+			WriteFile(File, R"({"Format": "WhiteWolfEditorSettings", "Version": 1, "UiLayout": null})");
+			ExpectedReason = "does not give the layout of the user interface as text";
+		}
 
 		std::string Error;
 		CHECK_FALSE(FEditorSettings::Load(File, Error).has_value());
@@ -356,6 +462,33 @@ TEST_SUITE("FEditorSettings")
 		INFO("Error: ", Error);
 		REQUIRE(Settings.has_value());
 		CHECK(Settings->GetRecentProjects().empty());
+	}
+
+	TEST_CASE("A layout is read as the file has it, whatever it is, and one of no text as none")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path File = Directory.GetPath() / "Editor.json";
+		std::string ExpectedLayout;
+		SUBCASE("Text that is no layout: the user interface is the one to refuse it")
+		{
+			WriteFile(File, R"({"Format": "WhiteWolfEditorSettings", "Version": 1, "UiLayout": "Not a layout"})");
+			ExpectedLayout = "Not a layout";
+		}
+		SUBCASE("Text of nothing")
+		{
+			WriteFile(File, R"({"Format": "WhiteWolfEditorSettings", "Version": 1, "UiLayout": ""})");
+		}
+		SUBCASE("No layout")
+		{
+			WriteFile(File, R"({"Format": "WhiteWolfEditorSettings", "Version": 1, "RecentProjects": []})");
+		}
+		std::string Error;
+
+		const std::optional<FEditorSettings> Settings = FEditorSettings::Load(File, Error);
+
+		INFO("Error: ", Error);
+		REQUIRE(Settings.has_value());
+		CHECK(Settings->GetUiLayout() == ExpectedLayout);
 	}
 
 	TEST_CASE("Of more projects than are remembered, the ones that were opened last are read")

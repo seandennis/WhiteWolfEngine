@@ -336,6 +336,21 @@ void FEditor::SetSettingsFile(std::filesystem::path File)
 	ReadSettings();
 }
 
+void FEditor::SetUiLayout(std::string Layout)
+{
+	// The layout that is remembered already is in the file already, unless it could not be written there when it was
+	// given: it is then written now, as when a user interface gives it for the last time before the editor ends.
+	if (Layout == Settings.GetUiLayout() && !bHasUnwrittenUiLayout)
+	{
+		return;
+	}
+
+	// Another editor may have written the settings since this one read them: what it remembered is kept.
+	ReadSettings();
+	Settings.SetUiLayout(std::move(Layout));
+	bHasUnwrittenUiLayout = !WriteSettings();
+}
+
 void FEditor::ReadSettings()
 {
 	// Settings that were never written are no failure: the editor has not remembered anything yet.
@@ -350,6 +365,8 @@ void FEditor::ReadSettings()
 	if (Loaded.has_value())
 	{
 		Settings = std::move(*Loaded);
+		// What is remembered now is what the file holds, its layout too.
+		bHasUnwrittenUiLayout = false;
 	}
 	else
 	{
@@ -357,13 +374,20 @@ void FEditor::ReadSettings()
 	}
 }
 
-void FEditor::WriteSettings() const
+bool FEditor::WriteSettings() const
 {
+	if (SettingsFile.empty())
+	{
+		return true;
+	}
+
 	std::string Error;
-	if (!SettingsFile.empty() && !Settings.Save(SettingsFile, Error))
+	const bool bIsWritten = Settings.Save(SettingsFile, Error);
+	if (!bIsWritten)
 	{
 		WW_LOG(LogEditor, Warning, "The editor's settings were not written: {}", Error);
 	}
+	return bIsWritten;
 }
 
 std::vector<int64> FEditor::GetSelection() const

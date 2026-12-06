@@ -27,6 +27,7 @@
 #include "Ui/UiFrame.h"
 #include "Ui/UiInput.h"
 #include "Ui/UiItems.h"
+#include "Ui/UiLayout.h"
 #include "Ui/UiRequests.h"
 #include "Ui/UiStatistics.h"
 #include "Ui/UiTextures.h"
@@ -58,6 +59,16 @@ namespace
 
 	/** The least width and height that a layout of panels is built for, in pixels. */
 	constexpr float MinLayoutSize = 1.0f;
+
+	/**
+	 * In how many frames running the default layout is built once it is wanted. Dear ImGui puts the panels that were
+	 * laid out in the frame before into their places at once, and a panel that was closed until then, or that there
+	 * was none of yet, when it is laid out: behind the others in a row of tabs, whichever of them is laid out first,
+	 * and with no window that the row could be told to show. In the frame after, every panel was laid out, and the
+	 * layout built again has the tabs of a row in the order in which their panels are laid out, and the tab in front
+	 * that it says.
+	 */
+	constexpr int32 DefaultLayoutFrameCount = 2;
 
 	/** The shortest time a frame counts as taking: Dear ImGui cannot divide by no time at all. */
 	constexpr float MinDeltaSeconds = 1.0e-5f;
@@ -119,6 +130,8 @@ struct FEditorUi::FImplementation
 		if (Context != nullptr)
 		{
 			ImGui::SetCurrentContext(Context);
+			// The next user interface of the editor is laid out as this one is left.
+			Layout.Finish(Editor);
 			Textures.ReleaseAll(ImGui::GetPlatformIO().Textures);
 			ImGui::DestroyContext(Context);
 		}
@@ -142,9 +155,8 @@ struct FEditorUi::FImplementation
 		ImGuiID OutlinerId = RightId;
 		const ImGuiID DetailsId =
 			ImGui::DockBuilderSplitNode(OutlinerId, ImGuiDir_Down, DetailsFraction, nullptr, &OutlinerId);
-		// Below the viewport are the content of the project and the log, as two tabs. Which of them is in front is
-		// the one that is laid out last (LayOut): tabs docked here are in the order they are first laid out, and the
-		// last of them is chosen.
+		// Below the viewport are the content of the project and the log, as two tabs, in the order in which the two
+		// are laid out (LayOut).
 		const ImGuiID BottomId =
 			ImGui::DockBuilderSplitNode(MiddleId, ImGuiDir_Down, BottomFraction, nullptr, &MiddleId);
 		ImGui::DockBuilderDockWindow(FViewportPanel::Title, MiddleId);
@@ -152,6 +164,16 @@ struct FEditorUi::FImplementation
 		ImGui::DockBuilderDockWindow(FDetailsPanel::Title, DetailsId);
 		ImGui::DockBuilderDockWindow(FOutputLogPanel::Title, BottomId);
 		ImGui::DockBuilderDockWindow(FContentBrowserPanel::Title, BottomId);
+		// Of the two, the Content Browser is in front. The row is told so here, as a layout that the editor remembers
+		// tells its rows in its settings, and shows it whichever panel had the keyboard, and also while none has it,
+		// as below the window that asks for a project when the editor starts; the panels in front are then given the
+		// keyboard (FUiLayout::EndPanels). A tab is known by its panel's window, which is there once a frame has laid
+		// the panel out: the first of the frames that build this layout does that for the second.
+		const ImGuiWindow* const ContentBrowserWindow = ImGui::FindWindowByName(FContentBrowserPanel::Title);
+		if (ContentBrowserWindow != nullptr)
+		{
+			ImGui::DockBuilderGetNode(BottomId)->SelectedTabId = ContentBrowserWindow->TabId;
+		}
 		ImGui::DockBuilderFinish(DockSpaceId);
 	}
 
@@ -209,6 +231,12 @@ struct FEditorUi::FImplementation
 		const ImGuiID DockSpaceId = ImGui::GetID("EditorDockSpace");
 		if (Workspace.bWantsDefaultLayout)
 		{
+			Workspace.bWantsDefaultLayout = false;
+			DefaultLayoutFramesLeft = DefaultLayoutFrameCount;
+		}
+		if (DefaultLayoutFramesLeft > 0)
+		{
+			--DefaultLayoutFramesLeft;
 			// The layout is built for the room that this frame's bars leave. What the viewport gives as its work
 			// area is still the last frame's, and in the first frame of all the whole window: a layout built for
 			// that would be squeezed afterwards, and its panels a pixel off from where they are built now. A window
@@ -218,7 +246,8 @@ struct FEditorUi::FImplementation
 			const ImVec2 Room(
 				std::max(WorkArea.GetWidth(), MinLayoutSize), std::max(WorkArea.GetHeight(), MinLayoutSize));
 			BuildDefaultLayout(DockSpaceId, Room);
-			Workspace.bWantsDefaultLayout = false;
+			Frame.bHasNewDefaultLayout = true;
+			Layout.NoteNewLayout();
 		}
 		ImGui::DockSpaceOverViewport(DockSpaceId, MainViewport);
 
@@ -231,11 +260,13 @@ struct FEditorUi::FImplementation
 		Details.Draw(Frame);
 		Outliner.Draw(Frame);
 		const bool bViewportSucceeded = Viewport.Draw(Frame, Device, OutError);
-		// The Content Browser, in which nothing is typed for the scene, comes after the log, whose tab it is in
-		// front of in the default layout, and after the viewport, which says in the same frame what letting go of a
-		// tile that is dragged from it would do there (FUiRequests::ContentDrop).
+		// The Content Browser, in which nothing is typed for the scene, comes after the log, whose tab is before its
+		// own in the default layout, and after the viewport, which says in the same frame what letting go of a tile
+		// that is dragged from it would do there (FUiRequests::ContentDrop).
 		OutputLog.Draw(Frame);
 		ContentBrowser.Draw(Frame);
+		// Of the panels of a row of tabs, the one that a layout which was just taken or built has in front is in front.
+		Layout.EndPanels();
 
 		// Files dropped where nothing takes them are not imported, and the user is told why.
 		if (DroppedFiles.IsWaiting())
@@ -264,6 +295,13 @@ struct FEditorUi::FImplementation
 	FUiTextures Textures;
 	FUiItems Items;
 	FUiWorkspace Workspace;
+
+	/** What the editor remembers of how the panels are laid out, from one user interface to the next. */
+	FUiLayout Layout;
+
+	/** How many of the next frames build the default layout, which was wanted: see DefaultLayoutFrameCount. */
+	int32 DefaultLayoutFramesLeft = 0;
+
 	FUiRequests Requests;
 	FUiContent Content;
 	FUiDroppedFiles DroppedFiles;
@@ -328,7 +366,8 @@ std::unique_ptr<FEditorUi> FEditorUi::Create(FEditor& Editor, FRenderDevice& Dev
 	ImGui::SetCurrentContext(NewImplementation->Context);
 
 	ImGuiIO& Io = ImGui::GetIO();
-	// The editor reads and writes its own files; Dear ImGui is left none to write by itself.
+	// The editor reads and writes its own files; Dear ImGui is left none to write by itself. What it would keep in
+	// one, the layout of the panels, the editor remembers with its settings (FUiLayout).
 	Io.IniFilename = nullptr;
 	Io.LogFilename = nullptr;
 	Io.BackendPlatformName = "White Wolf Engine";
@@ -345,6 +384,8 @@ std::unique_ptr<FEditorUi> FEditorUi::Create(FEditor& Editor, FRenderDevice& Dev
 
 	FUiTheme::AddFonts();
 	FUiTheme::Apply(NewImplementation->Scale);
+	// The panels are where the last user interface of the editor left them, if the editor remembers that.
+	NewImplementation->Layout.Attach(Editor, NewImplementation->Workspace);
 	return std::make_unique<FEditorUi>(std::move(NewImplementation));
 }
 
@@ -395,6 +436,7 @@ bool FEditorUi::Draw(FRenderTarget& Target, const FInputState& Input, double Del
 	{
 		return false;
 	}
+	Ui.Layout.EndFrame(Ui.Editor, Ui.Workspace);
 
 	// The scene first: the user interface that is drawn next shows that picture.
 	if (!Ui.Viewport.RenderScene(*Ui.SceneRenderer, Ui.Editor, OutError))

@@ -44,11 +44,11 @@ extern EDITOR_API FLogCategory LogEditor;
  * of the scene are selected, the ones that the user is working on. It knows from where the scene is looked at:
  * the camera of the viewport, which is the user's eye and not something in the scene. It knows how the gizmo is
  * set that things are moved with in the viewport. It remembers the entities that were copied last, so that pasting
- * them finds what they refer to (FCopiedEntities). It remembers which projects were opened last
- * (FEditorSettings), from one run to the next if it is given a file to keep that in. It keeps what is logged while
- * it exists, for the user and for an agent to read. And it has the one render device that whatever draws for it
- * draws with, which it opens only when something first draws (GetGraphics), and draws pictures of assets with it
- * (GetAssetPictures).
+ * them finds what they refer to (FCopiedEntities). It remembers which projects were opened last, and how its user
+ * interface was laid out (FEditorSettings), from one run to the next if it is given a file to keep that in. It keeps
+ * what is logged while it exists, for the user and for an agent to read. And it has the one render device that
+ * whatever draws for it draws with, which it opens only when something first draws (GetGraphics), and draws pictures
+ * of assets with it (GetAssetPictures).
  *
  * Every change to the scene can be undone. After each command that can change the scene (ECommandEffect), the
  * editor writes the scene down, and if it differs from what it was, that is a step of the history; Undo and Redo
@@ -429,6 +429,18 @@ public:
 	EDITOR_API void SetSettingsFile(std::filesystem::path File);
 
 	/**
+	 * Has the editor remember how its user interface is laid out (FEditorSettings::GetUiLayout): what the user
+	 * interface calls when its layout has changed, so that the next one is laid out the same. Like a project that is
+	 * opened, the layout is written to the file that the settings are kept in at once, after the file was read again.
+	 * A layout that is the one remembered already writes nothing, unless it could not be written when it was given:
+	 * it is then written now, so that a file that could not be written for a moment holds what the user interface
+	 * gives when it is destroyed.
+	 *
+	 * @param Layout The layout as the user interface wrote it (FUiLayoutText), or a text of nothing for none.
+	 */
+	EDITOR_API void SetUiLayout(std::string Layout);
+
+	/**
 	 * Returns what has been logged while this editor exists, by the editor and by the engine: the most recent
 	 * messages, which the Output Log shows and the command Log.Read returns. That a command failed, and why, is
 	 * among them.
@@ -498,8 +510,12 @@ private:
 	/** Reads the settings from their file, if they are kept in one and it is there. */
 	void ReadSettings();
 
-	/** Writes the settings to their file, if they are kept in one. */
-	void WriteSettings() const;
+	/**
+	 * Writes the settings to their file, if they are kept in one, and logs a warning if they cannot be written.
+	 *
+	 * @return True if the file holds the settings now, or they are kept in none.
+	 */
+	bool WriteSettings() const;
 
 	FCommandRegistry Commands;
 
@@ -556,6 +572,12 @@ private:
 
 	/** The file the settings are kept in; empty if they are kept nowhere. */
 	std::filesystem::path SettingsFile;
+
+	/**
+	 * True if the layout that is remembered could not be written to the settings file when it was given, and the file
+	 * has not been read since: SetUiLayout then writes it when it is given again.
+	 */
+	bool bHasUnwrittenUiLayout = false;
 
 	/** The one render device that whatever draws for the editor draws with. */
 	FEditorGraphics Graphics;

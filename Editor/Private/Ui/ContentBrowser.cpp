@@ -265,7 +265,14 @@ void FContentBrowser::Draw(FUiFrame& Frame)
 
 	DrawToolbar(Frame);
 
-	// The tree on the left, as wide as the user drags it, and the tiles beside it, both down to the bottom.
+	// The tree on the left, as wide as the user drags it, and the tiles beside it, both down to the bottom. A tree that
+	// is given its width, as the default layout gives it, takes that in the place of the one it was dragged to, cannot
+	// be dragged in that frame, and goes on from that width in the next.
+	if (bResetTreeWidth)
+	{
+		ImGui::SetNextWindowSize(ImVec2(FUiTheme::GetContentTreeWidth(), 0.0f));
+		bResetTreeWidth = false;
+	}
 	if (ImGui::BeginChild(
 			"##Tree", ImVec2(FUiTheme::GetContentTreeWidth(), 0.0f), ImGuiChildFlags_ResizeX | ImGuiChildFlags_Borders))
 	{
@@ -273,6 +280,7 @@ void FContentBrowser::Draw(FUiFrame& Frame)
 		DrawTree(Frame);
 	}
 	ImGui::EndChild();
+	Frame.Items.NameLastItem(ItemPrefix + "/Tree");
 	ImGui::SameLine();
 	// What was made is selected among the tiles, and the keyboard goes with it: Delete, F2 and Ctrl+D are then the
 	// view's, which shows what they would act on. The window that made it gave the keyboard back to where it was
@@ -402,6 +410,11 @@ void FContentBrowser::TakeMadeContent(FUiFrame& Frame)
 	bRevealPlace = true;
 	bFocusTiles = true;
 	Frame.Requests.ContentToSelect.reset();
+}
+
+void FContentBrowser::ResetTreeWidth()
+{
+	bResetTreeWidth = true;
 }
 
 bool FContentBrowser::IsFolderPlace(const FUiFrame& Frame) const

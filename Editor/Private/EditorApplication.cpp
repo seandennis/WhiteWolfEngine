@@ -135,6 +135,14 @@ namespace
 		{
 			{
 				FEditor Editor;
+				if (!bIsScreenshot)
+				{
+					// The editor that a person works in remembers from one run to the next which projects were
+					// opened and how its panels were laid out. It is told where before its window is made, which
+					// is laid out as it was left. A screenshot is the same whoever takes it.
+					Editor.SetSettingsFile(FEditorSettings::GetUserFile());
+				}
+
 				// On the desktop the editor takes the whole screen, as a program to work in does. A screenshot has
 				// the size the window is restored to.
 				FEditorWindowDescription Description;
@@ -153,9 +161,8 @@ namespace
 				}
 				else
 				{
-					// The editor that a person works in remembers which projects were opened, from one run to the
-					// next, and begins by asking which one to work on: a game is made in a project.
-					Editor.SetSettingsFile(FEditorSettings::GetUserFile());
+					// The editor that a person works in begins by asking which project to work on: a game is made in
+					// a project.
 					Window->GetUi().AskForProject();
 
 					const bool bSucceeded = RunFrames(*Window, std::nullopt, std::nullopt, ErrorOutput);

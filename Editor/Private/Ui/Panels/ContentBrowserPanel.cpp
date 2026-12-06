@@ -11,6 +11,11 @@ void FContentBrowserPanel::Draw(FUiFrame& Frame)
 	// while the panel is closed or behind another: it is there when the panel is next shown, and a request left for
 	// later would act on what the user did since.
 	Browser.TakeMadeContent(Frame);
+	// The default layout has the tree of the view as wide as it is to begin with, however wide the user dragged it.
+	if (Frame.bHasNewDefaultLayout)
+	{
+		Browser.ResetTreeWidth();
+	}
 	if (!Frame.Workspace.bShowContentBrowser)
 	{
 		return;
