@@ -29,11 +29,12 @@ struct FTestComponentStats
 	int32 DetachedWithOwnerCount = 0;
 
 	/**
-	 * Called by every test component in OnDetached, BeginPlay, Tick and EndPlay, after the event is recorded, if they
-	 * are set: how a test has a component do something as it leaves its entity or in a game. They refer to nothing
-	 * that a test destroys before the scenes they act in, because a scene that still plays when it is destroyed ends
-	 * its game, which calls them, and detaches its components.
+	 * Called by every test component in OnAttached, OnDetached, BeginPlay, Tick and EndPlay, after the event is
+	 * recorded, if they are set: how a test has a component look at something or do something as it joins or leaves
+	 * its entity or in a game. They refer to nothing that a test destroys before the scenes they act in, because a
+	 * scene that still plays when it is destroyed ends its game, which calls them, and detaches its components.
 	 */
+	std::function<void(WTestComponent& Component)> OnAttached;
 	std::function<void(WTestComponent& Component)> OnDetached;
 	std::function<void(WTestComponent& Component)> OnBeginPlay;
 	std::function<void(WTestComponent& Component)> OnTick;

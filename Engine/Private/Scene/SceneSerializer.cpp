@@ -6,11 +6,13 @@
 #include "Json/JsonReader.h"
 #include "Json/JsonValue.h"
 #include "Json/JsonWriter.h"
+#include "Math/Transform.h"
 #include "Object/Class.h"
 #include "Object/ObjectGlobals.h"
 #include "Reflection/ObjectProperties.h"
 #include "Reflection/Property.h"
 #include "Reflection/PropertyJsonContext.h"
+#include "Reflection/PropertyValueTraits.h"
 #include "Scene/Component.h"
 #include "Scene/Entity.h"
 #include "Scene/MissingComponent.h"
@@ -20,6 +22,7 @@
 #include <cstddef>
 #include <format>
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -27,34 +30,96 @@
 
 namespace
 {
-	constexpr std::string_view FormatName = "WhiteWolfScene";
+	constexpr std::string_view SceneFormatName = "WhiteWolfScene";
+	constexpr std::string_view EntitiesFormatName = "WhiteWolfEntities";
 
 	/** What a scene's objects are saved with, as the sentence about a property that is not saved says it. */
 	constexpr std::string_view SavedWith = "a scene";
+
+	/** The two documents that hold entities. */
+	enum class EDocumentKind
+	{
+		/** A whole scene, whose objects have the identifiers that the document gives them. */
+		Scene,
+
+		/** Some entities for a scene that exists, whose copies there get identifiers of their own. */
+		Entities,
+	};
+
+	/** Whether the parent of an entity that is written is written into the same document. */
+	enum class EParentPlace
+	{
+		InDocument,
+		OutsideDocument,
+	};
 }
 
-/** Writes one scene. It is also the context through which the scene's properties write their object references. */
+/**
+ * Writes one scene, or some of its entities. It is also the context through which the scene's properties write their
+ * object references.
+ */
 class FSceneSerializer::FSaver final : private IPropertyJsonContext
 {
 public:
-	explicit FSaver(const WScene& InScene)
+	/** @param InKind The document to write: Scene for SaveScene, Entities for SaveEntities. */
+	FSaver(const WScene& InScene, EDocumentKind InKind)
 		: Scene(InScene)
+		, Kind(InKind)
 	{
 	}
 
-	FJsonValue Save()
+	FJsonValue SaveScene()
 	{
 		FJsonValue EntityList = FJsonValue::MakeArray();
 		for (const WEntity* const Entity : Scene.GetAllEntities())
 		{
-			EntityList.AddElement(SaveEntity(*Entity));
+			EntityList.AddElement(SaveEntity(*Entity, EParentPlace::InDocument));
 		}
 
 		FJsonValue Document = FJsonValue::MakeObject();
-		Document.SetMember("Format", FormatName);
+		Document.SetMember("Format", SceneFormatName);
 		Document.SetMember("Version", FormatVersion);
 		Document.SetMember("NextId", Scene.NextId);
 		Document.SetMember("Properties", SaveProperties(Scene, "the scene"));
+		Document.SetMember("Entities", std::move(EntityList));
+		return Document;
+	}
+
+	FJsonValue SaveEntities(const std::vector<int64>& EntityIds)
+	{
+		std::unordered_set<int64> ChosenIds;
+		for (const int64 EntityId : EntityIds)
+		{
+			if (Scene.FindEntityById(EntityId) == nullptr)
+			{
+				WW_LOG(LogScene,
+					Warning,
+					"Scene '{}' has no entity {} to write; it is left out",
+					Scene.GetName(),
+					EntityId);
+				continue;
+			}
+			ChosenIds.insert(EntityId);
+		}
+
+		// A parent comes before its children in the order of the scene, so that by the time an entity is come to,
+		// its parent is known to be written or not.
+		std::unordered_set<const WEntity*> WrittenEntities;
+		FJsonValue EntityList = FJsonValue::MakeArray();
+		for (const WEntity* const Entity : Scene.GetAllEntities())
+		{
+			const bool bIsParentWritten = WrittenEntities.contains(Entity->GetParent());
+			if (bIsParentWritten || ChosenIds.contains(Entity->GetId()))
+			{
+				WrittenEntities.insert(Entity);
+				EntityList.AddElement(
+					SaveEntity(*Entity, bIsParentWritten ? EParentPlace::InDocument : EParentPlace::OutsideDocument));
+			}
+		}
+
+		FJsonValue Document = FJsonValue::MakeObject();
+		Document.SetMember("Format", EntitiesFormatName);
+		Document.SetMember("Version", FormatVersion);
 		Document.SetMember("Entities", std::move(EntityList));
 		return Document;
 	}
@@ -74,7 +139,7 @@ private:
 		return Json;
 	}
 
-	FJsonValue SaveEntity(const WEntity& Entity)
+	FJsonValue SaveEntity(const WEntity& Entity, EParentPlace ParentPlace)
 	{
 		FJsonValue Json = FJsonValue::MakeObject();
 		Json.SetMember("Id", Entity.GetId());
@@ -83,6 +148,13 @@ private:
 		if (ParentEntity != nullptr)
 		{
 			Json.SetMember("Parent", ParentEntity->GetId());
+
+			// Where the document is read, there may be no such parent to be put under: the entity is then put where
+			// it was in the world, which its relative transform does not say.
+			if (ParentPlace == EParentPlace::OutsideDocument)
+			{
+				Json.SetMember("WorldTransform", TPropertyValueTraits<FTransform>::ToJson(Entity.GetWorldTransform()));
+			}
 		}
 
 		Json.SetMember(
@@ -148,24 +220,28 @@ private:
 			return FJsonValue(Asset->GetAssetPath());
 		}
 
+		const bool bIsScene = Kind == EDocumentKind::Scene;
 		WW_LOG(LogScene,
 			Warning,
-			"Saving scene '{}': property {} of {} refers to a {} that is not part of the scene and has no asset "
-			"path; the reference is saved as null",
+			"{} '{}': property {} of {} refers to a {} that is not part of the scene and has no asset path; the "
+			"reference is {} as null",
+			bIsScene ? "Saving scene" : "Writing entities of scene",
 			Scene.GetName(),
 			CurrentProperty,
 			CurrentOwner,
-			Object.GetClass()->GetName());
+			Object.GetClass()->GetName(),
+			bIsScene ? "saved" : "written");
 		return FJsonValue();
 	}
 
 	bool ImportObjectReference(const FJsonValue& /*Json*/, WObject*& /*OutObject*/, std::string& OutError) override
 	{
-		OutError = "a scene that is being saved does not resolve references";
+		OutError = "a scene that is being written does not resolve references";
 		return false;
 	}
 
 	const WScene& Scene;
+	const EDocumentKind Kind;
 
 	/** The object and property being written, for the warning about a reference that cannot be saved. */
 	std::string CurrentOwner;
@@ -173,19 +249,22 @@ private:
 };
 
 /**
- * Reads one scene. The document is checked completely before anything is created, so a file with a structural
- * error leaves nothing behind. It is also the context through which properties resolve their object references.
+ * Reads one scene, or a document of entities into a scene that exists. The document is checked completely before
+ * anything is created, so one with a structural error leaves nothing behind. It is also the context through which
+ * properties resolve their object references.
  */
 class FSceneSerializer::FLoader final : private IPropertyJsonContext
 {
 public:
-	FLoader(const FJsonValue& InDocument, std::vector<std::string>* InWarnings)
+	/** @param InKind The document that is read: Scene for LoadScene, Entities for LoadEntities. */
+	FLoader(const FJsonValue& InDocument, EDocumentKind InKind, std::vector<std::string>* InWarnings)
 		: Document(InDocument)
+		, Kind(InKind)
 		, Warnings(InWarnings)
 	{
 	}
 
-	WScene* Load(std::string& OutError)
+	WScene* LoadScene(std::string& OutError)
 	{
 		if (!ReadDocument(OutError))
 		{
@@ -193,20 +272,40 @@ public:
 		}
 
 		Scene = NewObject<WScene>();
-		if (!CreateEntities(OutError))
-		{
-			Scene->Destroy();
-			return nullptr;
-		}
-
-		// Every object exists before any property is read, so that a property can refer to an object that comes
-		// later in the file. Components hear that they are attached last, when their data is complete.
-		CreateComponents();
-		LoadAllProperties();
-		NotifyComponentsAttached();
+		CreateObjects();
 
 		Scene->NextId = std::max(Scene->NextId, SavedNextId);
 		return Scene;
+	}
+
+	bool LoadEntities(WScene& InScene, int64 InSharedIdLimit, std::vector<WEntity*>& OutEntities, std::string& OutError)
+	{
+		if (!IsValid(&InScene))
+		{
+			OutError = "the scene to put the entities into has been destroyed";
+			return false;
+		}
+		if (!ReadDocument(OutError))
+		{
+			return false;
+		}
+
+		Scene = &InScene;
+		// An identifier that the scene has yet to give out is of nothing in it, whatever it is taken for: the
+		// copies are about to get those.
+		SharedIdLimit = std::min(InSharedIdLimit, InScene.GetNextId());
+		CreateObjects();
+
+		std::vector<WEntity*> TopEntities;
+		for (const FEntityRecord& Record : Entities)
+		{
+			if (!Record.bIsParentInDocument)
+			{
+				TopEntities.push_back(Record.Entity);
+			}
+		}
+		OutEntities = std::move(TopEntities);
+		return true;
 	}
 
 private:
@@ -232,6 +331,15 @@ private:
 		bool bHasParent = false;
 		int64 ParentId = 0;
 
+		/** True if the parent is an entity of the document, as every parent in a scene is. */
+		bool bIsParentInDocument = false;
+
+		/** True if the entity names a parent that neither the document has nor the scene it is created in. */
+		bool bIsWithoutItsParent = false;
+
+		/** Where the entity was in the world, if a document of entities says so in a way that can be read. */
+		std::optional<FTransform> WorldTransform;
+
 		/** The entity's "Properties" object, or null if it has none. */
 		const FJsonValue* Properties = nullptr;
 
@@ -241,11 +349,21 @@ private:
 
 	void AddWarning(std::string Message)
 	{
-		WW_LOG(LogScene, Warning, "Loading scene: {}", Message);
+		WW_LOG(LogScene, Warning, "Loading {}: {}", Kind == EDocumentKind::Scene ? "scene" : "entities", Message);
 		if (Warnings != nullptr)
 		{
 			Warnings->push_back(std::move(Message));
 		}
+	}
+
+	/**
+	 * Returns how a warning names an entity or component while the document is read, given how the document names it.
+	 * In a scene, the identifier of the document is the object's. A copy gets an identifier of its own, by which the
+	 * warnings about its values name it, so a warning about what the document says of it says whose identifier it uses.
+	 */
+	std::string DescribeInDocument(std::string_view Description) const
+	{
+		return Kind == EDocumentKind::Scene ? std::string(Description) : std::format("{} of the document", Description);
 	}
 
 	/** Warns about every member of Json whose key is not one of KnownKeys; such a key is usually a typing mistake. */
@@ -300,16 +418,19 @@ private:
 	/** Checks the whole document and fills in the records. Creates no objects. */
 	bool ReadDocument(std::string& OutError)
 	{
+		const bool bIsScene = Kind == EDocumentKind::Scene;
+		const std::string_view KindDescription = bIsScene ? "a scene" : "a document of entities";
 		if (!Document.IsObject())
 		{
-			OutError = std::format("a scene must be a JSON object, not {}", Document.GetTypeDescription());
+			OutError = std::format("{} must be a JSON object, not {}", KindDescription, Document.GetTypeDescription());
 			return false;
 		}
 
+		const std::string_view FormatName = bIsScene ? SceneFormatName : EntitiesFormatName;
 		const FJsonValue* const FormatValue = Document.FindMember("Format");
 		if (FormatValue == nullptr || !FormatValue->IsString() || FormatValue->GetString() != FormatName)
 		{
-			OutError = std::format("this is not a scene: \"Format\" must be \"{}\"", FormatName);
+			OutError = std::format("this is not {}: \"Format\" must be \"{}\"", KindDescription, FormatName);
 			return false;
 		}
 
@@ -321,27 +442,31 @@ private:
 		}
 		if (VersionValue->GetInteger() > FormatVersion)
 		{
-			OutError =
-				std::format("the scene was saved in format version {}, but this build reads only up to version {}",
-					VersionValue->GetInteger(),
-					FormatVersion);
+			OutError = std::format("{} in format version {}, but this build reads only up to version {}",
+				bIsScene ? "the scene was saved" : "the entities were written",
+				VersionValue->GetInteger(),
+				FormatVersion);
 			return false;
 		}
 
-		const FJsonValue* const NextIdValue = Document.FindMember("NextId");
-		if (NextIdValue != nullptr)
+		// What a scene has besides its entities.
+		if (bIsScene)
 		{
-			if (!NextIdValue->IsInteger() || NextIdValue->GetInteger() < 1)
+			const FJsonValue* const NextIdValue = Document.FindMember("NextId");
+			if (NextIdValue != nullptr)
 			{
-				OutError = "\"NextId\" must be a positive whole number";
+				if (!NextIdValue->IsInteger() || NextIdValue->GetInteger() < 1)
+				{
+					OutError = "\"NextId\" must be a positive whole number";
+					return false;
+				}
+				SavedNextId = NextIdValue->GetInteger();
+			}
+
+			if (!ReadProperties(Document, "the scene", SceneProperties, OutError))
+			{
 				return false;
 			}
-			SavedNextId = NextIdValue->GetInteger();
-		}
-
-		if (!ReadProperties(Document, "the scene", SceneProperties, OutError))
-		{
-			return false;
 		}
 
 		const FJsonValue* const EntityList = Document.FindMember("Entities");
@@ -371,9 +496,13 @@ private:
 		{
 			EntityIds.insert(Record.Id);
 		}
-		for (const FEntityRecord& Record : Entities)
+		for (FEntityRecord& Record : Entities)
 		{
-			if (Record.bHasParent && !EntityIds.contains(Record.ParentId))
+			Record.bIsParentInDocument = Record.bHasParent && EntityIds.contains(Record.ParentId);
+
+			// A scene is whole. A document of entities holds some of one, and the parent of an entity of it may be
+			// an entity that was not written with it.
+			if (bIsScene && Record.bHasParent && !Record.bIsParentInDocument)
 			{
 				OutError = std::format(
 					"entity {} has the parent {}, which is not an entity of this scene", Record.Id, Record.ParentId);
@@ -381,7 +510,53 @@ private:
 			}
 		}
 
-		WarnAboutUnknownKeys(Document, {"Format", "Version", "NextId", "Properties", "Entities"}, "the scene");
+		if (bIsScene)
+		{
+			WarnAboutUnknownKeys(Document, {"Format", "Version", "NextId", "Properties", "Entities"}, "the scene");
+		}
+		else
+		{
+			WarnAboutUnknownKeys(Document, {"Format", "Version", "Entities"}, "the document");
+		}
+		return CheckAncestors(OutError);
+	}
+
+	/**
+	 * Makes sure that no entity is its own ancestor, by going through the parents that the document gives its entities
+	 * in its order, as they are then given them: the entity that is refused is the first whose parent would close a
+	 * circle.
+	 */
+	bool CheckAncestors(std::string& OutError) const
+	{
+		// The parents of the entities gone through so far, which lead in no circle.
+		std::unordered_map<int64, int64> ParentIds;
+		for (const FEntityRecord& Record : Entities)
+		{
+			if (!Record.bIsParentInDocument)
+			{
+				continue;
+			}
+
+			int64 AncestorId = Record.ParentId;
+			while (AncestorId != Record.Id)
+			{
+				const auto Found = ParentIds.find(AncestorId);
+				if (Found == ParentIds.end())
+				{
+					break;
+				}
+				AncestorId = Found->second;
+			}
+			if (AncestorId == Record.Id)
+			{
+				OutError = std::format("entity {} cannot have the parent {}: an entity cannot be its own ancestor",
+					Record.Id,
+					Record.ParentId);
+				return false;
+			}
+
+			ParentIds.emplace(Record.Id, Record.ParentId);
+		}
 		return true;
 	}
 
@@ -440,7 +615,32 @@ private:
 			}
 		}
 
-		WarnAboutUnknownKeys(Json, {"Id", "Parent", "Properties", "Components"}, Description);
+		if (Kind == EDocumentKind::Scene)
+		{
+			WarnAboutUnknownKeys(Json, {"Id", "Parent", "Properties", "Components"}, Description);
+			return true;
+		}
+
+		// Where the entity was in the world is a single value: one that cannot be read is done without.
+		const FJsonValue* const WorldTransformValue = Json.FindMember("WorldTransform");
+		if (WorldTransformValue != nullptr)
+		{
+			FTransform WorldTransform;
+			std::string TransformError;
+			if (TPropertyValueTraits<FTransform>::FromJson(*WorldTransformValue, WorldTransform, TransformError))
+			{
+				OutRecord.WorldTransform = WorldTransform;
+			}
+			else
+			{
+				AddWarning(std::format("{}: \"WorldTransform\": {}; the value was ignored",
+					DescribeInDocument(Description),
+					TransformError));
+			}
+		}
+
+		WarnAboutUnknownKeys(
+			Json, {"Id", "Parent", "WorldTransform", "Properties", "Components"}, DescribeInDocument(Description));
 		return true;
 	}
 
@@ -474,39 +674,76 @@ private:
 			return false;
 		}
 
-		WarnAboutUnknownKeys(Json, {"Id", "Class", "Properties"}, Description);
+		WarnAboutUnknownKeys(Json, {"Id", "Class", "Properties"}, DescribeInDocument(Description));
 		return true;
 	}
 
-	/** Creates every entity, in file order, and then puts each one under its parent. */
-	bool CreateEntities(std::string& OutError)
+	/**
+	 * Creates what the document holds. Every object exists before any property is read, so that a property can
+	 * refer to an object that comes later in the document. Components hear that they are attached last, when their
+	 * data is complete.
+	 */
+	void CreateObjects()
+	{
+		CreateEntities();
+		CreateComponents();
+		LoadAllProperties();
+		PlaceEntitiesWithoutParent();
+		NotifyComponentsAttached();
+	}
+
+	/**
+	 * Returns the identifier to create an object with that the document knows as DocumentId: that one in a scene
+	 * of its own, and a new one of the scene for a copy.
+	 */
+	int64 MakeObjectId(int64 DocumentId)
+	{
+		return Kind == EDocumentKind::Scene ? DocumentId : Scene->AllocateId();
+	}
+
+	/** Creates every entity, in the order of the document, and then puts each one under its parent. */
+	void CreateEntities()
 	{
 		std::unordered_map<int64, WEntity*> EntitiesById;
 		for (FEntityRecord& Record : Entities)
 		{
-			Record.Entity = Scene->CreateEntityWithId(std::string(), nullptr, Record.Id);
+			Record.Entity = Scene->CreateEntityWithId(std::string(), nullptr, MakeObjectId(Record.Id));
 			EntitiesById.emplace(Record.Id, Record.Entity);
+			CreatedObjects.emplace(Record.Id, Record.Entity);
 		}
 
-		for (const FEntityRecord& Record : Entities)
+		for (FEntityRecord& Record : Entities)
 		{
 			if (!Record.bHasParent)
 			{
 				continue;
 			}
 
-			// The transforms have not been loaded yet, so there is no world position to preserve.
-			WEntity* const ParentEntity = EntitiesById.find(Record.ParentId)->second;
-			if (!Record.Entity->SetParent(ParentEntity, ETransformRule::KeepRelative))
+			// A parent that was not written with the entity is found in the scene only by an identifier that the
+			// document shares with it.
+			WEntity* ParentEntity = nullptr;
+			if (Record.bIsParentInDocument)
 			{
-				OutError = std::format("entity {} cannot have the parent {}: an entity cannot be its own ancestor",
-					Record.Id,
-					Record.ParentId);
-				return false;
+				ParentEntity = EntitiesById.find(Record.ParentId)->second;
 			}
-		}
+			else if (Record.ParentId < SharedIdLimit)
+			{
+				ParentEntity = Scene->FindEntityById(Record.ParentId);
+			}
 
-		return true;
+			if (ParentEntity == nullptr)
+			{
+				Record.bIsWithoutItsParent = true;
+				continue;
+			}
+
+			// The transforms have not been loaded yet, so there is no world position to preserve. No parent can be
+			// refused: the document was checked for an entity that would be its own ancestor, and what is found in
+			// the scene by a shared identifier is none of the entities created here.
+			const bool bHasParentNow = Record.Entity->SetParent(ParentEntity, ETransformRule::KeepRelative);
+			WW_CHECKF(
+				bHasParentNow, "Entity {} of a checked document was refused the parent {}", Record.Id, Record.ParentId);
+		}
 	}
 
 	void CreateComponents()
@@ -530,14 +767,16 @@ private:
 					Problem = "is abstract";
 				}
 
+				const int64 ComponentId = MakeObjectId(ComponentRecord.Id);
 				if (Problem.empty())
 				{
-					ComponentRecord.Component = Record.Entity->CreateComponentWithId(Class, ComponentRecord.Id);
+					ComponentRecord.Component = Record.Entity->CreateComponentWithId(Class, ComponentId);
+					CreatedObjects.emplace(ComponentRecord.Id, ComponentRecord.Component);
 					continue;
 				}
 
 				WMissingComponent* const Missing = static_cast<WMissingComponent*>(
-					Record.Entity->CreateComponentWithId(WMissingComponent::StaticClass(), ComponentRecord.Id));
+					Record.Entity->CreateComponentWithId(WMissingComponent::StaticClass(), ComponentId));
 				Missing->MissingClassName = ComponentRecord.ClassName;
 				if (ComponentRecord.Properties != nullptr)
 				{
@@ -545,24 +784,31 @@ private:
 				}
 				ComponentRecord.Component = Missing;
 				ComponentRecord.bIsMissing = true;
+				CreatedObjects.emplace(ComponentRecord.Id, Missing);
 
 				AddWarning(std::format("component {} of entity {}: the class {} {}; its data is kept and will be "
 									   "saved again unchanged",
-					ComponentRecord.Id,
-					Record.Id,
+					ComponentId,
+					Record.Entity->GetId(),
 					ComponentRecord.ClassName,
 					Problem));
 			}
 		}
 	}
 
+	/**
+	 * Reads the properties of everything that was created. What they are read for is named in a warning by the
+	 * identifier that it was created with, which for a copy is not the one that the document has for it.
+	 */
 	void LoadAllProperties()
 	{
+		// A document of entities has no properties of a scene, and nothing is read for it here.
 		LoadProperties(*Scene, SceneProperties, "the scene");
 
 		for (const FEntityRecord& Record : Entities)
 		{
-			LoadProperties(*Record.Entity, Record.Properties, std::format("entity {}", Record.Id));
+			const int64 EntityId = Record.Entity->GetId();
+			LoadProperties(*Record.Entity, Record.Properties, std::format("entity {}", EntityId));
 
 			for (const FComponentRecord& ComponentRecord : Record.Components)
 			{
@@ -571,10 +817,25 @@ private:
 					LoadProperties(*ComponentRecord.Component,
 						ComponentRecord.Properties,
 						std::format("component {} ({}) of entity {}",
-							ComponentRecord.Id,
+							ComponentRecord.Component->GetId(),
 							ComponentRecord.ClassName,
-							Record.Id));
+							EntityId));
 				}
+			}
+		}
+	}
+
+	/**
+	 * Puts each entity that is without the parent it names where the document says it was in the world. Such an
+	 * entity is at the root of the scene, where the relative transform that it was just given is another place.
+	 */
+	void PlaceEntitiesWithoutParent()
+	{
+		for (const FEntityRecord& Record : Entities)
+		{
+			if (Record.bIsWithoutItsParent && Record.WorldTransform.has_value())
+			{
+				Record.Entity->SetWorldTransform(*Record.WorldTransform);
 			}
 		}
 	}
@@ -633,10 +894,25 @@ private:
 			return false;
 		}
 
-		WObject* const Object = Scene->FindObjectById(Json.GetInteger());
+		const int64 ObjectId = Json.GetInteger();
+		const auto Created = CreatedObjects.find(ObjectId);
+		if (Created != CreatedObjects.end())
+		{
+			OutObject = Created->second;
+			return true;
+		}
+
+		// What a document of entities does not hold, it may share with the scene that its entities are created in.
+		const bool bIsShared = ObjectId < SharedIdLimit;
+		WObject* const Object = bIsShared ? Scene->FindObjectById(ObjectId) : nullptr;
 		if (Object == nullptr)
 		{
-			OutError = std::format("there is no entity or component with the identifier {}", Json.GetInteger());
+			const bool bIsOutsideDocument = Kind == EDocumentKind::Entities && !bIsShared;
+			OutError = bIsOutsideDocument
+				? std::format("{} is the identifier of nothing in the document, and is not one that the document "
+							  "shares with the scene",
+					  ObjectId)
+				: std::format("there is no entity or component with the identifier {}", ObjectId);
 			return false;
 		}
 
@@ -645,6 +921,7 @@ private:
 	}
 
 	const FJsonValue& Document;
+	const EDocumentKind Kind;
 	std::vector<std::string>* Warnings;
 
 	WScene* Scene = nullptr;
@@ -652,6 +929,15 @@ private:
 	int64 SavedNextId = 1;
 	std::vector<FEntityRecord> Entities;
 	std::unordered_set<int64> UsedIds;
+
+	/** What was created, by the identifier that the document has for it. */
+	std::unordered_map<int64, WObject*> CreatedObjects;
+
+	/**
+	 * The identifiers below it name in the scene what they name in a document of entities: how such a document
+	 * refers to what it does not hold. Zero for a scene, which refers to nothing but itself.
+	 */
+	int64 SharedIdLimit = 0;
 };
 
 /**
@@ -823,8 +1109,8 @@ private:
 };
 FJsonValue FSceneSerializer::SaveToJson(const WScene& Scene)
 {
-	FSaver Saver(Scene);
-	return Saver.Save();
+	FSaver Saver(Scene, EDocumentKind::Scene);
+	return Saver.SaveScene();
 }
 
 std::string FSceneSerializer::SaveToText(const WScene& Scene)
@@ -840,8 +1126,8 @@ bool FSceneSerializer::SaveToFile(const WScene& Scene, const std::filesystem::pa
 WScene* FSceneSerializer::LoadFromJson(
 	const FJsonValue& Json, std::string& OutError, std::vector<std::string>* OutWarnings)
 {
-	FLoader Loader(Json, OutWarnings);
-	return Loader.Load(OutError);
+	FLoader Loader(Json, EDocumentKind::Scene, OutWarnings);
+	return Loader.LoadScene(OutError);
 }
 
 WScene* FSceneSerializer::LoadFromText(
@@ -887,4 +1173,32 @@ WEntity* FSceneSerializer::DuplicateEntity(const WEntity& Source)
 
 	FDuplicator Duplicator(*Scene);
 	return Duplicator.Duplicate(Source);
+}
+
+FJsonValue FSceneSerializer::SaveEntitiesToJson(const WScene& Scene, const std::vector<int64>& EntityIds)
+{
+	FSaver Saver(Scene, EDocumentKind::Entities);
+	return Saver.SaveEntities(EntityIds);
+}
+
+bool FSceneSerializer::LoadEntitiesFromJson(const FJsonValue& Json,
+	WScene& Scene,
+	int64 SharedIdLimit,
+	std::vector<WEntity*>& OutEntities,
+	std::string& OutError,
+	std::vector<std::string>* OutWarnings)
+{
+	FLoader Loader(Json, EDocumentKind::Entities, OutWarnings);
+	return Loader.LoadEntities(Scene, SharedIdLimit, OutEntities, OutError);
+}
+
+bool FSceneSerializer::IsEntitiesDocument(const FJsonValue& Json)
+{
+	if (!Json.IsObject())
+	{
+		return false;
+	}
+
+	const FJsonValue* const FormatValue = Json.FindMember("Format");
+	return FormatValue != nullptr && FormatValue->IsString() && FormatValue->GetString() == EntitiesFormatName;
 }

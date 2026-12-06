@@ -319,8 +319,9 @@ TEST_SUITE("FSceneSerializer")
 		REQUIRE(SavedReference != nullptr);
 		CHECK(SavedReference->IsNull());
 		REQUIRE(Capture.GetMessages().size() == 1);
-		CHECK(Mentions(Capture.GetMessages()[0].Text, "TargetEntity"));
-		CHECK(Mentions(Capture.GetMessages()[0].Text, "not part of the scene"));
+		CHECK(Capture.GetMessages()[0].Text ==
+			"Saving scene '': property TargetEntity of component 2 (WTestComponent) of entity 1 'Entity' refers to a "
+			"WEntity that is not part of the scene and has no asset path; the reference is saved as null");
 	}
 
 	TEST_CASE("Components are told they are attached after all their properties are loaded")
@@ -457,6 +458,28 @@ TEST_SUITE("FSceneSerializer")
 		CHECK(Missing[1]->GetMissingClassName() == "WEntity");
 	}
 
+	TEST_CASE("A reference to a component that is kept without its class finds it, and its class refuses it")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		std::vector<std::string> Warnings;
+
+		const WScene* const Scene =
+			LoadValid(SceneWithEntities(R"({"Id": 1, "Components": [{"Id": 2, "Class": "WGoneComponent"},)"
+										R"({"Id": 3, "Class": "WTestComponent", "Properties": {"Partner": 2}}]})"),
+				Warnings);
+
+		// The scene has the component that is referred to, of a class that the property cannot refer to.
+		REQUIRE(Warnings.size() == 2);
+		CHECK(Mentions(Warnings[0], "the class WGoneComponent is not available in this build"));
+		CHECK(Warnings[1] ==
+			"component 3 (WTestComponent) of entity 1: property \"Partner\": the reference is to a "
+			"WMissingComponent, which is not a WTestComponent");
+		const std::vector<WTestComponent*> Components = Scene->GetComponents<WTestComponent>();
+		REQUIRE(Components.size() == 1);
+		CHECK(Components[0]->Partner.Get() == nullptr);
+	}
+
 	TEST_CASE("A property that is unknown or has the wrong type is reported and the rest is loaded")
 	{
 		const FScopedSceneTest SceneTest;
@@ -476,7 +499,9 @@ TEST_SUITE("FSceneSerializer")
 		CHECK(Warnings[2] ==
 			"component 2 (WTestComponent) of entity 1: property \"Health\": expected a number but found a string");
 		CHECK(Mentions(Warnings[3], "\"CachedDistance\" is not saved with a scene"));
-		CHECK(Capture.GetMessages().size() == 4);
+		// The same sentences are in the log, as those of a scene that was loaded.
+		REQUIRE(Capture.GetMessages().size() == 4);
+		CHECK(Capture.GetMessages()[0].Text == "Loading scene: " + Warnings[0]);
 
 		const std::vector<WTestComponent*> Components = Scene->GetComponents<WTestComponent>();
 		REQUIRE(Components.size() == 1);
@@ -546,8 +571,8 @@ TEST_SUITE("FSceneSerializer")
 		CHECK(Mentions(LoadInvalid(R"({"Format": "WhiteWolfScene"})"), "\"Version\" must be a positive whole number"));
 		CHECK(Mentions(LoadInvalid(R"({"Format": "WhiteWolfScene", "Version": "1"})"), "\"Version\" must be"));
 		CHECK(Mentions(LoadInvalid(R"({"Format": "WhiteWolfScene", "Version": 0})"), "\"Version\" must be"));
-		CHECK(Mentions(LoadInvalid(R"({"Format": "WhiteWolfScene", "Version": 2})"),
-			"format version 2, but this build reads only up to version 1"));
+		CHECK(LoadInvalid(R"({"Format": "WhiteWolfScene", "Version": 2})") ==
+			"the scene was saved in format version 2, but this build reads only up to version 1");
 	}
 
 	TEST_CASE("A document with a malformed top-level member is refused")

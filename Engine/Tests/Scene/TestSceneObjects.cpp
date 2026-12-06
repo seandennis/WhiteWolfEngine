@@ -14,7 +14,13 @@ FTestComponentStats& FTestComponentStats::Get()
 void WTestComponent::OnAttached()
 {
 	Super::OnAttached();
-	FTestComponentStats::Get().Events.push_back("Attached " + Label);
+
+	FTestComponentStats& Stats = FTestComponentStats::Get();
+	Stats.Events.push_back("Attached " + Label);
+	if (Stats.OnAttached)
+	{
+		Stats.OnAttached(*this);
+	}
 }
 
 void WTestComponent::OnDetached()

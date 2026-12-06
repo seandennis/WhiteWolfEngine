@@ -45,6 +45,27 @@ class WScene;
  * refused as a whole. A problem with a single value (an unknown property, a value of the wrong type, a reference
  * to an object that is not there) is reported as a warning, and that property keeps its default. A component
  * whose class is not available is kept as a WMissingComponent, so that its data survives the next save.
+ *
+ * Some of a scene's entities are written as a document of entities, to be put into a scene again, the same one or
+ * another, which is what copying and pasting them is (SaveEntitiesToJson, LoadEntitiesFromJson):
+ *
+ *     {
+ *       "Format": "WhiteWolfEntities",
+ *       "Version": 1,
+ *       "Entities": [
+ *         {
+ *           "Id": 3,
+ *           "Parent": 1,
+ *           "WorldTransform": { "Location": [0.0, 1.5, 0.0], ... },
+ *           "Properties": { "Name": "Camera", ... },
+ *           "Components": []
+ *         }
+ *       ]
+ *     }
+ *
+ * Its entities are written exactly as a scene file has them, with the identifiers that they have in their scene. An
+ * entity whose parent is not written with it also says where it is in the world ("WorldTransform"), for a scene
+ * that has no such parent.
  */
 class FSceneSerializer
 {
@@ -111,6 +132,62 @@ public:
 	 * @return The copy of Source, or null, with a warning in the log, if Source has been destroyed.
 	 */
 	ENGINE_API static WEntity* DuplicateEntity(const WEntity& Source);
+
+	/**
+	 * Returns entities of a scene as a document of entities: each of the given entities with everything below it,
+	 * in the order of the scene, parents before children, whatever the order they were given in. An entity that is
+	 * given and also below another that is given is written once, where it is.
+	 *
+	 * A reference to an entity or component of the scene is written as its identifier, whether or not that one is
+	 * written too, and a reference to an asset as its asset path, as in a scene file.
+	 *
+	 * @param EntityIds The identifiers of the entities to write. One that no entity of the scene has is left out, with
+	 * a warning in the log.
+	 */
+	ENGINE_API static FJsonValue SaveEntitiesToJson(const WScene& Scene, const std::vector<int64>& EntityIds);
+
+	/**
+	 * Creates the entities of a document of entities in a scene, with their components: copies, each with a new
+	 * identifier of the scene. Their properties are read as those of a scene file are, and a component whose class is
+	 * not available is kept as a WMissingComponent, with the data that the document has for it as it is. Components
+	 * are told that they are attached (OnAttached) only after every property of every copy has been set.
+	 *
+	 * A reference to an entity or component of the document becomes one to its copy. The document can also refer to
+	 * what it does not hold: an entity whose parent was not written with it names that parent, and a property may
+	 * name any entity or component of the scene that the document was written from. Such an identifier is used only
+	 * if it is below SharedIdLimit and the scene has an object with it. Otherwise the property is left empty, with a
+	 * warning, and the entity is put at the root of the scene, where its "WorldTransform" says it was in the world.
+	 * An entity that finds its parent becomes that parent's last child, with the relative transform it had.
+	 *
+	 * @param Json The document, which is checked as a whole before anything is created: one whose structure is wrong
+	 * (not a document of entities, a newer format version, a duplicate or missing "Id", an entity that is its own
+	 * ancestor) is refused, and the scene is left exactly as it was.
+	 * @param Scene The scene to create the entities in.
+	 * @param SharedIdLimit The identifiers below it are taken to name in Scene what they named where the document
+	 * was written, as they do in the scene that the document was written from for as long as none of them has been
+	 * given out again. Give 0 for a document from anywhere else: nothing outside it is then referred to.
+	 * @param OutEntities Receives the copies of the entities whose parent is not in the document, in the order of
+	 * the document. Everything else that was created is below them.
+	 * @param OutError Receives the reason if the document cannot be loaded.
+	 * @param OutWarnings If not null, receives one message for each problem that did not stop the load. The same
+	 * messages are written to the log. A message about a value names the copy that is now without it, by the
+	 * identifier of the copy. A message about the document's own text, a key that it does not know or a place in the
+	 * world that cannot be read, names the entity or component by the identifier that the document has for it, and
+	 * says "of the document".
+	 * @return True if the entities were created.
+	 */
+	ENGINE_API static bool LoadEntitiesFromJson(const FJsonValue& Json,
+		WScene& Scene,
+		int64 SharedIdLimit,
+		std::vector<WEntity*>& OutEntities,
+		std::string& OutError,
+		std::vector<std::string>* OutWarnings = nullptr);
+
+	/**
+	 * Returns true if a JSON document says that it is a document of entities: an object whose "Format" is that of
+	 * one. Whether it can be loaded is found out by loading it.
+	 */
+	ENGINE_API static bool IsEntitiesDocument(const FJsonValue& Json);
 
 private:
 	class FDuplicator;
