@@ -7,6 +7,7 @@
 #include "Commands/CommandRegistry.h"
 #include "Commands/CommandResult.h"
 #include "EditorGraphics.h"
+#include "History/CopiedEntities.h"
 #include "History/UndoHistory.h"
 #include "Logging/MemoryLogSink.h"
 #include "Object/WeakObjectPtr.h"
@@ -42,7 +43,8 @@ extern EDITOR_API FLogCategory LogEditor;
  * It may have a project (FProject), which is where the assets that scenes refer to are. It knows which entities
  * of the scene are selected, the ones that the user is working on. It knows from where the scene is looked at:
  * the camera of the viewport, which is the user's eye and not something in the scene. It knows how the gizmo is
- * set that things are moved with in the viewport. It remembers which projects were opened last
+ * set that things are moved with in the viewport. It remembers the entities that were copied last, so that pasting
+ * them finds what they refer to (FCopiedEntities). It remembers which projects were opened last
  * (FEditorSettings), from one run to the next if it is given a file to keep that in. It keeps what is logged while
  * it exists, for the user and for an agent to read. And it has the one render device that whatever draws for it
  * draws with, which it opens only when something first draws (GetGraphics), and draws pictures of assets with it
@@ -305,6 +307,25 @@ public:
 	 */
 	EDITOR_API void SetHiddenEntities(const std::vector<int64>& EntityIds);
 
+	/**
+	 * Remembers a document of entities as the one that was copied last from the scene that the editor shows: what
+	 * Entity.Copy calls with what it returns. Pasting that document finds what it names outside itself, the parents of
+	 * its entities and what their properties refer to, for as long as the identifiers mean what they meant
+	 * (FCopiedEntities). The editor forgets it when another scene replaces the one being edited (SetScene).
+	 *
+	 * @param Document What FSceneSerializer::SaveEntitiesToJson returned for entities of GetScene.
+	 */
+	EDITOR_API void NoteCopiedEntities(const FJsonValue& Document);
+
+	/**
+	 * Returns how far the identifiers that a document of entities names outside itself can be followed in the scene
+	 * that the editor shows: what FSceneSerializer::LoadEntitiesFromJson takes as its SharedIdLimit when the document
+	 * is pasted.
+	 *
+	 * @return 0, which lets none be followed, for every document but the one that was copied last, unchanged.
+	 */
+	EDITOR_API int64 FindSharedIdLimit(const FJsonValue& Document) const;
+
 	/** Returns the point of view from which the viewport shows the scene. */
 	const FViewportCamera& GetViewportCamera() const
 	{
@@ -519,6 +540,9 @@ private:
 	 * so that an entity made later does not turn out to be selected.
 	 */
 	std::vector<int64> SelectedIdsToBeGivenOut;
+
+	/** The entities that were copied last, and how far their identifiers can still be followed. */
+	FCopiedEntities CopiedEntities;
 
 	FViewportCamera ViewportCamera;
 

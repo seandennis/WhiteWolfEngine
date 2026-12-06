@@ -190,6 +190,7 @@ void FEditor::SetScene(WScene& NewScene, std::filesystem::path NewScenePath)
 	SelectedEntityIds.clear();
 	SelectedIdsToBeGivenOut.clear();
 	HiddenEntityIds.clear();
+	CopiedEntities.Forget();
 }
 
 void FEditor::SetScenePath(std::filesystem::path NewScenePath)
@@ -276,8 +277,10 @@ void FEditor::StopPlay()
 	Scene = Edited;
 	EditedScene.Reset();
 
-	// What only the game had is selected no more: the scene being edited gives its identifiers out again.
+	// What only the game had is selected no more: the scene being edited gives its identifiers out again. Nor is it
+	// found by entities that were copied in the game and are pasted after it.
 	SetSelection(GetSelection());
+	CopiedEntities.NoteGameStopped(Edited->GetNextId());
 	WW_LOG(
 		LogEditor, Log, "The game ended at frame {}, after {} seconds of game time.", PlayedFrameCount, PlayedSeconds);
 }
@@ -458,6 +461,23 @@ void FEditor::SetHiddenEntities(const std::vector<int64>& EntityIds)
 	}
 }
 
+void FEditor::NoteCopiedEntities(const FJsonValue& Document)
+{
+	if (IsPlaying())
+	{
+		CopiedEntities.NoteCopiedInGame(Document, GetScene().GetNextId());
+	}
+	else
+	{
+		CopiedEntities.NoteCopied(Document, GetScene().GetNextId());
+	}
+}
+
+int64 FEditor::FindSharedIdLimit(const FJsonValue& Document) const
+{
+	return CopiedEntities.FindSharedIdLimit(Document);
+}
+
 void FEditor::SetViewportCamera(const FViewportCamera& NewCamera)
 {
 	WW_CHECKF(NewCamera.IsValid(), "The camera of the viewport was given numbers that no picture can be drawn from");
@@ -590,6 +610,7 @@ void FEditor::RecordChanges(std::string_view StepName)
 			[this](int64 EntityId)
 			{ return std::ranges::find(SelectedIdsToBeGivenOut, EntityId) != SelectedIdsToBeGivenOut.end(); });
 		SelectedIdsToBeGivenOut.clear();
+		CopiedEntities.NoteStepRecorded();
 	}
 }
 
@@ -620,6 +641,8 @@ void FEditor::RestoreState(const std::string& State)
 	// is selected: an entity that a redo brings back with such an identifier is shown again, and none that the scene
 	// makes next can be found hidden.
 	std::erase_if(HiddenEntityIds, [Restored](int64 EntityId) { return EntityId >= Restored->GetNextId(); });
+	// Entities that were copied find what the scene has in this state, and nothing that it makes from here on.
+	CopiedEntities.NoteStateRestored(Restored->GetNextId());
 
 	// The history's current state has to be what the scene and the assets now write down as, or the next command
 	// would seem to have changed them. It is the same text unless something does not survive being saved and loaded
