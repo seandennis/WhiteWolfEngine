@@ -14,7 +14,11 @@
  */
 struct FUiRequests
 {
-	/** The entity whose row in the outliner is to turn into a text field for its name. */
+	/**
+	 * The entity whose row in the outliner is to turn into a text field for its name. It does not wait for the
+	 * outliner: the panel takes it away in the frame in which it is laid out next, and begins the renaming only if its
+	 * rows are laid out then, no window is open that has to be answered and no button of the mouse is down.
+	 */
 	std::optional<int64> EntityToRename;
 
 	/**

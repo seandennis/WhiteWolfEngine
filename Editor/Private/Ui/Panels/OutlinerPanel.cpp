@@ -20,6 +20,8 @@
 #include <cstring>
 #include <format>
 #include <limits>
+#include <optional>
+#include <string>
 #include <utility>
 
 namespace
@@ -55,9 +57,22 @@ namespace
 
 void FOutlinerPanel::Draw(FUiFrame& Frame)
 {
+	Pending = FPending();
+	if (!DrawWindow(Frame))
+	{
+		// A name is typed only in a panel that is in sight. What was asked of one that is not does not wait until it
+		// is, when the user is doing something else, and a renaming that the panel was in the middle of has been left,
+		// which the library does not say of a text field that is not laid out.
+		Frame.Requests.EntityToRename.reset();
+		CommitRenaming(Frame.Editor);
+	}
+}
+
+bool FOutlinerPanel::DrawWindow(FUiFrame& Frame)
+{
 	if (!Frame.Workspace.bShowOutliner)
 	{
-		return;
+		return false;
 	}
 
 	// The panel does not scroll sideways. The library gives a row the room of its whole name, also where the name is
@@ -65,13 +80,13 @@ void FOutlinerPanel::Draw(FUiFrame& Frame)
 	// leave the panel, and nothing more of the name would come into sight, as the row ends where its eye begins.
 	constexpr float Unchanged = -1.0f;
 	ImGui::SetNextWindowScroll(ImVec2(0.0f, Unchanged));
-	if (FUiPanel::Begin(Frame, Title, Frame.Workspace.bShowOutliner))
+	const bool bIsInSight = FUiPanel::Begin(Frame, Title, Frame.Workspace.bShowOutliner);
+	if (bIsInSight)
 	{
 		ImGui::SetNextItemWidth(-1.0f);
 		ImGui::InputTextWithHint("##Search", "Search", &SearchText);
 		Frame.Items.NameLastItem("Outliner/Search");
 
-		Pending = FPending();
 		BeginRenaming(Frame);
 
 		const WScene& Scene = Frame.Editor.GetScene();
@@ -98,27 +113,59 @@ void FOutlinerPanel::Draw(FUiFrame& Frame)
 		CarryOut(Frame);
 	}
 	ImGui::End();
+	return bIsInSight;
 }
 
 void FOutlinerPanel::BeginRenaming(FUiFrame& Frame)
 {
-	const WScene& Scene = Frame.Editor.GetScene();
-	if (Frame.Requests.EntityToRename.has_value())
-	{
-		if (const WEntity* const Entity = Scene.FindEntityById(*Frame.Requests.EntityToRename))
-		{
-			RenamedEntityId = Entity->GetId();
-			RenameText = Entity->GetName();
-			bFocusRenameField = true;
-		}
-		Frame.Requests.EntityToRename.reset();
-	}
-
-	// An undo, or an agent, can take the entity away while its name is being typed.
-	if (RenamedEntityId.has_value() && Scene.FindEntityById(*RenamedEntityId) == nullptr)
+	// The library gives the text field the keyboard in the frame after the one in which it was asked to, as the
+	// renaming began, and wherever the keyboard is by then: it would take it back from a window that has to be answered
+	// and opened since, so that what is typed for that window became the name. And the field is from then on the item
+	// that the library holds: a button of the mouse that went down in that frame would lose its click to the field,
+	// where it went down on something that is laid out before the field, or not be taken at all, where on something
+	// after it. So a renaming that has lost the keyboard by then, or in whose frame a button of the mouse is down, is
+	// given up before its field is laid out: the row is a row, and a press is taken where it lands. No button was down
+	// when the renaming began, so one that is down went down in this frame, and nothing was typed into the field yet.
+	const bool bIsKeyboardDueNow = bIsKeyboardDue;
+	bIsKeyboardDue = false;
+	if (bIsKeyboardDueNow && (!ImGui::IsWindowFocused() || ImGui::IsAnyMouseDown()))
 	{
 		RenamedEntityId.reset();
 	}
+
+	// What was asked does not wait, whatever keeps it from being done in this frame.
+	const std::optional<int64> RequestedEntityId = Frame.Requests.EntityToRename;
+	Frame.Requests.EntityToRename.reset();
+	if (!RequestedEntityId.has_value())
+	{
+		return;
+	}
+
+	// A window that has to be answered is answered first: no name is typed below it, and asking for the keyboard would
+	// make this panel the window that has it at once. Nor is a name typed while a button of the mouse is down: the
+	// field would take the keyboard from what the button holds, a drag of the gizmo or a flight of the camera, which
+	// would end there, or from what the button went down on in this frame, whose click would be lost. And the entity
+	// whose name is being typed is being renamed already: what was typed for it stays as it is.
+	const bool bIsAnswerAwaited = ImGui::GetTopMostPopupModal() != nullptr;
+	const bool bIsBeingRenamed = RenamedEntityId == RequestedEntityId;
+	if (bIsAnswerAwaited || ImGui::IsAnyMouseDown() || bIsBeingRenamed)
+	{
+		return;
+	}
+	const WEntity* const Entity = Frame.Editor.GetScene().FindEntityById(*RequestedEntityId);
+	if (Entity == nullptr)
+	{
+		return;
+	}
+
+	// A name that is being typed for another entity is given to that one first, as going elsewhere gives it. Giving it
+	// is a command, after which nothing of the scene is used that was found before: the name to begin with is read
+	// first.
+	std::string Name = Entity->GetName();
+	CommitRenaming(Frame.Editor);
+	RenamedEntityId = RequestedEntityId;
+	RenameText = std::move(Name);
+	bFocusRenameField = true;
 }
 
 void FOutlinerPanel::DrawTree(FUiFrame& Frame, const WEntity& Entity)
@@ -250,7 +297,7 @@ bool FOutlinerPanel::DrawRow(FUiFrame& Frame, const WEntity& Entity, bool bHasCh
 
 	if (bIsBeingRenamed)
 	{
-		DrawRenameField(Frame, bHasEye ? RowRight - EyeLeft + ImGui::GetStyle().ItemSpacing.x : 0.0f);
+		DrawRenameField(Frame, EntityId, bHasEye ? RowRight - EyeLeft + ImGui::GetStyle().ItemSpacing.x : 0.0f);
 	}
 	if (bHasEye)
 	{
@@ -313,17 +360,26 @@ void FOutlinerPanel::DrawRowMenu(FUiFrame& Frame, const WEntity& Entity)
 	}
 }
 
-void FOutlinerPanel::DrawRenameField(FUiFrame& Frame, float RightMargin)
+void FOutlinerPanel::DrawRenameField(FUiFrame& Frame, int64 EntityId, float RightMargin)
 {
+	Pending.bIsRenameFieldLaidOut = true;
 	ImGui::SameLine();
 	if (bFocusRenameField)
 	{
+		// The field that is laid out next has the keyboard from the next frame on, if the panel still has it then and
+		// no button of the mouse is down.
 		ImGui::SetKeyboardFocusHere();
 		bFocusRenameField = false;
+		bIsKeyboardDue = true;
 	}
 	ImGui::SetNextItemWidth(-std::max(RightMargin, 1.0f));
+	// The library knows a field by the names around it, which the rows that have no rows below them share, and holds
+	// what is being typed under that. In the scope of its entity, the field of one renaming is not the field of the
+	// one before it, whose text the library would otherwise go on writing into this one.
+	ImGui::PushID(reinterpret_cast<const void*>(static_cast<std::intptr_t>(EntityId)));
 	const bool bWasEntered = ImGui::InputText(
 		"##Rename", &RenameText, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+	ImGui::PopID();
 	Frame.Items.NameLastItem("Outliner/Rename");
 
 	// Enter gives the entity the name, and so does going elsewhere; Escape leaves it as it was.
@@ -412,14 +468,12 @@ void FOutlinerPanel::CarryOut(FUiFrame& Frame)
 		}
 	}
 
-	if (Pending.bCommitRename && RenamedEntityId.has_value())
+	// A renaming goes on only while its text field is laid out, which it is with the row of its entity. Where that row
+	// is below a row that is closed, or left out by what is searched for, the renaming has been left, which the library
+	// does not say of a field that is not laid out.
+	if (Pending.bCommitRename || !Pending.bIsRenameFieldLaidOut)
 	{
-		const WEntity* const Entity = Editor.GetScene().FindEntityById(*RenamedEntityId);
-		if (Entity != nullptr && Entity->GetName() != RenameText)
-		{
-			FUiCommands::RenameEntity(Editor, *RenamedEntityId, RenameText);
-		}
-		RenamedEntityId.reset();
+		CommitRenaming(Editor);
 	}
 
 	if (Pending.bCreateEntity)
@@ -442,4 +496,20 @@ void FOutlinerPanel::CarryOut(FUiFrame& Frame)
 	{
 		FUiCommands::ToggleHidden(Editor, *Pending.EyeClickedEntityId);
 	}
+}
+
+void FOutlinerPanel::CommitRenaming(FEditor& Editor)
+{
+	if (!RenamedEntityId.has_value())
+	{
+		return;
+	}
+
+	// A name that is confirmed as it was changes nothing, and is no step of the history.
+	const WEntity* const Entity = Editor.GetScene().FindEntityById(*RenamedEntityId);
+	if (Entity != nullptr && Entity->GetName() != RenameText)
+	{
+		FUiCommands::RenameEntity(Editor, *RenamedEntityId, RenameText);
+	}
+	RenamedEntityId.reset();
 }
