@@ -537,15 +537,13 @@ TEST_SUITE("FOutlinerPanel renaming")
 		const FVector2D OnBar(Search.GetCenter().x, static_cast<double>(Search.Top - Search.GetHeight()));
 		DoubleClickAt(Test, OnBar);
 		REQUIRE_FALSE(Test.HasItem("Outliner/Search"));
-		Test.Editor.SetSelection({Player});
-		Test.DrawFrames(3);
+		REQUIRE(Test.Editor.GetSelection() == std::vector<int64>{Player});
 
 		Test.PressKey(EKey::F2);
 		DoubleClickAt(Test, OnBar);
-		Test.Editor.SetSelection({Player});
-		Test.DrawFrames(3);
 
 		REQUIRE(Test.HasItem(Row(Player)));
+		REQUIRE(Test.Editor.GetSelection() == std::vector<int64>{Player});
 		CHECK_FALSE(Test.HasItem("Outliner/Rename"));
 		Test.PressKey(EKey::F2);
 		CHECK(Test.HasItem("Outliner/Rename"));

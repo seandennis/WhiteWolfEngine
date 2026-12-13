@@ -53,6 +53,20 @@ namespace
 
 	/** How wide the tooltip that shows a name whole is at most, in heights of a letter. */
 	constexpr float TooltipWidth = 40.0f;
+
+	/**
+	 * Returns true if the mouse is over the room of the window being laid out in which what it holds is laid out and
+	 * seen: where the rows of the outliner are. The library takes all of a window to be under the mouse, also the bar
+	 * along its top and the line around it, and of what is no part of that room only the buttons on the bar, the bars
+	 * that the window is scrolled by and the edges and corners that it is sized by are items too. So the bar of a panel
+	 * that floats is under the mouse as the window, and as no item.
+	 */
+	bool IsMouseOverContent()
+	{
+		// The library cuts what is laid out in the window to this room, and takes none of it to be under the mouse
+		// outside it.
+		return ImGui::GetCurrentWindowRead()->InnerClipRect.Contains(ImGui::GetIO().MousePos);
+	}
 }
 
 void FOutlinerPanel::Draw(FUiFrame& Frame)
@@ -430,8 +444,19 @@ void FOutlinerPanel::DrawEmptySpace(FUiFrame& Frame)
 	Frame.Items.NameLastItem("Outliner/Empty");
 	AcceptDroppedEntities(Frame, std::nullopt);
 
-	if (ImGui::BeginPopupContextWindow(
-			"##EmptySpaceMenu", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
+	// A right click beside the rows opens the menu, and so does the key that opens menus. The library would take a
+	// right click on the bar of the panel, where the panel floats, for one beside the rows too, and open the menu
+	// there, or open it there again where it is open. So in a frame in which the right button comes up over the panel,
+	// as the library asks that, but not over the room of its rows, the menu is laid out if it is open, and is not
+	// opened. Where the button comes up over another window, the library opens nothing for it, and the key opens the
+	// menu in that frame too.
+	constexpr const char* MenuName = "##EmptySpaceMenu";
+	constexpr ImGuiPopupFlags MenuFlags = ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems;
+	const bool bIsReleasedOffRows = ImGui::IsMouseReleased(ImGuiMouseButton_Right) &&
+		ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup) && !IsMouseOverContent();
+	const bool bIsMenuOpen =
+		bIsReleasedOffRows ? ImGui::BeginPopup(MenuName) : ImGui::BeginPopupContextWindow(MenuName, MenuFlags);
+	if (bIsMenuOpen)
 	{
 		if (MenuEntry(Frame, "Create Entity"))
 		{
@@ -459,9 +484,10 @@ void FOutlinerPanel::CarryOut(FUiFrame& Frame)
 	}
 	else
 	{
-		// A click on the empty part of the list selects nothing.
-		const bool bClickedEmptySpace =
-			ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+		// A click on the empty part of the list selects nothing. A press on the bar of the panel, where it floats, is
+		// none: it drags the panel, or folds it up or unfolds it, and the bar is no item but no part of the list.
+		const bool bClickedEmptySpace = ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered() &&
+			IsMouseOverContent() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
 		if (bClickedEmptySpace && !Editor.GetSelection().empty())
 		{
 			FUiCommands::SetSelection(Editor, {});
