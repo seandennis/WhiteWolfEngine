@@ -5,6 +5,7 @@
 #include "Ui/UiRectangle.h"
 
 #include <format>
+#include <string>
 
 bool FUiPanel::Begin(FUiFrame& Frame, const char* Title, bool& bIsOpen, ImGuiWindowFlags Flags)
 {
@@ -25,7 +26,23 @@ bool FUiPanel::Begin(FUiFrame& Frame, const char* Title, bool& bIsOpen, ImGuiWin
 		Tab.Top = TabMin.y;
 		Tab.Right = TabMax.x;
 		Tab.Bottom = TabMax.y;
-		Frame.Items.Add(std::format("Tab/{}", Title), Tab);
+		const std::string TabName = std::format("Tab/{}", Title);
+		Frame.Items.Add(TabName, Tab);
+
+		// The button that closes the panel is where the library lays it out: a square as high as the letters at the end
+		// of the tab, the padding of a frame in from the tab's right and top edges. The library shows it on the chosen
+		// tab, and on another once the mouse is on that tab, and it has no way to ask where. The library would keep the
+		// square inside a tab that is narrower than the square with its padding, but no tab is: a tab has room for its
+		// name, its button and a padding on each side, and is shrunk no narrower than the style allows
+		// (TabMinWidthShrink).
+		const ImGuiStyle& Style = ImGui::GetStyle();
+		const float ButtonSize = ImGui::GetFontSize();
+		FUiRectangle Close;
+		Close.Left = TabMax.x - Style.FramePadding.x - ButtonSize;
+		Close.Top = TabMin.y + Style.FramePadding.y;
+		Close.Right = Close.Left + ButtonSize;
+		Close.Bottom = Close.Top + ButtonSize;
+		Frame.Items.Add(TabName + "/Close", Close);
 	}
 	return bIsVisible;
 }

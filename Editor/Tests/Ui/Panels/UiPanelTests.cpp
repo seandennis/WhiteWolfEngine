@@ -2,6 +2,9 @@
 #include "Commands/CommandResult.h"
 #include "Editor.h"
 #include "Json/JsonValue.h"
+#include "Math/Color.h"
+#include "Math/Vector.h"
+#include "Rendering/Image.h"
 #include "Scene/SceneSerializer.h"
 #include "TestEditorObjects.h"
 #include "Ui/TestEditorUi.h"
@@ -11,6 +14,7 @@
 
 #include <ostream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -26,6 +30,41 @@ namespace
 		{"Tab/Output Log", "OutputLog/Verbosity"},
 		{"Tab/Content Browser", "ContentBrowser/Tiles"},
 	};
+
+	/**
+	 * How far from an edge of a square the pixels are read that tell inside from outside: more than half a pixel, so
+	 * that how the edge falls on the pixels does not matter, and less than the padding around the button on a tab.
+	 */
+	constexpr double EdgeDistance = 1.5;
+
+	/**
+	 * Checks that the button on a tab that closes its panel is named as the square that Dear ImGui fills when the mouse
+	 * is on the button, which is as wide and as high as the letters: the pixels just inside each of its edges have the
+	 * colour of a button under the mouse, and those just outside have not. The cross in the middle of the button
+	 * reaches none of them.
+	 */
+	void CheckFilledUnderMouse(FEditorUiTest& Test, std::string_view CloseName)
+	{
+		const FUiRectangle Close = Test.RequireItem(CloseName);
+		Test.MoveMouse(Close.GetCenter());
+		Test.DrawFrames(2);
+		REQUIRE(Test.RequireItem(CloseName) == Close);
+
+		const FImage Picture = Test.ReadPicture();
+		const auto PixelAt = [&Picture](double X, double Y)
+		{
+			return Picture.GetPixel(static_cast<int32>(X), static_cast<int32>(Y));
+		};
+		const FVector2D Middle = Close.GetCenter();
+		const FColor Filled = PixelAt(Close.Left + EdgeDistance, Middle.y);
+		CHECK(PixelAt(Close.Right - EdgeDistance, Middle.y) == Filled);
+		CHECK(PixelAt(Middle.x, Close.Top + EdgeDistance) == Filled);
+		CHECK(PixelAt(Middle.x, Close.Bottom - EdgeDistance) == Filled);
+		CHECK(PixelAt(Close.Left - EdgeDistance, Middle.y) != Filled);
+		CHECK(PixelAt(Close.Right + EdgeDistance, Middle.y) != Filled);
+		CHECK(PixelAt(Middle.x, Close.Top - EdgeDistance) != Filled);
+		CHECK(PixelAt(Middle.x, Close.Bottom + EdgeDistance) != Filled);
+	}
 }
 
 TEST_SUITE("FUiPanel")
@@ -102,5 +141,48 @@ TEST_SUITE("FUiPanel")
 		}
 		// Letters are drawn anew for their size and not stretched, so twice is not exact to the pixel.
 		CHECK(Test.RequireItem("Tab/Outliner").GetHeight() == doctest::Approx(2.0f * HeightBefore).epsilon(0.1));
+	}
+
+	TEST_CASE("The button on the tab of a panel closes the panel, which the Window menu opens again")
+	{
+		FEditorUiTest Test;
+		// The Content Browser is in front of the Output Log, with which it shares its place.
+		REQUIRE(Test.HasItem("ContentBrowser/Tiles"));
+		REQUIRE_FALSE(Test.HasItem("OutputLog/Verbosity"));
+
+		Test.Click("Tab/Content Browser/Close");
+
+		CHECK_FALSE(Test.HasItem("Tab/Content Browser"));
+		CHECK_FALSE(Test.HasItem("Tab/Content Browser/Close"));
+		CHECK_FALSE(Test.HasItem("ContentBrowser/Tiles"));
+		CHECK(Test.HasItem("OutputLog/Verbosity"));
+		// The Window menu opens the panel only if the button closed it: for an open panel, its entry closes it.
+		Test.Click("Menu/Window");
+		Test.Click("Menu/Window/Content Browser");
+		CHECK(Test.HasItem("Tab/Content Browser"));
+		CHECK(Test.HasItem("ContentBrowser/Tiles"));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("The button that closes a panel lies at the end of its tab, inside it")
+	{
+		FEditorUiTest Test;
+		const FUiRectangle Tab = Test.RequireItem("Tab/Viewport");
+		const FUiRectangle Close = Test.RequireItem("Tab/Viewport/Close");
+
+		CHECK(Close.GetWidth() > 0.0f);
+		CHECK(Close.GetWidth() == Close.GetHeight());
+		CHECK(Close.Left > Tab.Left);
+		CHECK(Close.Right < Tab.Right);
+		CHECK(Close.Top > Tab.Top);
+		CHECK(Close.Bottom < Tab.Bottom);
+		CheckFilledUnderMouse(Test, "Tab/Viewport/Close");
+
+		// It grows with the letters.
+		Test.Ui->SetScale(2.0f);
+		Test.DrawFrames(3);
+		const FUiRectangle Larger = Test.RequireItem("Tab/Viewport/Close");
+		CHECK(Larger.GetWidth() == doctest::Approx(2.0f * Close.GetWidth()).epsilon(0.1));
+		CheckFilledUnderMouse(Test, "Tab/Viewport/Close");
 	}
 }
