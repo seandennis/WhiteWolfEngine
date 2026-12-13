@@ -380,6 +380,30 @@ TEST_SUITE("FOutlinerPanel renaming")
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
+	TEST_CASE("Escape leaves the entity the name that a command gave it while its name was being typed")
+	{
+		FEditorUiTest Test;
+		const int64 Player = CreateSelectedEntity(Test, "Player");
+		Test.PressKey(EKey::F2);
+		REQUIRE(Test.HasItem("Outliner/Rename"));
+		Test.Type("Hero");
+
+		// An agent renames the entity while its name is typed in the outliner.
+		RunCommand(Test, "Entity.Rename", std::format(R"({{"Entity": {}, "Name": "Boss"}})", Player));
+		Test.DrawFrames(3);
+		REQUIRE(Test.HasItem("Outliner/Rename"));
+		const std::vector<std::string> Steps = Test.Editor.GetHistory().GetUndoStepNames();
+
+		// The library puts back in the field what it held when it was given the keyboard, the name before the agent's.
+		// Escape gives none of it: the entity keeps the name that it has.
+		Test.PressKey(EKey::Escape);
+
+		CHECK_FALSE(Test.HasItem("Outliner/Rename"));
+		CHECK(Test.Editor.GetScene().FindEntityById(Player)->GetName() == "Boss");
+		CHECK(Test.Editor.GetHistory().GetUndoStepNames() == Steps);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
 	TEST_CASE("A renaming that a menu asked for begins nothing if the entity is gone by the next frame")
 	{
 		FEditorUiTest Test;
