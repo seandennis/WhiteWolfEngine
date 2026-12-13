@@ -27,11 +27,13 @@ class WAssetPackage;
  * comes back from another program that may have changed the files. Never in every frame: a large project takes a
  * while to read.
  *
- * The package of a file of several assets that a view shows opened is held in the root set while a view asks for it
- * and the package is loaded (HoldPackage): the pictures of its assets are drawn one after another, and would have the
- * file read again for each if it were let go. It is held as the file is: once another program has written the file,
- * the package that was read before is let go of, and the file is looked into again when that package is gone, or when
- * it is opened again after no view showed it. Nothing else of the content is held, and no asset by itself.
+ * The package of a file is held in the root set while something asks for it and the package is loaded (HoldPackage):
+ * a view asks for the file of several assets that it shows opened, whose assets have their pictures drawn one after
+ * another and would have the file read again for each if it were let go, and the tab of an asset asks for the file of
+ * its asset (FAssetEditors), which would be read again whenever the asset is collected. A file is held as it is: once
+ * another program has written it, the package that was read before is let go of, and the file is looked into again
+ * when that package is gone, or when it is opened again after nothing showed it. Nothing else of the content is held,
+ * and no asset by itself.
  */
 class FUiContent
 {
@@ -45,8 +47,8 @@ public:
 	FUiContent& operator=(const FUiContent&) = delete;
 
 	/**
-	 * Lets go of the packages that no view asked to hold in the frame that ended, and forgets what was looked into of a
-	 * file that another program wrote since, once the package that was read before is gone or no view shows the file.
+	 * Lets go of the packages that nothing asked to hold in the frame that ended, and forgets what was looked into of a
+	 * file that another program wrote since, once the package that was read before is gone or nothing shows the file.
 	 * Call it at the start of every frame.
 	 */
 	void BeginFrame();
@@ -109,20 +111,26 @@ public:
 	const FContentIndex::FFile* FindFile(std::string_view Path) const;
 
 	/**
-	 * Holds the package of a file of several assets in the root set for this frame and the next, if it is loaded: call
-	 * it in every frame in which a view shows the file opened and could look into it (OpenFile). It loads nothing:
-	 * looking into the file loads it, and so does drawing the picture of one of its assets, earlier in the frame.
+	 * Holds the package of a file in the root set for this frame and the next, if it is loaded: call it in every frame
+	 * in which a view shows the file opened and could look into it (OpenFile), or the tab of an asset shows an asset
+	 * of the file. It loads nothing: looking into the file loads it, and so does drawing the picture of one of its
+	 * assets or loading one for its tab, earlier in the frame.
 	 *
 	 * What is held is the package that the asset manager has of the file, and only while it is the file as the
-	 * content was last read (WAssetPackage::GetFileStamp). A package that was read before another program wrote the
-	 * file is not held: a collection is asked for, and once the package is gone, which it is unless something else
-	 * uses it, the file is looked into again as it is now, and the views gather their tiles anew (GetReadCount). If
-	 * no view shows the file before then, what was looked into is forgotten at once, and the file is looked into
-	 * again when it is opened next.
+	 * content was last read (WAssetPackage::GetFileStamp), or as the file is now if a command has written a file
+	 * since: a material that the editor has just saved is its file as it is (FAssetManager::NoteFileWritten), which the
+	 * content says only once it is read again. A package that was read before another program wrote the file is not
+	 * held: a collection is asked for, and once the package is gone, which it is unless something else uses it, the
+	 * file is looked into again as it is now, and the views gather their tiles anew (GetReadCount). If nothing shows
+	 * the file before then, what was looked into is forgotten at once, and the file is looked into again when it is
+	 * opened next.
 	 *
-	 * @param File A file of the content, relative to the content directory; there has to be a project.
+	 * @param Editor The editor, whose revision of the content says whether a command has written a file since the
+	 * content was read.
+	 * @param File A file of the content, relative to the content directory, for which there has to be a project, or a
+	 * file that the engine has built in, which is no file that anything writes.
 	 */
-	void HoldPackage(const std::string& File);
+	void HoldPackage(const FEditor& Editor, const std::string& File);
 
 	/**
 	 * Returns what a file of several assets holds: a model, or a file that the engine has built in. It is looked into
@@ -148,7 +156,7 @@ private:
 	/** The files of several assets that have been looked into since the content was read, by their names. */
 	std::map<std::string, FOpenedFile, std::less<>> OpenedFiles;
 
-	/** A file whose package a view asks to hold. */
+	/** A file whose package something asks to hold. */
 	struct FHeldPackage
 	{
 		/** The package of the file as it is, which this has put into the root set; null while there is none. */
@@ -161,10 +169,13 @@ private:
 		TWeakObjectPtr<WAssetPackage> Outdated;
 		bool bHasOutdated = false;
 
-		/** The file as it was when the content was last read, or when a view first asked to hold it. */
+		/**
+		 * The file as it was when the content was last read, when something first asked to hold it, or when it was
+		 * asked for after a command had written a file and before the content was read again.
+		 */
 		FFileStamp FileStamp{};
 
-		/** True if a view asked to hold the package since the frame began. */
+		/** True if something asked to hold the package since the frame began. */
 		bool bIsAsked = true;
 	};
 

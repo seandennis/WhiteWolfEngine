@@ -322,10 +322,17 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 				SaveSceneDialog.Open(Frame.Editor);
 			}
 			// What another part of the user interface asked for, such as the toolbar's button, is done here too.
+			// Ctrl+S saves the asset that the Save of its tab asked for with the rest, so that its file is not written
+			// twice. Nothing is saved while a game plays (D-083): the tab's button cannot be pressed then, and a
+			// request from the frame before a game began is dropped.
 			const bool bWantsSave = IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_S) || Frame.Requests.bSave;
 			if (bWantsSave && !bIsPlaying)
 			{
 				Save(Frame);
+			}
+			else if (Frame.Requests.AssetToSave.has_value() && !bIsPlaying)
+			{
+				SaveAsset(Frame, *Frame.Requests.AssetToSave);
 			}
 			// A text field that is being typed into keeps the keys that it has a meaning for: Ctrl+Z and Ctrl+Y for
 			// what was typed, Ctrl+C and Ctrl+V for its text, and Delete. They are what is pressed straight after a
@@ -423,6 +430,7 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 	Frame.Requests.bNewProject = false;
 	Frame.Requests.PlayAction.reset();
 	Frame.Requests.SceneToOpen.reset();
+	Frame.Requests.AssetToSave.reset();
 	Frame.Requests.ImportFolder.reset();
 	Frame.Requests.NewFolderParent.reset();
 	Frame.Requests.NewMaterialFolder.reset();
@@ -431,8 +439,9 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 	OpenProjectDialog.Draw(Frame);
 	NewProjectDialog.Draw(Frame);
 	// The scene is saved once the user has read what could not be: one window to answer at a time, and a material
-	// that cannot be written does not keep the scene from being saved.
-	if (NotSavedDialog.Draw(Frame))
+	// that cannot be written does not keep the scene from being saved. The window that the Save of an asset's tab
+	// opened leads to nothing more: that Save is of the asset alone.
+	if (NotSavedDialog.Draw(Frame) && bSavesSceneAfterNotSaved)
 	{
 		SaveScene(Frame);
 	}
@@ -459,10 +468,21 @@ void FMainMenuBar::Save(FUiFrame& Frame)
 	// What could not be written must not look saved: the user is told at once, and the scene is saved after that.
 	if (!Problems.empty())
 	{
+		bSavesSceneAfterNotSaved = true;
 		NotSavedDialog.Open(std::move(Problems));
 		return;
 	}
 	SaveScene(Frame);
+}
+
+void FMainMenuBar::SaveAsset(FUiFrame& Frame, const std::string& AssetPath)
+{
+	const FCommandResult Result = FUiCommands::SaveAsset(Frame.Editor, AssetPath);
+	if (!Result.HasSucceeded())
+	{
+		bSavesSceneAfterNotSaved = false;
+		NotSavedDialog.Open({Result.GetError()});
+	}
 }
 
 void FMainMenuBar::SaveScene(FUiFrame& Frame)

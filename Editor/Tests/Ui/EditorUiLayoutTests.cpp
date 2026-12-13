@@ -8,6 +8,7 @@
 #include "Settings/TestEditorSettings.h"
 #include "TestSupport/ScopedTempDirectory.h"
 #include "Ui/EditorUi.h"
+#include "Ui/Panels/TestContentBrowser.h"
 #include "Ui/TestEditorUi.h"
 #include "Ui/UiLayoutText.h"
 #include "Ui/UiRectangle.h"
@@ -19,6 +20,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <format>
+#include <initializer_list>
 #include <optional>
 #include <ostream>
 #include <string>
@@ -223,6 +225,49 @@ namespace
 		REQUIRE(PartStart != std::string_view::npos);
 		REQUIRE(Settings->find("\n[", PartStart) == std::string_view::npos);
 		return FUiLayoutText::Seal(std::string(Settings->substr(0, PartStart)) + std::string(Part));
+	}
+
+	/** The editor of the cube that the engine has built in, which needs no project: its tab, and what the tab shows. */
+	constexpr std::string_view CubeTab = "Tab/Engine/Shapes#Cube";
+	constexpr std::string_view CubeEditor = "AssetEditor/Engine/Shapes#Cube";
+
+	/**
+	 * How far to the right of the middle of a place a tab is let go of to be docked in the right half of the place: on
+	 * the mark that the library shows there for it, at any size of the place.
+	 */
+	constexpr double RightHalfOffset = 43.0;
+
+	/**
+	 * Opens the editor of the cube in its tab, which is then in front of the viewport, and draws the frames after the
+	 * double click in which the new tab is given its whole width.
+	 */
+	void OpenCubeEditor(FEditorUiTest& Test)
+	{
+		constexpr int32 NewTabFrameCount = 2;
+		ShowShapes(Test);
+		Test.DoubleClick("ContentBrowser/Tile/Engine/Shapes#Cube");
+		Test.DrawFrames(NewTabFrameCount);
+		REQUIRE(Test.HasItem(CubeEditor));
+	}
+
+	/** Returns how many places for docked windows the layout that the editor of a test remembers has. */
+	int32 CountRememberedDockNodes(const FEditorUiTest& Test)
+	{
+		std::string Error;
+		const std::optional<std::string_view> Settings = FUiLayoutText::Open(GetRememberedLayout(Test), Error);
+		INFO("Error: ", Error);
+		REQUIRE(Settings.has_value());
+		// The library writes a line for each, which begins with what it is: the space that the panels are docked in, or
+		// a place in it.
+		int32 Count = 0;
+		for (const std::string_view Kind : {"DockSpace ", "DockNode "})
+		{
+			for (std::size_t At = Settings->find(Kind); At != std::string_view::npos; At = Settings->find(Kind, At + 1))
+			{
+				++Count;
+			}
+		}
+		return Count;
 	}
 }
 
@@ -964,6 +1009,138 @@ TEST_SUITE("FEditorUi layout")
 		Test.Target = CreateTestTarget(*Test.Device, FEditorUiTest::DefaultWidth, FEditorUiTest::DefaultHeight);
 		CreateUi(Test);
 		Test.DrawFrames(FirstFrameCount);
+		CHECK(DescribeLayout(Test) == Left);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("The tab of an asset is no part of a layout: none is there at the next start, nor a place of one")
+	{
+		FEditorUiTest Test;
+		const std::string Default = DescribeLayout(Test);
+		OpenCubeEditor(Test);
+		REQUIRE_FALSE(Test.HasItem("Viewport"));
+
+		RestartUi(Test);
+
+		// The layout that the user interface left has the windows of the panels and none of the tab, which Dear ImGui
+		// would write under the part of its name after "###".
+		std::string Error;
+		const std::optional<std::string_view> Settings = FUiLayoutText::Open(GetRememberedLayout(Test), Error);
+		INFO("Error: ", Error);
+		REQUIRE(Settings.has_value());
+		REQUIRE(Settings->find("[Window][Viewport]") != std::string_view::npos);
+		CHECK(Settings->find("[Window][AssetEditor/") == std::string_view::npos);
+		// The viewport, which the tab was in front of, is shown, as it is in the default layout.
+		CHECK_FALSE(Test.HasItem(CubeTab));
+		CHECK_FALSE(Test.HasItem(CubeEditor));
+		CHECK(DescribeLayout(Test) == Default);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("The place that the tab of an asset was dragged to beside a panel is gone with the tab at the next start")
+	{
+		FEditorUiTest Test;
+		const std::string Default = DescribeLayout(Test);
+		RestartUi(Test);
+		REQUIRE(DescribeLayout(Test) == Default);
+		const int32 DefaultNodeCount = CountRememberedDockNodes(Test);
+
+		// The tab is let go of on the right half of the place that it shares with the viewport, which the two then
+		// have a half of each.
+		OpenCubeEditor(Test);
+		const FUiRectangle Shared = Test.RequireItem(CubeEditor);
+		Test.DragBetween(Test.RequireItem(CubeTab).GetCenter(), Shared.GetCenter() + FVector2D(RightHalfOffset, 0.0));
+		REQUIRE(Test.HasItem("Viewport"));
+		REQUIRE(Test.RequireItem(CubeEditor).Left >= Test.RequireItem("Viewport").Right);
+
+		// The layout that the user interface leaves has the two places, and the next one takes it without the one that
+		// no panel is in.
+		RestartUi(Test);
+		CHECK(CountRememberedDockNodes(Test) == DefaultNodeCount + 2);
+		CHECK_FALSE(Test.HasItem(CubeTab));
+		CHECK(DescribeLayout(Test) == Default);
+
+		// What that one leaves has no more places than the default layout: none is kept from one start to the next.
+		RestartUi(Test);
+		CHECK(CountRememberedDockNodes(Test) == DefaultNodeCount);
+		CHECK(DescribeLayout(Test) == Default);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A row of tabs keeps its panel in front when the place of an asset's tab beside it goes")
+	{
+		FEditorUiTest Test;
+		OpenCubeEditor(Test);
+		// The tab is let go of in the middle of the row below the viewport, which makes it a tab of that row, and then
+		// on the right half of the row, which the log and the Content Browser then have the left half of.
+		const FUiRectangle Viewport = Test.RequireItem(CubeEditor);
+		const double RowTop = Test.RequireItem("Tab/Content Browser").Top;
+		const double RowBottom = Test.RequireItem("StatusBar").Top;
+		Test.DragBetween(
+			Test.RequireItem(CubeTab).GetCenter(), FVector2D(Viewport.GetCenter().x, (RowTop + RowBottom) * 0.5));
+		REQUIRE(Test.RequireItem(CubeTab).Top == static_cast<float>(RowTop));
+		const FUiRectangle Row = Test.RequireItem(CubeEditor);
+		Test.DragBetween(Test.RequireItem(CubeTab).GetCenter(), Row.GetCenter() + FVector2D(RightHalfOffset, 0.0));
+		REQUIRE(Test.HasItem("Tab/Content Browser"));
+		REQUIRE(Test.RequireItem(CubeEditor).Left >= Test.RequireItem("Tab/Content Browser").Right);
+
+		// The log is brought in front of the Content Browser, which the row showed when the tab left it.
+		Test.Click("Tab/Output Log");
+		REQUIRE(Test.HasItem("OutputLog/Verbosity"));
+		REQUIRE_FALSE(Test.HasItem("ContentBrowser/Tree"));
+
+		RestartUi(Test);
+
+		CHECK_FALSE(Test.HasItem(CubeTab));
+		CHECK(Test.HasItem("OutputLog/Verbosity"));
+		CHECK_FALSE(Test.HasItem("ContentBrowser/Tree"));
+		// The row has the whole of its room again.
+		CHECK(Test.RequireItem("OutputLog/Messages").Right > Row.GetCenter().x + RightHalfOffset);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A row whose tab in front was an asset's shows one of its panels at the next start")
+	{
+		FEditorUiTest Test;
+		OpenCubeEditor(Test);
+		// The tab is let go of in the middle of the row below the viewport, which makes it a tab of that row, in front.
+		const FUiRectangle Viewport = Test.RequireItem(CubeEditor);
+		const double RowTop = Test.RequireItem("Tab/Content Browser").Top;
+		const double RowBottom = Test.RequireItem("StatusBar").Top;
+		Test.DragBetween(
+			Test.RequireItem(CubeTab).GetCenter(), FVector2D(Viewport.GetCenter().x, (RowTop + RowBottom) * 0.5));
+		REQUIRE(Test.RequireItem(CubeTab).Top == static_cast<float>(RowTop));
+		REQUIRE_FALSE(Test.HasItem("ContentBrowser/Tree"));
+		REQUIRE_FALSE(Test.HasItem("OutputLog/Verbosity"));
+		// The editor is given the layout with the tab in front of the row.
+		DrawFrameOf(Test, FEditorUi::LayoutSaveSeconds + 1.0);
+
+		RestartUi(Test);
+
+		// Which of the two panels is in front is the library's choice; the row shows one of them, and both are there.
+		CHECK_FALSE(Test.HasItem(CubeTab));
+		CHECK(Test.HasItem("Tab/Content Browser"));
+		CHECK(Test.HasItem("Tab/Output Log"));
+		CHECK(Test.HasItem("ContentBrowser/Tree") != Test.HasItem("OutputLog/Verbosity"));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("The middle of the panels keeps its place at the next start when the viewport was dragged out of it")
+	{
+		FEditorUiTest Test;
+		// The viewport's tab is let go of in the middle of the row below it: the place that it leaves is the middle of
+		// the space that the panels are docked in, which Dear ImGui keeps with nothing in it.
+		const FUiRectangle Viewport = Test.RequireItem("Viewport");
+		const double RowTop = Test.RequireItem("Tab/Content Browser").Top;
+		const double RowBottom = Test.RequireItem("StatusBar").Top;
+		Test.DragBetween(Test.RequireItem("Tab/Viewport").GetCenter(),
+			FVector2D(Viewport.GetCenter().x, (RowTop + RowBottom) * 0.5));
+		REQUIRE(Test.RequireItem("Tab/Viewport").Top == static_cast<float>(RowTop));
+		const std::string Left = DescribeLayout(Test);
+
+		RestartUi(Test);
+
+		// That place is no half that the tab of an asset left: the row below it does not take its room.
 		CHECK(DescribeLayout(Test) == Left);
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}

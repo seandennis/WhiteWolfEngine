@@ -44,6 +44,12 @@ struct FUiFrame
 	/** The pictures that the tiles of the Content Browser show, made one in each frame. */
 	FUiThumbnails& Thumbnails;
 
+	/**
+	 * The pictures of the tabs of assets (FAssetEditors), kept apart from those of the tiles, which are of another
+	 * size.
+	 */
+	FUiThumbnails& Previews;
+
 	/** How much of some of its work the user interface has done, which the parts that do that work count. */
 	FUiStatistics& Statistics;
 

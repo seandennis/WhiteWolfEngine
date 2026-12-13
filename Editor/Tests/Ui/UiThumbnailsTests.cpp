@@ -115,18 +115,24 @@ namespace
 		return Image.GetPixel(Image.GetWidth() / 2, Image.GetHeight() / 2);
 	}
 
-	/** Returns how many warnings say that a tile shows no picture. */
-	int32 CountPictureWarnings(const FScopedLogCapture& Capture)
+	/** Returns how many warnings begin with a text. */
+	int32 CountWarningsBeginningWith(const FScopedLogCapture& Capture, std::string_view Beginning)
 	{
 		int32 Count = 0;
 		for (const FLogMessage& Message : Capture.GetMessages())
 		{
-			if (Message.Verbosity == ELogVerbosity::Warning && Message.Text.starts_with("The tile of "))
+			if (Message.Verbosity == ELogVerbosity::Warning && Message.Text.starts_with(Beginning))
 			{
 				++Count;
 			}
 		}
 		return Count;
+	}
+
+	/** Returns how many warnings say that a tile shows no picture. */
+	int32 CountPictureWarnings(const FScopedLogCapture& Capture)
+	{
+		return CountWarningsBeginningWith(Capture, "The tile of ");
 	}
 
 	/** Gives a material of the project a base colour, as [R, G, B, A] in linear light. */
@@ -710,6 +716,22 @@ TEST_SUITE("FUiThumbnails")
 		CHECK(GetOnlyColor(*Made.Texture) == Blue);
 		CHECK(Made.Error.empty());
 		CHECK(CountPictureWarnings(Capture) == 1);
+	}
+
+	TEST_CASE("A picture that cannot be made is logged with the word for what shows it")
+	{
+		FAssetCommandTest Test;
+		const FScopedLogCapture Capture;
+		WriteBrokenPicture(Test, "Broken.png");
+		const FUiThumbnails::FRequest Request = MakeRequest(Test, "Broken.png");
+		FUiThumbnails Previews(FUiThumbnails::DefaultMaxKeptPixelCount, "editor");
+
+		RunFrame(Previews, Test.Editor, {Request});
+		const FUiThumbnails::FFound Failed = RunFrame(Previews, Test.Editor, {Request}).front();
+
+		CHECK_FALSE(Failed.Error.empty());
+		CHECK(CountWarningsBeginningWith(Capture, "The editor of \"Broken.png\" shows no picture. ") == 1);
+		CHECK(CountPictureWarnings(Capture) == 0);
 	}
 
 	TEST_CASE("A picture that was shown and then cannot be made shows nothing any longer, and says why")

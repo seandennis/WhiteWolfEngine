@@ -56,6 +56,21 @@ struct FUiRequests
 	std::optional<std::string> SceneToOpen;
 
 	/**
+	 * The asset whose editor the user asked for, as a double click on its tile in a view of the content does: its asset
+	 * path. The editors of assets (FAssetEditors) open it, or bring its tab in front, when they are next laid out,
+	 * which is in the next frame, unless another project has been opened or the default layout is loaded by then:
+	 * what was asked for is then dropped with the tabs.
+	 */
+	std::optional<std::string> AssetToOpen;
+
+	/**
+	 * The asset that the Save of its tab asked to save. The menu bar saves it at the start of the next frame, unless a
+	 * game exists then, and says in the Not Saved window what it could not write. Dropped while a window has to be
+	 * answered.
+	 */
+	std::optional<std::string> AssetToSave;
+
+	/**
 	 * True if the Output Log is to be shown in front of the panels that share its place, and opened if it was closed,
 	 * as a click on the problem that the status bar shows asks. The Output Log does it when it is next laid out.
 	 */

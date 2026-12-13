@@ -11,6 +11,8 @@
 #include "Ui/Dialogs/OpenSceneDialog.h"
 #include "Ui/Dialogs/SaveSceneDialog.h"
 
+#include <string>
+
 struct FUiFrame;
 
 /**
@@ -44,8 +46,20 @@ private:
 	 */
 	void SaveScene(FUiFrame& Frame);
 
+	/**
+	 * Saves one asset, as the Save of its tab asks, and opens the window that says why if it could not be written,
+	 * after which nothing more is saved.
+	 */
+	void SaveAsset(FUiFrame& Frame, const std::string& AssetPath);
+
 	/** Set by Help > About: the window that says what the editor is opens in the same frame. */
 	bool bWantsAboutWindow = false;
+
+	/**
+	 * True if the scene is saved once the Not Saved window is closed: the window was opened by Save, which saves the
+	 * materials and then the scene, and not by the Save of an asset's tab.
+	 */
+	bool bSavesSceneAfterNotSaved = false;
 
 	/** True while the Edit menu is open, from the frame in which it opened. */
 	bool bIsEditMenuOpen = false;

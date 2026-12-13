@@ -129,7 +129,8 @@ namespace
 
 	/**
 	 * Returns true if a tile of a kind shows the picture of its asset (FAssetPictures): a picture, an environment, a
-	 * material or a mesh. A model file is not looked into for a picture (D-075), and a scene and a folder have none.
+	 * material or a mesh. A model file is not looked into for a picture (D-075), and a scene and a folder have none. A
+	 * double click on a tile of such a kind opens the asset's editor in a tab of its own (FAssetEditors).
 	 */
 	bool HasPicture(const std::optional<EContentKind>& Kind)
 	{
@@ -242,7 +243,7 @@ void FContentBrowser::Draw(FUiFrame& Frame)
 	const bool bShowsFileOfContent = Place.Root == ERoot::Content && !Place.File.empty() && Frame.Content.HasProject();
 	if (bShowsFileOfContent && Frame.Content.OpenFile(Frame.Editor, Place.File).Error.empty())
 	{
-		Frame.Content.HoldPackage(Place.File);
+		Frame.Content.HoldPackage(Frame.Editor, Place.File);
 	}
 
 	DrawToolbar(Frame);
@@ -830,7 +831,9 @@ void FContentBrowser::GatherMatchingTiles(FUiFrame& Frame)
 			const bool bIsShown = Kind.has_value() ? Filter.Matches(Key, *Kind) : !Filter.IsNarrowing();
 			if (bIsShown)
 			{
-				Tiles.push_back({Asset.Path, Key, Key, Kind, ETileOpening::Nothing, Stamp});
+				// An asset that has a picture has an editor, which a double click opens; any other is only shown.
+				const ETileOpening Opening = HasPicture(Kind) ? ETileOpening::AssetEditor : ETileOpening::Nothing;
+				Tiles.push_back({Asset.Path, Key, Key, Kind, Opening, Stamp});
 			}
 		}
 	};
@@ -861,7 +864,8 @@ void FContentBrowser::GatherMatchingTiles(FUiFrame& Frame)
 
 FContentBrowser::FTile FContentBrowser::MakeFileTile(const FContentIndex::FFile& File)
 {
-	ETileOpening Opening = ETileOpening::Nothing;
+	// Every other file of the content is one asset, a picture, an environment or a material, which has an editor.
+	ETileOpening Opening = ETileOpening::AssetEditor;
 	if (File.Kind == EContentKind::Model)
 	{
 		Opening = ETileOpening::File;
@@ -916,11 +920,24 @@ void FContentBrowser::DrawTile(FUiFrame& Frame, const FTile& Tile)
 					// (D-083).
 					Pending.SceneToOpen = Tile.Path;
 					break;
+				case ETileOpening::AssetEditor:
+					// Opened when the second press comes up, below: it may yet begin a drag.
 				case ETileOpening::Nothing:
 				default:
 					break;
 			}
 		}
+	}
+	// The tab of an asset opens in front, over the viewport, and takes the keyboard, which would end a drag that the
+	// tile is held for: the second press of a double click that goes on to drag the tile to the viewport is a drag, and
+	// opens nothing. So the editor is opened as that press comes up without the mouse having moved a drag's distance.
+	const bool bIsDoubleClickReleased = ImGui::IsItemDeactivated() && ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
+		ImGui::GetIO().MouseClickedLastCount[ImGuiMouseButton_Left] == 2 &&
+		!ImGui::IsMouseDragPastThreshold(ImGuiMouseButton_Left);
+	if (bIsDoubleClickReleased && Tile.Opening == ETileOpening::AssetEditor)
+	{
+		// The editors of assets open it in the next frame (FAssetEditors).
+		Pending.AssetToOpen = Tile.Path;
 	}
 	Frame.Items.NameLastItem(ItemName);
 	const bool bIsDragged = DragTile(Frame, Tile);
@@ -1079,6 +1096,10 @@ void FContentBrowser::CarryOut(FUiFrame& Frame)
 	if (Pending.SceneToOpen.has_value())
 	{
 		Frame.Requests.SceneToOpen = *Pending.SceneToOpen;
+	}
+	if (Pending.AssetToOpen.has_value())
+	{
+		Frame.Requests.AssetToOpen = std::move(*Pending.AssetToOpen);
 	}
 	if (Pending.bRefresh)
 	{

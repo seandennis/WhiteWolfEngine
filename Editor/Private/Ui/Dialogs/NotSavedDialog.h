@@ -8,9 +8,9 @@
 struct FUiFrame;
 
 /**
- * The window that says what could not be written to its file when everything that was changed was saved: one line
- * for each, with the reason, and Close, which Enter and Escape press too. It has to be answered before anything else
- * is done, so that a material that could not be saved does not look saved.
+ * The window that says what could not be written to its file when everything that was changed was saved, or one
+ * asset from the Save of its tab: one line for each, with the reason, and Close, which Enter and Escape press too. It
+ * has to be answered before anything else is done, so that a material that could not be saved does not look saved.
  */
 class FNotSavedDialog
 {

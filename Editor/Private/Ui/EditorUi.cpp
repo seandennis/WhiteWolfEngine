@@ -10,6 +10,7 @@
 #include "Rendering/SceneRenderer.h"
 #include "Rendering/UiDrawList.h"
 #include "Rendering/UiRenderer.h"
+#include "Ui/AssetEditors.h"
 #include "Ui/ContentDrawer.h"
 #include "Ui/ImGuiLibrary.h"
 #include "Ui/ImportQueue.h"
@@ -187,23 +188,29 @@ struct FEditorUi::FImplementation
 	 */
 	bool LayOut(bool bForceContentRefresh, std::string& OutError)
 	{
-		// What the frame before asked for of the pictures of tiles, and of the packages of opened files, is kept. What
-		// letting go of a dragged tile would do is said anew in each frame.
+		// What the frame before asked for of the pictures of tiles and tabs, and of the packages of opened files, is
+		// kept. What letting go of a dragged tile would do is said anew in each frame.
 		Thumbnails.BeginFrame(Editor);
+		Previews.BeginFrame(Editor);
 		Content.BeginFrame();
 		Requests.ContentDrop.reset();
 
 		// One piece of work in each frame, before the content is read for the frame, which then has it, and before the
 		// status bar says how far the work has got: a file that was dropped on the Content Browser and waits to be
-		// imported, or else a picture of a tile. Not in a frame in which files are taken, nor while a drop waits to be
-		// taken or input waits to be taken in, nor while the mouse is in use: what the user does is aimed at what the
-		// user saw, and a file that is imported first, with a tile or a row that comes before what the user aimed at,
-		// would have it land on something else; and a picture would hold a drag up.
+		// imported, or else the picture of an asset's tab, which the user looks at, or else a picture of a tile. Not in
+		// a frame in which files are taken, nor while a drop waits to be taken or input waits to be taken in, nor while
+		// the mouse is in use: what the user does is aimed at what the user saw, and a file that is imported first,
+		// with a tile or a row that comes before what the user aimed at, would have it land on something else; and a
+		// picture would hold a drag up.
 		if (DroppedFiles.Files.empty() && WaitingDrops.empty() && !UiInput.HasWaitingInput() && !IsMouseInUse())
 		{
 			if (Imports.GetProgress().has_value())
 			{
 				Imports.ImportNext(Editor, Requests);
+			}
+			else if (Previews.GetProgress().has_value())
+			{
+				Previews.MakeNext(Editor);
 			}
 			else
 			{
@@ -223,6 +230,7 @@ struct FEditorUi::FImplementation
 			DroppedFiles,
 			Imports,
 			Thumbnails,
+			Previews,
 			Statistics,
 			Clipboard,
 			KeyboardFocus};
@@ -260,9 +268,12 @@ struct FEditorUi::FImplementation
 		// the one that was selected, and that has to reach the entity it was typed for before the panel shows the
 		// other one. The outliner is laid out before the viewport: a press on the picture is acted on at once, as
 		// taking a handle of the gizmo begins a step of the history, and a name whose typing the same press ends has
-		// to be given before that, or giving it would end the step of the drag.
+		// to be given before that, or giving it would end the step of the drag. The tabs of assets, in which values are
+		// typed for assets, come after the outliner and before the viewport, for the same reason; a tab that a view
+		// asks for opens there in the next frame.
 		Details.Draw(Frame);
 		Outliner.Draw(Frame);
+		AssetEditors.Draw(Frame, DockSpaceId);
 		const bool bViewportSucceeded = Viewport.Draw(Frame, Device, OutError);
 		// The Content Browser, in which nothing is typed for the scene, comes after the log, whose tab is before its
 		// own in the default layout, and after the viewport, which says in the same frame what letting go of a tile
@@ -326,6 +337,9 @@ struct FEditorUi::FImplementation
 	FImportQueue Imports;
 	FUiThumbnails Thumbnails;
 
+	/** See FUiFrame::Previews. */
+	FUiThumbnails Previews{FUiThumbnails::DefaultMaxKeptPixelCount, "editor"};
+
 	/** See FEditorUi::GetStatistics. */
 	FUiStatistics Statistics;
 
@@ -353,6 +367,7 @@ struct FEditorUi::FImplementation
 	FOutputLogPanel OutputLog;
 	FContentBrowserPanel ContentBrowser;
 	FContentDrawer ContentDrawer;
+	FAssetEditors AssetEditors;
 
 	/** The triangles of the frame being drawn. Kept between frames so that its memory is used again. */
 	FUiDrawList DrawList;

@@ -54,11 +54,12 @@ namespace
 	}
 }
 
-FUiThumbnails::FUiThumbnails(int64 InMaxKeptPixelCount)
+FUiThumbnails::FUiThumbnails(int64 InMaxKeptPixelCount, std::string_view InShownIn)
 	: MaxKeptPixelCount(InMaxKeptPixelCount)
+	, ShownIn(InShownIn)
 {
 	WW_CHECKF(MaxKeptPixelCount >= 1,
-		"Pictures of tiles are kept up to a number of pixels of one or more, not {}",
+		"Pictures of assets are kept up to a number of pixels of one or more, not {}",
 		MaxKeptPixelCount);
 }
 
@@ -143,7 +144,7 @@ FUiThumbnails::FKey FUiThumbnails::MakeKey(const FEditor& Editor, const FRequest
 FUiThumbnails::FFound FUiThumbnails::Find(const FEditor& Editor, const FRequest& Request)
 {
 	WW_CHECKF(Request.Size >= 1 && Request.Size <= FAssetPictures::MaxSize,
-		"A picture of a tile is from 1 to {} pixels large, not {}",
+		"A picture is from 1 to {} pixels large, not {}",
 		FAssetPictures::MaxSize,
 		Request.Size);
 	const auto [Entry, bIsNew] = Pictures.try_emplace(Request.AssetPath);
@@ -213,7 +214,7 @@ void FUiThumbnails::MakeNext(FEditor& Editor)
 	else
 	{
 		// Not tried again for this key: a file that cannot be read now is not read the next time either.
-		WW_LOG(LogEditor, Warning, "The tile of \"{}\" shows no picture. {}", Key.AssetPath, Error);
+		WW_LOG(LogEditor, Warning, "The {} of \"{}\" shows no picture. {}", ShownIn, Key.AssetPath, Error);
 		Next->Error = std::move(Error);
 	}
 

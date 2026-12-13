@@ -72,6 +72,9 @@ namespace
 	constexpr float ContentTreeWidth = 168.0f;
 	constexpr float ContentBandHeight = 3.0f;
 
+	/** How large the picture in the tab of an asset is at most, at a scale of one, in pixels. */
+	constexpr float AssetPictureSize = 512.0f;
+
 	// The colours of the bands of the tiles, a hue for each kind, all as light as one another on the dark panel.
 	constexpr FColor FolderColor(196, 164, 98);
 	constexpr FColor ModelColor(92, 150, 228);
@@ -163,6 +166,9 @@ void FUiTheme::Apply(float Scale)
 	Colors[ImGuiCol_TabDimmed] = Backdrop;
 	Colors[ImGuiCol_TabDimmedSelected] = Panel;
 	Colors[ImGuiCol_TabDimmedSelectedOverline] = Rgb(0, 0, 0, 0.0f);
+	// The mark on the tab of an asset whose changes are not saved, which says, as the colour of warnings does, that
+	// something is not as it should be.
+	Colors[ImGuiCol_UnsavedMarker] = Rgb(WarningColor.R, WarningColor.G, WarningColor.B);
 	Colors[ImGuiCol_DockingPreview] = Rgb(0, 112, 224, 0.5f);
 	Colors[ImGuiCol_DockingEmptyBg] = Backdrop;
 	Colors[ImGuiCol_PlotHistogram] = Accent;
@@ -283,6 +289,11 @@ float FUiTheme::GetContentTreeWidth()
 float FUiTheme::GetContentBandHeight()
 {
 	return ContentBandHeight * ImGui::GetStyle().FontScaleDpi;
+}
+
+float FUiTheme::GetAssetPictureSize()
+{
+	return AssetPictureSize * ImGui::GetStyle().FontScaleDpi;
 }
 
 FColor FUiTheme::GetContentKindColor(const std::optional<EContentKind>& Kind)

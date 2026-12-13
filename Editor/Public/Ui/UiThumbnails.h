@@ -11,16 +11,18 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 
 class FEditor;
 class WTexture;
 
 /**
- * The pictures that the tiles of the Content Browser show: the picture of an asset (FAssetPictures) as a texture that
- * a user interface draws, one for each asset.
+ * The pictures that one part of the user interface shows: the tiles of the views of the content, or the tabs of
+ * assets. Each is the picture of an asset (FAssetPictures) as a texture that a user interface draws, one for each
+ * asset.
  *
- * A tile in sight asks for its picture in every frame (Find). What is asked for is made one picture in each frame
- * (MakeNext), in the order in which it was asked for, so that a folder of many assets holds the window up for one
+ * A tile or a tab in sight asks for its picture in every frame (Find). What is asked for is made one picture in each
+ * frame (MakeNext), in the order in which it was asked for, so that a folder of many assets holds the window up for one
  * picture at a time; a picture that is no longer asked for by the time its turn comes is not made. A picture that
  * cannot be made is not tried again for the same state of its asset, and why is logged once, as a warning.
  *
@@ -57,7 +59,7 @@ public:
 	 */
 	static constexpr int64 DefaultMaxKeptPixelCount = int64{4} * 1024 * 1024;
 
-	/** What a tile asks for. */
+	/** What a tile or a tab asks for. */
 	struct FRequest
 	{
 		/** The asset, as FAssetPictures takes it. */
@@ -78,7 +80,7 @@ public:
 		int32 Size = 0;
 	};
 
-	/** What a tile has of its picture in a frame. */
+	/** What a tile or a tab has of its picture in a frame. */
 	struct FFound
 	{
 		/**
@@ -96,8 +98,10 @@ public:
 	/**
 	 * @param InMaxKeptPixelCount How many pixels the pictures may have together before those out of sight are given
 	 * up, one or more; fewer is a fatal error.
+	 * @param InShownIn What shows the pictures, as the warning about one that cannot be made names it.
 	 */
-	EDITOR_API explicit FUiThumbnails(int64 InMaxKeptPixelCount = DefaultMaxKeptPixelCount);
+	EDITOR_API explicit FUiThumbnails(
+		int64 InMaxKeptPixelCount = DefaultMaxKeptPixelCount, std::string_view InShownIn = "tile");
 
 	/** Gives every picture up. */
 	EDITOR_API ~FUiThumbnails();
@@ -114,7 +118,7 @@ public:
 
 	/**
 	 * Returns what there is of a picture in this frame, and asks for it: if it is not made, it waits to be. Call it
-	 * for a tile in sight in every frame, after BeginFrame.
+	 * for a tile or a tab in sight in every frame, after BeginFrame.
 	 */
 	EDITOR_API FFound Find(const FEditor& Editor, const FRequest& Request);
 
@@ -219,6 +223,12 @@ private:
 
 	/** See the constructor. */
 	int64 MaxKeptPixelCount = DefaultMaxKeptPixelCount;
+
+	/**
+	 * What shows the pictures, as the warning about one that cannot be made names it: "tile" for the tiles of the
+	 * Content Browser, "editor" for the tabs of assets.
+	 */
+	std::string ShownIn;
 
 	FPictureMap Pictures;
 

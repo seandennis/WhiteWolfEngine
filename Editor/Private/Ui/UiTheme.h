@@ -105,4 +105,7 @@ public:
 	 * @param Kind What the tile is; nothing for a folder.
 	 */
 	static FColor GetContentKindColor(const std::optional<EContentKind>& Kind);
+
+	/** Returns how large the picture in the tab of an asset is at most, in pixels of the surface. */
+	static float GetAssetPictureSize();
 };

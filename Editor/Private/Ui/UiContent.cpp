@@ -22,6 +22,16 @@ namespace
 		const std::size_t Slash = Path.rfind('/');
 		return Slash == std::string::npos ? std::string() : Path.substr(0, Slash);
 	}
+
+	/**
+	 * Returns the stamp that a package read now would have of a file that is held: that of the file as it is, and none
+	 * for what the engine has built in, which is no file and is not looked for among the files.
+	 */
+	FFileStamp ReadStampOfHeldFile(const std::string& File)
+	{
+		return FAssetManager::IsBuiltInFile(File) ? FFileStamp()
+												  : FFileStamp::Read(FAssetManager::GetPathOfAssetFile(File));
+	}
 }
 
 FUiContent::~FUiContent()
@@ -36,7 +46,7 @@ void FUiContent::BeginFrame()
 		FHeldPackage& Held = Entry->second;
 		if (!Held.bIsAsked)
 		{
-			// No view shows the file opened any longer: its package is let go of, and collected soon.
+			// Nothing shows the file any longer: its package is let go of, and collected soon.
 			if (WAssetPackage* const Package = Held.Package.Get())
 			{
 				Package->RemoveFromRoot();
@@ -60,7 +70,7 @@ void FUiContent::BeginFrame()
 		if (Held.bHasOutdated && !Held.Outdated.IsValid())
 		{
 			Held.bHasOutdated = false;
-			Held.FileStamp = FFileStamp::Read(FAssetManager::GetPathOfAssetFile(Entry->first));
+			Held.FileStamp = ReadStampOfHeldFile(Entry->first);
 			OpenedFiles.erase(Entry->first);
 			++ReadCount;
 		}
@@ -91,7 +101,7 @@ void FUiContent::Refresh(FEditor& Editor, bool bForce)
 	// The files that are held may have been written since: each is held from now on as the file is now.
 	for (auto& [File, Held] : HeldPackages)
 	{
-		Held.FileStamp = FFileStamp::Read(FAssetManager::GetPathOfAssetFile(File));
+		Held.FileStamp = ReadStampOfHeldFile(File);
 	}
 
 	// What the files of several assets hold may have changed with them, and is looked into again when asked for.
@@ -160,19 +170,24 @@ const FUiContent::FOpenedFile& FUiContent::OpenFile(FEditor& Editor, const std::
 	return OpenedFiles.insert_or_assign(File, std::move(Opened)).first->second;
 }
 
-void FUiContent::HoldPackage(const std::string& File)
+void FUiContent::HoldPackage(const FEditor& Editor, const std::string& File)
 {
 	const auto [Entry, bIsNew] = HeldPackages.try_emplace(File);
 	FHeldPackage& Held = Entry->second;
 	Held.bIsAsked = true;
-	if (bIsNew)
+	// A file is held as it was when the content was last read. A command that has written a file since, as the one
+	// that saves a material earlier in this frame, has the content read again only when the next frame begins: until
+	// then the file is taken as it is now, so that the package which the editor has just written the file from
+	// (FAssetManager::NoteFileWritten) is not taken for one that was read before another program wrote the file.
+	const bool bIsContentToBeRead = Editor.GetContentRevision() != ReadRevision;
+	if (bIsNew || bIsContentToBeRead)
 	{
-		Held.FileStamp = FFileStamp::Read(FAssetManager::GetPathOfAssetFile(File));
+		Held.FileStamp = ReadStampOfHeldFile(File);
 	}
 
-	// What the asset manager has of the file: what looking into the file loaded, or drawing the picture of one of its
-	// assets. Nothing is loaded for the hold: the pictures that were drawn of the assets are kept, and the file is read
-	// only for one that has to be drawn.
+	// What the asset manager has of the file: what looking into the file loaded, drawing the picture of one of its
+	// assets, or the tab of one. Nothing is loaded for the hold: the pictures that were drawn of the assets are kept,
+	// and the file is read only for one that has to be drawn.
 	WAssetPackage* const Loaded = FAssetManager::FindLoadedPackage(File);
 
 	// Only the file as it is is held. A package that was read from the file as it no longer is is left to be
@@ -198,6 +213,14 @@ void FUiContent::HoldPackage(const std::string& File)
 		Held.Outdated = Loaded;
 		Held.bHasOutdated = true;
 		FGarbageCollector::RequestCollection();
+	}
+	else if (bIsCurrent && Held.bHasOutdated && Held.Outdated.Get() == Loaded)
+	{
+		// The editor has written the file from the very package that was read before another program wrote it, as it
+		// does when a material that it kept changed is saved: that package is the file as it is again, and nothing
+		// waits for it to go.
+		Held.Outdated.Reset();
+		Held.bHasOutdated = false;
 	}
 }
 

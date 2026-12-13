@@ -21,8 +21,10 @@ struct FUiFrame;
  *
  * The places are the folders of the content, below the root "Content", and the files of assets that the engine has
  * built in, below the root "Engine". A double click on a tile goes into a folder, opens a model, or a file that the
- * engine has built in, as a place whose tiles are its assets, and opens a scene, which the menu bar does at the start
- * of the next frame (FUiRequests::SceneToOpen). A model is looked into then and only then, never because it is in
+ * engine has built in, as a place whose tiles are its assets, opens a scene, which the menu bar does at the start of
+ * the next frame (FUiRequests::SceneToOpen), and opens the editor of a picture, an environment, a material or a mesh in
+ * a tab of its own, which the editors of assets do in the next frame (FUiRequests::AssetToOpen): as the second press
+ * comes up, and not if it dragged the tile away. A model is looked into then and only then, never because it is in
  * sight, because a model may be large (D-075).
  *
  * Above the tiles are a list of the kinds to show and a field to search with (FContentFilter, D-092). While they
@@ -133,7 +135,10 @@ private:
 		Nothing,
 		Folder,
 		File,
-		Scene
+		Scene,
+
+		/** Opens the editor of the asset in a tab of its own (FAssetEditors). */
+		AssetEditor
 	};
 
 	/** What a tile stands for. */
@@ -171,6 +176,7 @@ private:
 	{
 		std::optional<FPlace> PlaceToShow;
 		std::optional<std::string> SceneToOpen;
+		std::optional<std::string> AssetToOpen;
 		bool bRefresh = false;
 
 		/** True if the place to show is to be shown whole, as a file that is opened is. */

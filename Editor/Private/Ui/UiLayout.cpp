@@ -116,6 +116,78 @@ namespace
 		ImGui::GetIO().WantSaveIniSettings = false;
 		Editor.SetUiLayout(FUiLayoutText::Seal(std::string_view(Settings, Size)));
 	}
+
+	/**
+	 * Returns true if the settings that Dear ImGui has taken remember a window in a place where windows are docked, as
+	 * they remember every panel, a closed one too.
+	 */
+	bool IsWindowRememberedIn(ImGuiContext& Context, ImGuiID PlaceId)
+	{
+		// The settings of the windows are gone through as Dear ImGui goes through them, which gives them out to be
+		// changed.
+		for (ImGuiWindowSettings* Settings = Context.SettingsWindows.begin(); Settings != nullptr;
+			 Settings = Context.SettingsWindows.next_chunk(Settings))
+		{
+			if (Settings->DockId == PlaceId)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Returns one of the two halves of a place that was split, in which the settings remember no window; null if there
+	 * is none. The middle of the space that the panels are docked in is never one: Dear ImGui keeps that place whatever
+	 * is in it, and has it be a place that is not split.
+	 */
+	ImGuiDockNode* FindEmptyHalf(ImGuiContext& Context)
+	{
+		for (const ImGuiStoragePair& Pair : Context.DockContext.Nodes.Data)
+		{
+			ImGuiDockNode* const Place = static_cast<ImGuiDockNode*>(Pair.val_p);
+			if (Place == nullptr)
+			{
+				continue;
+			}
+			const bool bIsHalf = Place->ParentNode != nullptr && Place->IsLeafNode();
+			if (bIsHalf && !Place->IsCentralNode() && !IsWindowRememberedIn(Context, Place->ID))
+			{
+				return Place;
+			}
+		}
+		return nullptr;
+	}
+
+	/**
+	 * Takes out of the settings that Dear ImGui has just taken every half of a split place that no window is docked in
+	 * when the editor starts, and gives the other half the whole place: what the tab of an asset leaves that was
+	 * dragged to a place of its own, as no such tab is there then (FAssetEditors). The settings would otherwise have
+	 * one more such half, out of sight, for every tab that was ever left like that. Call it before the first frame,
+	 * while no window exists: what is docked where is then what the settings remember, which is what the library goes
+	 * by too as it takes them.
+	 */
+	void RemoveEmptyHalves()
+	{
+		ImGuiContext& Context = *ImGui::GetCurrentContext();
+		WW_CHECKF(Context.Windows.empty(), "The empty places of a layout are taken out before any window is laid out");
+		// One at a time, looking anew after each: the place that was split may then be such a half itself, and taking a
+		// half out deletes it and the other half.
+		while (const ImGuiDockNode* const Empty = FindEmptyHalf(Context))
+		{
+			const ImGuiDockNode* const Split = Empty->ParentNode;
+			const ImGuiDockNode* const Other =
+				Split->ChildNodes[0] == Empty ? Split->ChildNodes[1] : Split->ChildNodes[0];
+			const ImGuiID SplitId = Split->ID;
+			// Dear ImGui has the windows of the other half carry the tab that is in front over to the whole place, and
+			// no window is there yet: the settings say which tab that is. Where the other half is split itself, the
+			// whole place is then split as it was, and the library does not go by which tab a split place says is in
+			// front.
+			const ImGuiID TabInFront = Other->SelectedTabId;
+			ImGui::DockBuilderRemoveNode(Empty->ID);
+			ImGui::DockBuilderGetNode(SplitId)->SelectedTabId = TabInFront;
+		}
+	}
 }
 
 void FUiLayout::Attach(const FEditor& Editor, FUiWorkspace& Workspace)
@@ -143,6 +215,7 @@ void FUiLayout::Attach(const FEditor& Editor, FUiWorkspace& Workspace)
 		if (Settings.has_value())
 		{
 			ImGui::LoadIniSettingsFromMemory(Settings->data(), Settings->size());
+			RemoveEmptyHalves();
 			Workspace.bWantsDefaultLayout = false;
 			bHasTabsToBringInFront = true;
 		}
