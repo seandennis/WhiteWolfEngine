@@ -273,8 +273,14 @@ void FContentBrowser::Draw(FUiFrame& Frame)
 		ImGui::SetNextWindowSize(ImVec2(FUiTheme::GetContentTreeWidth(), 0.0f));
 		bResetTreeWidth = false;
 	}
-	if (ImGui::BeginChild(
-			"##Tree", ImVec2(FUiTheme::GetContentTreeWidth(), 0.0f), ImGuiChildFlags_ResizeX | ImGuiChildFlags_Borders))
+	// The library remembers the width that a tree was dragged to with its settings, which the editor keeps from one run
+	// to the next as its layout, unless the window that the view is in is no part of them: its tree then is none
+	// either.
+	const ImGuiWindowFlags TreeFlags = ImGui::GetCurrentWindowRead()->Flags & ImGuiWindowFlags_NoSavedSettings;
+	if (ImGui::BeginChild("##Tree",
+			ImVec2(FUiTheme::GetContentTreeWidth(), 0.0f),
+			ImGuiChildFlags_ResizeX | ImGuiChildFlags_Borders,
+			TreeFlags))
 	{
 		KeepSceneKeys();
 		DrawTree(Frame);
@@ -380,18 +386,6 @@ void FContentBrowser::TakeDrop(FUiFrame& Frame, const std::optional<std::string>
 
 void FContentBrowser::TakeMadeContent(FUiFrame& Frame)
 {
-	// What was dropped and imported is selected where it is shown, and nothing moves for it: the files may have been
-	// dropped on another folder, and the user may be doing something else in the view by then.
-	if (Frame.Requests.ImportedToSelect.has_value())
-	{
-		const std::string& Imported = *Frame.Requests.ImportedToSelect;
-		if (Place == FPlace{ERoot::Content, GetParentFolder(Imported), std::string()})
-		{
-			SelectedPath = Imported;
-		}
-		Frame.Requests.ImportedToSelect.reset();
-	}
-
 	if (!Frame.Requests.ContentToSelect.has_value())
 	{
 		return;
@@ -412,9 +406,35 @@ void FContentBrowser::TakeMadeContent(FUiFrame& Frame)
 	Frame.Requests.ContentToSelect.reset();
 }
 
+void FContentBrowser::SelectImported(const FUiFrame& Frame)
+{
+	if (!Frame.Requests.ImportedToSelect.has_value())
+	{
+		return;
+	}
+
+	// A view that was not laid out since the project was opened, as that of a drawer that was not opened yet, still has
+	// the place of the project before, or of none. It is brought to this project first, where it begins at the top, as
+	// it is when it is next laid out: what is selected here would be thrown away with that place otherwise.
+	KeepPlaceValid(Frame);
+
+	// What was dropped and imported is selected where it is shown, and nothing moves for it: the files may have been
+	// dropped on another folder, and the user may be doing something else in the view by then.
+	const std::string& Imported = *Frame.Requests.ImportedToSelect;
+	if (Place == FPlace{ERoot::Content, GetParentFolder(Imported), std::string()})
+	{
+		SelectedPath = Imported;
+	}
+}
+
 void FContentBrowser::ResetTreeWidth()
 {
 	bResetTreeWidth = true;
+}
+
+void FContentBrowser::FocusSearch()
+{
+	bFocusSearch = true;
 }
 
 bool FContentBrowser::IsFolderPlace(const FUiFrame& Frame) const
@@ -556,7 +576,19 @@ void FContentBrowser::DrawToolbar(FUiFrame& Frame)
 
 	ImGui::SameLine();
 	ImGui::SetNextItemWidth(-1.0f);
-	ImGui::InputTextWithHint("##Search", "Search", &Filter.SearchText);
+	if (bFocusSearch)
+	{
+		// The field that is laid out next has the keyboard from the next frame on.
+		ImGui::SetKeyboardFocusHere();
+		bFocusSearch = false;
+	}
+	// A field that is given the keyboard without a click, as here or with Tab, has what it holds selected, so that what
+	// is typed next takes its place. The library selects it by itself only where the field is not the one that was
+	// typed into last, to which it would otherwise add.
+	const bool bIsGivenKeyboard = ImGui::GetCurrentContext()->NavActivateId == ImGui::GetID("##Search");
+	const ImGuiInputTextFlags SearchFlags =
+		bIsGivenKeyboard ? ImGuiInputTextFlags_AutoSelectAll : ImGuiInputTextFlags_None;
+	ImGui::InputTextWithHint("##Search", "Search", &Filter.SearchText, SearchFlags);
 	Frame.Items.NameLastItem(ItemPrefix + "/Search");
 }
 

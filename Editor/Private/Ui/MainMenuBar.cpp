@@ -212,14 +212,14 @@ namespace
 	}
 
 	/**
-	 * Returns true if Escape can stop the game: nothing else takes it in this frame. Dear ImGui closes a menu or a
-	 * list with Escape, lets go of an item that is held, as the picture of the viewport is while the camera flies
-	 * or the gizmo is dragged, and takes the keyboard from the tabs of the panels, but only while nobody has asked for
-	 * the key: once a shortcut asks for it, the key is the shortcut's from the next frame on. So the key is asked for
-	 * only in a frame that begins with none of those to be done. A text field that is given the keyboard in this frame
-	 * is not held yet, and the Escape that comes with it is meant to end its typing all the same. The mark of the
-	 * keyboard is no reason to wait: it needs Escape only to be hidden, and it is shown after typing, so that waiting
-	 * for it would cost the user a press of Escape that seems to do nothing.
+	 * Returns true if Escape can close the Content Drawer or stop the game: nothing else takes it in this frame. Dear
+	 * ImGui closes a menu or a list with Escape, lets go of an item that is held, as the picture of the viewport is
+	 * while the camera flies or the gizmo is dragged, and takes the keyboard from the tabs of the panels, but only
+	 * while nobody has asked for the key: once a shortcut asks for it, the key is the shortcut's from the next frame
+	 * on. So the key is asked for only in a frame that begins with none of those to be done. A text field that is given
+	 * the keyboard in this frame is not held yet, and the Escape that comes with it is meant to end its typing all the
+	 * same. The mark of the keyboard is no reason to wait: it needs Escape only to be hidden, and it is shown after
+	 * typing, so that waiting for it would cost the user a press of Escape that seems to do nothing.
 	 */
 	bool IsEscapeFree()
 	{
@@ -229,10 +229,10 @@ namespace
 	}
 
 	/**
-	 * Carries out the keys of the game: Alt+P plays it, or lets a paused game go on, and Escape stops it. They are
-	 * taken before the other shortcuts, which then see the game as the rest of the frame does.
+	 * Carries out Alt+P, which plays the game, or lets a paused game go on. It is taken before the other shortcuts,
+	 * which then see the game as the rest of the frame does.
 	 */
-	void CarryOutPlayShortcuts(FUiFrame& Frame)
+	void CarryOutPlayShortcut(FUiFrame& Frame)
 	{
 		FEditor& Editor = Frame.Editor;
 
@@ -245,10 +245,31 @@ namespace
 			CarryOutPlayAction(
 				Editor, Editor.GetPlayState() == EPlayState::Paused ? EUiPlayAction::Resume : EUiPlayAction::Start);
 		}
+	}
+
+	/**
+	 * Carries out Escape, which closes the Content Drawer while it is open, and otherwise stops the game. Like the key
+	 * of the game, it is taken before the other shortcuts.
+	 */
+	void CarryOutEscape(FUiFrame& Frame)
+	{
+		FEditor& Editor = Frame.Editor;
 
 		// Escape, like Space while the keyboard's mark is shown, is not asked for in every frame, so that it closes,
-		// cancels and takes away whatever it always did, and stops the game only when there is nothing of that to do.
-		if (Editor.IsPlaying() && IsEscapeFree() && IsShortcutPressed(ImGuiKey_Escape))
+		// cancels and takes away whatever it always did, and does this only when there is nothing of that to do.
+		const bool bHasUseForEscape = Frame.bIsContentDrawerOpen || Editor.IsPlaying();
+		if (!bHasUseForEscape || !IsEscapeFree() || !IsShortcutPressed(ImGuiKey_Escape))
+		{
+			return;
+		}
+
+		// One press does one thing. The drawer, which the user has in front, goes first, and a game plays on behind it
+		// until the next press.
+		if (Frame.bIsContentDrawerOpen)
+		{
+			Frame.Requests.bToggleContentDrawer = true;
+		}
+		else
 		{
 			CarryOutPlayAction(Editor, EUiPlayAction::Stop);
 		}
@@ -276,7 +297,8 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 			// The game begins, pauses or stops first, as its keys and what the toolbar asked in the frame before say,
 			// so that everything after it sees the game as the rest of the frame does: a window that acts on the scene
 			// being edited, its file or the project must not open in the frame in which a game begins.
-			CarryOutPlayShortcuts(Frame);
+			CarryOutPlayShortcut(Frame);
+			CarryOutEscape(Frame);
 			if (Frame.Requests.PlayAction.has_value())
 			{
 				CarryOutPlayAction(Frame.Editor, *Frame.Requests.PlayAction);
@@ -339,6 +361,14 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 				RenameSelection(Frame);
 			}
 			CarryOutViewportShortcuts(Frame);
+
+			// Ctrl+Space opens the Content Drawer, or closes it, which the drawer does when it is laid out. Not while a
+			// mouse button is held: what the hand is in the middle of, as a drag of the gizmo, would lose the keyboard
+			// to the drawer. The question comes first, so that the key is asked for in every frame.
+			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_Space) && !ImGui::IsAnyMouseDown())
+			{
+				Frame.Requests.bToggleContentDrawer = true;
+			}
 
 			// A scene that the Content Browser asked for in the frame before. One that cannot be opened is asked for
 			// in the window for it, which says why.
@@ -613,6 +643,13 @@ void FMainMenuBar::DrawWindowMenu(FUiFrame& Frame)
 	MenuToggle(Frame, "Window", "Details", Frame.Workspace.bShowDetails);
 	MenuToggle(Frame, "Window", "Content Browser", Frame.Workspace.bShowContentBrowser);
 	MenuToggle(Frame, "Window", "Output Log", Frame.Workspace.bShowOutputLog);
+	// The drawer is no panel that is open or closed with the others. It has no tick: it is closed whenever a menu is
+	// open, which has the keyboard then.
+	ImGui::Separator();
+	if (MenuEntry(Frame, "Window", "Content Drawer", "Ctrl+Space"))
+	{
+		Frame.Requests.bToggleContentDrawer = true;
+	}
 	ImGui::Separator();
 	if (MenuEntry(Frame, "Window", "Load Default Layout", nullptr))
 	{

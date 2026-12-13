@@ -10,6 +10,7 @@
 #include "Rendering/SceneRenderer.h"
 #include "Rendering/UiDrawList.h"
 #include "Rendering/UiRenderer.h"
+#include "Ui/ContentDrawer.h"
 #include "Ui/ImGuiLibrary.h"
 #include "Ui/ImportQueue.h"
 #include "Ui/MainMenuBar.h"
@@ -223,6 +224,7 @@ struct FEditorUi::FImplementation
 			Thumbnails,
 			Statistics,
 			Clipboard};
+		Frame.bIsContentDrawerOpen = ContentDrawer.IsOpen();
 		MenuBar.Draw(Frame);
 		Toolbar.Draw(Frame);
 		StatusBar.Draw(Frame);
@@ -262,9 +264,13 @@ struct FEditorUi::FImplementation
 		const bool bViewportSucceeded = Viewport.Draw(Frame, Device, OutError);
 		// The Content Browser, in which nothing is typed for the scene, comes after the log, whose tab is before its
 		// own in the default layout, and after the viewport, which says in the same frame what letting go of a tile
-		// that is dragged from it would do there (FUiRequests::ContentDrop).
+		// that is dragged from it would do there (FUiRequests::ContentDrop). So does the Content Drawer, which is asked
+		// before the panel: while it is open, it is the view that goes to what a window made (ContentToSelect). Every
+		// view has then looked at what was imported last of what was dropped, which is asked no more.
 		OutputLog.Draw(Frame);
+		ContentDrawer.Draw(Frame);
 		ContentBrowser.Draw(Frame);
+		Requests.ImportedToSelect.reset();
 		// Of the panels of a row of tabs, the one that a layout which was just taken or built has in front is in front.
 		Layout.EndPanels();
 
@@ -341,6 +347,7 @@ struct FEditorUi::FImplementation
 	FDetailsPanel Details;
 	FOutputLogPanel OutputLog;
 	FContentBrowserPanel ContentBrowser;
+	FContentDrawer ContentDrawer;
 
 	/** The triangles of the frame being drawn. Kept between frames so that its memory is used again. */
 	FUiDrawList DrawList;

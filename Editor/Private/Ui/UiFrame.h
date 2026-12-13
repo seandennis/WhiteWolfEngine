@@ -54,4 +54,10 @@ struct FUiFrame
 	 * what a panel keeps of how the user laid it out is then as it is to begin with.
 	 */
 	bool bHasNewDefaultLayout = false;
+
+	/**
+	 * True if the Content Drawer was open when the frame began: what the menu bar, which is laid out before the drawer,
+	 * goes by for the keys that close it.
+	 */
+	bool bIsContentDrawerOpen = false;
 };

@@ -158,12 +158,38 @@ namespace
 		Test.DragBetween(Edge, Edge + FVector2D(0.0, Distance));
 	}
 
+	/** Drags the right edge of a named item by a distance in pixels, to the right for one above zero. */
+	void DragRightEdgeOf(FEditorUiTest& Test, std::string_view Item, double Distance)
+	{
+		const FUiRectangle Place = Test.RequireItem(Item);
+		const FVector2D Edge(Place.Right, Place.GetCenter().y);
+		Test.DragBetween(Edge, Edge + FVector2D(Distance, 0.0));
+	}
+
 	/** Drags the right edge of the Content Browser's tree by a distance in pixels, to the right for one above zero. */
 	void DragTreeEdge(FEditorUiTest& Test, double Distance)
 	{
-		const FUiRectangle Tree = Test.RequireItem("ContentBrowser/Tree");
-		const FVector2D Edge(Tree.Right, Tree.GetCenter().y);
-		Test.DragBetween(Edge, Edge + FVector2D(Distance, 0.0));
+		DragRightEdgeOf(Test, "ContentBrowser/Tree", Distance);
+	}
+
+	/** Drags the right edge of the tree of the Content Drawer, which is open, as DragTreeEdge does the panel's. */
+	void DragDrawerTreeEdge(FEditorUiTest& Test, double Distance)
+	{
+		DragRightEdgeOf(Test, "ContentDrawer/Tree", Distance);
+	}
+
+	/** Presses Ctrl+Space, which opens the Content Drawer, or closes it. */
+	void PressDrawerKey(FEditorUiTest& Test)
+	{
+		Test.PressKey(EKey::Space, {EKey::LeftControl});
+	}
+
+	/** Opens the Content Drawer, which is closed, with its key. */
+	void OpenDrawer(FEditorUiTest& Test)
+	{
+		REQUIRE_FALSE(Test.HasItem("ContentDrawer"));
+		PressDrawerKey(Test);
+		REQUIRE(Test.HasItem("ContentDrawer"));
 	}
 
 	/**
@@ -658,6 +684,62 @@ TEST_SUITE("FEditorUi layout")
 		DragTreeEdge(Test, 40.0);
 
 		CHECK(Test.RequireItem("ContentBrowser/Tree").Right == Before.Right + 40.0f);
+	}
+
+	TEST_CASE("The Content Drawer is no part of the layout: the next user interface has it closed and as it first was")
+	{
+		FEditorUiTest Test;
+		DrawFrameOf(Test, FEditorUi::LayoutSaveSeconds + 1.0);
+		const std::string Stored = GetRememberedLayout(Test);
+		REQUIRE_FALSE(Stored.empty());
+
+		OpenDrawer(Test);
+		const FUiRectangle Before = Test.RequireItem("ContentDrawer/Tree");
+		DragDrawerTreeEdge(Test, 60.0);
+		REQUIRE(Test.HasItem("ContentDrawer"));
+		REQUIRE(Test.RequireItem("ContentDrawer/Tree").Right == Before.Right + 60.0f);
+
+		// For as long as a change waits to be given to the editor, and as long again.
+		DrawFrameOf(Test, FEditorUi::LayoutSaveSeconds + 1.0);
+		DrawFrameOf(Test, FEditorUi::LayoutSaveSeconds + 1.0);
+		CHECK(GetRememberedLayout(Test) == Stored);
+
+		// Nor is the drawer, or how wide its tree was made, a part of what a user interface leaves that is destroyed
+		// with it open.
+		RestartUi(Test);
+		CHECK(GetRememberedLayout(Test) == Stored);
+		CHECK(GetRememberedLayout(Test).find("Content Drawer") == std::string::npos);
+		CHECK_FALSE(Test.HasItem("ContentDrawer"));
+
+		OpenDrawer(Test);
+		CHECK(Test.RequireItem("ContentDrawer/Tree") == Before);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("The tree of the Content Drawer stays as wide as it was left until Load Default Layout puts it back")
+	{
+		FEditorUiTest Test;
+		const FUiRectangle PanelTree = Test.RequireItem("ContentBrowser/Tree");
+		OpenDrawer(Test);
+		const FUiRectangle Before = Test.RequireItem("ContentDrawer/Tree");
+		DragDrawerTreeEdge(Test, 60.0);
+		const FUiRectangle Dragged = Test.RequireItem("ContentDrawer/Tree");
+		REQUIRE(Dragged.Right == Before.Right + 60.0f);
+
+		// The tree of the panel is another, and as wide as it was. Closed and opened again, the drawer is as it was
+		// left.
+		PressDrawerKey(Test);
+		REQUIRE_FALSE(Test.HasItem("ContentDrawer"));
+		CHECK(Test.RequireItem("ContentBrowser/Tree") == PanelTree);
+		OpenDrawer(Test);
+		CHECK(Test.RequireItem("ContentDrawer/Tree") == Dragged);
+
+		// Opening the menu closes the drawer, which is told of the default layout all the same.
+		ChooseInWindowMenu(Test, "Load Default Layout");
+		REQUIRE_FALSE(Test.HasItem("ContentDrawer"));
+		OpenDrawer(Test);
+		CHECK(Test.RequireItem("ContentDrawer/Tree") == Before);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
 	TEST_CASE("A layout that cannot be taken is told of once, and the user interface is laid out by default")

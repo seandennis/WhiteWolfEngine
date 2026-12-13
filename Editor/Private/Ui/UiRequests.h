@@ -67,18 +67,27 @@ struct FUiRequests
 
 	/**
 	 * What one of those windows made in the project's content, a file or a folder, relative to the content directory.
-	 * The Content Browser, which is laid out after the windows, goes to it and selects it in the same frame, also while
-	 * its panel is not shown, which then shows it when it is next.
+	 * One view of the content, laid out after the windows, goes to it and selects it in the same frame: the Content
+	 * Drawer while it is open, and otherwise the Content Browser panel, also while it is not shown, which then shows it
+	 * when it is next.
 	 */
 	std::optional<std::string> ContentToSelect;
 
 	/**
-	 * The file that was imported last of those dropped on the Content Browser, relative to the content directory, in
-	 * the frame in which the last of them is done (FImportQueue), before anything of the frame is laid out. A view of
-	 * the Content Browser that shows its folder selects it, and none goes anywhere: the files may have been dropped on
-	 * another folder, and the user may be doing something else by then. It is taken away in the frame it is made in.
+	 * The file that was imported last of those dropped on a view of the content, relative to the content directory, in
+	 * the frame in which the last of them is done (FImportQueue), before anything of the frame is laid out. Every view
+	 * that shows its folder selects it, and none goes anywhere: the files may have been dropped on another folder, and
+	 * the user may be doing something else by then. The user interface takes it away once the views have looked at it:
+	 * in the frame it is made in, or in the first that is laid out after it where the import was done while the window
+	 * is not drawn (FEditorUi::WorkWhileHidden).
 	 */
 	std::optional<std::string> ImportedToSelect;
+
+	/**
+	 * True if the Content Drawer is to open, or to close if it is open, as Ctrl+Space, its entry of the Window menu and
+	 * Escape while it is open ask. The drawer does it when it is laid out, later in the same frame.
+	 */
+	bool bToggleContentDrawer = false;
 
 	/**
 	 * What letting go of the tile that is dragged would do where the mouse is on the viewport's picture, for the

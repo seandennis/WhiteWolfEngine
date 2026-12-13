@@ -220,6 +220,53 @@ TEST_SUITE("FContentBrowserPanel filters")
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
+	TEST_CASE("A click into the search field leaves what it holds as it is: what is typed then is added to it")
+	{
+		FContentBrowserTest Test;
+		Test.WriteOneOfEach();
+		Test.Refresh();
+		Search(Test, "b");
+		REQUIRE(Test.HasItem("ContentBrowser/Tile/Brick.wwmaterial"));
+		REQUIRE_FALSE(Test.HasItem("ContentBrowser/Tile/Models/Crate.gltf"));
+		// The keyboard goes to the tiles, and comes back to the field with a click.
+		Test.Click("ContentBrowser/Tile/Brick.wwmaterial");
+
+		Test.Click("ContentBrowser/Search");
+		Test.Type("r");
+
+		// "br" is in one name. "r" by itself, which typing over a text that was selected would leave, is in two.
+		CHECK(Test.HasItem("ContentBrowser/Tile/Brick.wwmaterial"));
+		CHECK_FALSE(Test.HasItem("ContentBrowser/Tile/Models/Crate.gltf"));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE(
+		"Tab brings the keyboard into the search field with what it holds selected: what is typed takes its place")
+	{
+		FContentBrowserTest Test;
+		Test.WriteOneOfEach();
+		Test.Refresh();
+		Search(Test, "b");
+		REQUIRE(Test.HasItem("ContentBrowser/Tile/Brick.wwmaterial"));
+		REQUIRE_FALSE(Test.HasItem("ContentBrowser/Tile/Models/Crate.gltf"));
+		// The keyboard goes to a button of the same row, two before the field.
+		Test.Click("ContentBrowser/Refresh");
+
+		// The first Tab shows the keyboard's mark where the keyboard is, the second takes it to the list of kinds, and
+		// the third into the field.
+		constexpr int32 TabCount = 3;
+		for (int32 Tab = 0; Tab < TabCount; ++Tab)
+		{
+			Test.PressKey(EKey::Tab);
+		}
+		Test.Type("r");
+
+		// "r" by itself is in two names. "br", which typing after the text that the field held would leave, is in one.
+		CHECK(Test.HasItem("ContentBrowser/Tile/Brick.wwmaterial"));
+		CHECK(Test.HasItem("ContentBrowser/Tile/Models/Crate.gltf"));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
 	TEST_CASE("In an opened model a search and kinds look at its assets, and at nothing else")
 	{
 		FContentBrowserTest Test;

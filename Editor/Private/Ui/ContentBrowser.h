@@ -76,17 +76,32 @@ public:
 
 	/**
 	 * Goes to what a window made in the project's content, if one asks (FUiRequests::ContentToSelect): to its folder,
-	 * shown whole, selects it, and gives the keyboard to the tiles when the view is next laid out. Selects the file
-	 * that was imported last of what was dropped, if the view shows its folder (FUiRequests::ImportedToSelect). Call it
-	 * in every frame, also while the view is not laid out, so that what was made is shown whenever the view is next.
+	 * shown whole, selects it, and gives the keyboard to the tiles when the view is next laid out. The request is
+	 * taken: of several views, the one that is asked first goes there, and the others stay where they are. Call it in
+	 * every frame in which the view is the one to go there, also while it is not laid out, so that what was made is
+	 * shown whenever the view is next.
 	 */
 	void TakeMadeContent(FUiFrame& Frame);
+
+	/**
+	 * Selects the file that was imported last of what was dropped, if one was in this frame and the view shows its
+	 * folder (FUiRequests::ImportedToSelect); nothing moves for it. The request is left for the other views, each of
+	 * which may show that folder. Call it in every frame, also while the view is not laid out: a view that was not laid
+	 * out since the project was opened shows the top of that project's content, and selects what went there.
+	 */
+	void SelectImported(const FUiFrame& Frame);
 
 	/**
 	 * Has the tree be as wide as it is to begin with from when the view is next laid out, whatever the user dragged it
 	 * to, as the default layout has it. Where the view looks and what is selected in it stay.
 	 */
 	void ResetTreeWidth();
+
+	/**
+	 * Gives the keyboard to the field that narrows what is shown when the view is next laid out, with what the field
+	 * holds selected, so that what is typed next takes its place.
+	 */
+	void FocusSearch();
 
 private:
 	/** Which of the two trees a place is in. */
@@ -272,6 +287,9 @@ private:
 
 	/** True from when the tree is to be as wide as it is to begin with until the view is laid out with it so. */
 	bool bResetTreeWidth = false;
+
+	/** True from when the field that narrows what is shown is to get the keyboard until the view is laid out. */
+	bool bFocusSearch = false;
 
 	/** The content directory that the place is in: for another one, or none, the view begins again at the top. */
 	std::filesystem::path ShownContentDirectory;
