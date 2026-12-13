@@ -8,7 +8,6 @@
 #include "Math/Color.h"
 #include "Object/Class.h"
 #include "Rendering/EnvironmentMap.h"
-#include "Rendering/Image.h"
 #include "Rendering/Material.h"
 #include "Rendering/StaticMesh.h"
 #include "Rendering/Texture.h"
@@ -21,11 +20,12 @@
 #include "Ui/UiFrame.h"
 #include "Ui/UiItems.h"
 #include "Ui/UiKeyboardFocus.h"
+#include "Ui/UiKeys.h"
+#include "Ui/UiPictures.h"
 #include "Ui/UiRectangle.h"
 #include "Ui/UiRequests.h"
 #include "Ui/UiStatistics.h"
 #include "Ui/UiText.h"
-#include "Ui/UiTextures.h"
 #include "Ui/UiTheme.h"
 #include "Ui/UiThumbnails.h"
 #include "Viewport/ViewportDrop.h"
@@ -36,7 +36,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <initializer_list>
 #include <string_view>
 #include <utility>
 
@@ -219,24 +218,6 @@ namespace
 	}
 
 	/**
-	 * Keeps the keys that act on the entities of the scene, Delete, F2, Ctrl+D, Ctrl+C and Ctrl+V, for the window that
-	 * is being laid out, while the keyboard is in it, which is once the user has clicked into it: there they do
-	 * nothing, rather than deleting, renaming, copying or pasting entities that the user does not look at. Asked for
-	 * in every frame, as every shortcut is.
-	 */
-	void KeepSceneKeys()
-	{
-		for (const ImGuiKeyChord Keys : {ImGuiKeyChord(ImGuiKey_Delete),
-				 ImGuiKeyChord(ImGuiKey_F2),
-				 ImGuiKeyChord(ImGuiMod_Ctrl | ImGuiKey_D),
-				 ImGuiKeyChord(ImGuiMod_Ctrl | ImGuiKey_C),
-				 ImGuiKeyChord(ImGuiMod_Ctrl | ImGuiKey_V)})
-		{
-			static_cast<void>(ImGui::Shortcut(Keys, ImGuiInputFlags_RouteFocused));
-		}
-	}
-
-	/**
 	 * Returns true if what is in a folder of the content can be named by an asset path, and so be imported or made
 	 * there: not in a folder whose path has a "#", which begins the key of an asset.
 	 */
@@ -283,7 +264,7 @@ void FContentBrowser::Draw(FUiFrame& Frame)
 			ImGuiChildFlags_ResizeX | ImGuiChildFlags_Borders,
 			TreeFlags))
 	{
-		KeepSceneKeys();
+		FUiKeys::KeepSceneKeys();
 		DrawTree(Frame);
 	}
 	ImGui::EndChild();
@@ -308,7 +289,7 @@ void FContentBrowser::Draw(FUiFrame& Frame)
 	}
 	if (ImGui::BeginChild("##Tiles", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders))
 	{
-		KeepSceneKeys();
+		FUiKeys::KeepSceneKeys();
 		DrawTiles(Frame);
 
 		// A right click beside the tiles is for the folder that is shown.
@@ -461,7 +442,7 @@ void FContentBrowser::DrawFolderMenu(FUiFrame& Frame, const std::string& Folder)
 void FContentBrowser::DrawFolderMenuEntries(FUiFrame& Frame, const std::string& Folder)
 {
 	// The menu has the keyboard while it is open, and the keys that act on the scene's selection do nothing in it.
-	KeepSceneKeys();
+	FUiKeys::KeepSceneKeys();
 	// Files dropped on the menu are for its folder, which it offers to import into, wherever the menu lies: it opens at
 	// the mouse and reaches over the rows or tiles of other folders, none of which counts as hovered under it, or lies
 	// beside the tiles of the folder that is shown.
@@ -996,13 +977,7 @@ void FContentBrowser::DrawTile(FUiFrame& Frame, const FTile& Tile)
 	const ImVec2 WordCorner(Corner.x, Corner.y + (Width - LineHeight) * 0.5f);
 	if (Picture.Texture != nullptr)
 	{
-		const FImage& Image = Picture.Texture->GetImage();
-		const float Scale = Width / static_cast<float>(std::max(Image.GetWidth(), Image.GetHeight()));
-		const ImVec2 Shown(static_cast<float>(Image.GetWidth()) * Scale, static_cast<float>(Image.GetHeight()) * Scale);
-		const ImVec2 ShownMin(Corner.x + (Width - Shown.x) * 0.5f, Corner.y + (Width - Shown.y) * 0.5f);
-		DrawList.AddImage(ImTextureRef(Frame.Textures.AddTexture(*Picture.Texture)),
-			ShownMin,
-			ImVec2(ShownMin.x + Shown.x, ShownMin.y + Shown.y));
+		FUiPictures::DrawInSquare(Frame, DrawList, *Picture.Texture, Corner, Width);
 		Frame.Items.NamePart(ItemName + "/Picture", PictureArea);
 	}
 	else

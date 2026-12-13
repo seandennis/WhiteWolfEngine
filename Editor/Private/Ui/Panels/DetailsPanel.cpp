@@ -15,6 +15,7 @@
 #include "Scene/Entity.h"
 #include "Scene/MissingComponent.h"
 #include "Scene/Scene.h"
+#include "Ui/ImGuiLibrary.h"
 #include "Ui/Panels/UiPanel.h"
 #include "Ui/UiCommands.h"
 #include "Ui/UiFrame.h"
@@ -175,7 +176,7 @@ void FDetailsPanel::Draw(FUiFrame& Frame)
 	}
 
 	// Also when the panel is closed or behind another tab: the widget that began a step is then gone.
-	EndFinishedChange(Frame);
+	ChangeStep.EndFinished(Frame.Editor);
 
 	// The list of component classes is closed by Escape, which the library takes before anything is laid out, by the
 	// class that is chosen in it, and by a click elsewhere, at the end of the frame before; and it is gone with the
@@ -526,22 +527,7 @@ void FDetailsPanel::ApplyChange(FUiFrame& Frame)
 	FEditor& Editor = Frame.Editor;
 	const FPropertyChange& Change = *Pending.Change;
 
-	// What the widget that the user still holds changes goes into the step that the widget began, and so does what
-	// it changes in the frame in which it is let go of: a drag that is given up with Escape puts back the number it
-	// began with, and the step then changes nothing. Anything else begins a step: another widget, or the same one
-	// after an undo has ended its step.
-	const ImGuiContext& Context = *ImGui::GetCurrentContext();
-	const bool bIsFromChangingWidget = Change.HeldItemId != 0
-		? Change.HeldItemId == ChangingItemId
-		: ChangingItemId != 0 && Context.ActiveIdPreviousFrame == ChangingItemId;
-	const bool bContinuesChange = bIsChanging && Editor.IsStepOpen() && bIsFromChangingWidget;
-	if (!bContinuesChange)
-	{
-		FUiCommands::BeginChange(
-			Editor, std::format("{} {}", Change.bIsReset ? "Reset" : "Set", Pending.ChangedPropertyLabel));
-		bIsChanging = true;
-		ChangingItemId = Change.HeldItemId;
-	}
+	ChangeStep.Begin(Editor, Change, Pending.ChangedPropertyLabel);
 	if (Pending.ChangedAssetPath.empty())
 	{
 		FUiCommands::SetProperty(Editor, Pending.ChangedObjectId, Pending.ChangedPropertyName, Change.Value);
@@ -549,26 +535,5 @@ void FDetailsPanel::ApplyChange(FUiFrame& Frame)
 	else
 	{
 		FUiCommands::SetAssetProperty(Editor, Pending.ChangedAssetPath, Pending.ChangedPropertyName, Change.Value);
-	}
-}
-
-void FDetailsPanel::EndFinishedChange(FUiFrame& Frame)
-{
-	if (!bIsChanging)
-	{
-		return;
-	}
-
-	// Held means that the user has not let go of the widget and that it was laid out in this frame. The library
-	// goes on calling a widget active for a frame after it has gone, which is a frame too long for a step to
-	// stay open: whatever was done in that frame would become part of it.
-	const ImGuiContext& Context = *ImGui::GetCurrentContext();
-	const bool bIsStillHeld =
-		ChangingItemId != 0 && Context.ActiveId == ChangingItemId && Context.ActiveIdIsAlive == ChangingItemId;
-	if (!bIsStillHeld)
-	{
-		FUiCommands::EndChange(Frame.Editor);
-		bIsChanging = false;
-		ChangingItemId = 0;
 	}
 }

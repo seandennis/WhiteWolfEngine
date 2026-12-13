@@ -2,8 +2,8 @@
 
 #include "CoreMinimal.h"
 
-#include "Ui/ImGuiLibrary.h"
 #include "Ui/PropertyChange.h"
+#include "Ui/PropertyChangeStep.h"
 #include "Ui/PropertyDefaults.h"
 #include "Ui/PropertyEditor.h"
 
@@ -112,9 +112,6 @@ private:
 	/** Gives the editor the value that the user changed a property to, as a step of the history or part of one. */
 	void ApplyChange(FUiFrame& Frame);
 
-	/** Ends the step of the history that a widget began, once the user has let go of the widget. */
-	void EndFinishedChange(FUiFrame& Frame);
-
 	FPropertyEditor Properties;
 	FPropertyDefaults Defaults;
 
@@ -124,13 +121,8 @@ private:
 	/** What the user has typed into the search field of the list of component classes. */
 	std::string ComponentSearchText;
 
-	/**
-	 * True while a step of the history is open for what a widget of this panel is changing, and the widget that
-	 * the user holds: a number that is dragged through many values changes the scene in every frame, and all of
-	 * it is one step.
-	 */
-	bool bIsChanging = false;
-	ImGuiID ChangingItemId = 0;
+	/** The step of the history that what a widget of the panel changes goes into. */
+	FPropertyChangeStep ChangeStep;
 
 	FPending Pending;
 };
