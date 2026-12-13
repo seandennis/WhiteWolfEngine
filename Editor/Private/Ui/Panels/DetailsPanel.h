@@ -62,6 +62,12 @@ private:
 		std::string ChangedAssetPath;
 		std::string ChangedPropertyName;
 		std::string ChangedPropertyLabel;
+
+		/**
+		 * True if the list of component classes was laid out and is still open: its field holds the keyboard until a
+		 * frame in which it is not (FUiKeyboardFocus).
+		 */
+		bool bIsAddComponentMenuOpen = false;
 	};
 
 	/** Lays out what the panel shows of an entity. */

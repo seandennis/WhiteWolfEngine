@@ -25,10 +25,10 @@ struct FUiFrame;
  * and holds the field from then on, before whatever is laid out after it. A drawer that has lost the keyboard by
  * then, to a window that has to be answered and opened in that frame or to something that was pressed in it, or
  * beside which a button of the mouse went down in that frame, is closed again before its field is laid out, and takes
- * nothing back. A press on the drawer itself in that frame is lost to the field. And the library shows the mark of the
- * keyboard from when it gave the field the keyboard: a drawer that closes hides the mark again if it was hidden when
- * the drawer opened, so that Space is the viewport's key as before, and does not press what was used last in the
- * panel that has the keyboard next.
+ * nothing back. A press on the drawer itself in that frame is lost to the field. The field holds the keyboard through
+ * FUiKeyboardFocus while the drawer is open: a drawer that closes, in whichever way, hides the mark of the keyboard
+ * again if it was hidden when the drawer opened, so that Space is the viewport's key as before, and does not press what
+ * was used last in the panel that has the keyboard next.
  *
  * Its view is its own: where it looks, what it is narrowed to and what is selected in it are not the panel's, and
  * stay while it is closed. While it is open, what a window made in the content is gone to and selected in it, and the
@@ -48,6 +48,12 @@ public:
 	 */
 	static constexpr const char* Title = "Content Drawer";
 
+	/**
+	 * What the names of the drawer's items begin with, which is also the name of the drawer itself as an item and what
+	 * the drawer holds the keyboard by (FUiKeyboardFocus).
+	 */
+	static constexpr const char* ItemPrefix = "ContentDrawer";
+
 	/** Returns true if the drawer is open. */
 	bool IsOpen() const;
 
@@ -61,13 +67,7 @@ public:
 	void Draw(FUiFrame& Frame);
 
 private:
-	/**
-	 * Hides the mark of the keyboard if it was hidden when the drawer was last opened: how a drawer that closes leaves
-	 * the mark, which the library has shown since it gave the drawer's search field the keyboard.
-	 */
-	void HideKeyboardMarkAgain() const;
-
-	FContentBrowser Browser{"ContentDrawer"};
+	FContentBrowser Browser{ItemPrefix};
 
 	bool bIsOpen = false;
 
@@ -76,8 +76,4 @@ private:
 	 * gives the search field the keyboard.
 	 */
 	bool bHasOpened = false;
-
-	/** True if the mark of the keyboard was shown when the drawer was last opened: closing the drawer then leaves it.
-	 */
-	bool bWasKeyboardMarkShown = false;
 };

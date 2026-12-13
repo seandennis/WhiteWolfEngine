@@ -7,6 +7,7 @@ class FImportQueue;
 class FUiClipboard;
 class FUiContent;
 class FUiItems;
+class FUiKeyboardFocus;
 class FUiTextures;
 class FUiThumbnails;
 struct FUiDroppedFiles;
@@ -48,6 +49,12 @@ struct FUiFrame
 
 	/** The clipboard that entities are copied to and pasted from. */
 	FUiClipboard& Clipboard;
+
+	/**
+	 * What gives a text field the keyboard without a click, which a part asks instead of the library and releases once
+	 * the field is done with, so that the mark of the keyboard is hidden again where it was hidden before.
+	 */
+	FUiKeyboardFocus& KeyboardFocus;
 
 	/**
 	 * True once the frame has put the panels where the default layout has them, which it does before it lays them out:

@@ -299,3 +299,23 @@ public:
 	std::unique_ptr<FRenderTarget> Target;
 	FInputState Input;
 };
+
+/**
+ * Drags the tab of the outliner onto the row of tabs of the Details panel and lets go of it there, after which the two
+ * panels share a place, with the outliner in front.
+ */
+inline void DockOutlinerWithDetails(FEditorUiTest& Test)
+{
+	Test.HoldDragBetween(Test.RequireItem("Tab/Outliner").GetCenter(), Test.RequireItem("Tab/Details").GetCenter());
+	// The Details panel may have taken the room that the outliner left: its tab is aimed at where it is now.
+	Test.MoveMouse(Test.RequireItem("Tab/Details").GetCenter());
+	Test.DrawFrames(2);
+	Test.ReleaseMouseButton();
+	Test.DrawFrames(3);
+
+	const FUiRectangle OutlinerTab = Test.RequireItem("Tab/Outliner");
+	const FUiRectangle DetailsTab = Test.RequireItem("Tab/Details");
+	REQUIRE(OutlinerTab.Top == DetailsTab.Top);
+	REQUIRE(OutlinerTab.Left >= DetailsTab.Right);
+	REQUIRE(Test.HasItem("Outliner/Search"));
+}

@@ -9,6 +9,7 @@
 #include "Ui/UiCommands.h"
 #include "Ui/UiFrame.h"
 #include "Ui/UiItems.h"
+#include "Ui/UiKeyboardFocus.h"
 #include "Ui/UiRequests.h"
 
 #include <filesystem>
@@ -64,7 +65,7 @@ void FNewFolderDialog::Draw(FUiFrame& Frame)
 		ImGui::OpenPopup(Title);
 		bWantsToOpen = false;
 	}
-	if (!FUiDialog::Begin(Title))
+	if (!FUiDialog::Begin(Frame, Title))
 	{
 		return;
 	}
@@ -72,7 +73,7 @@ void FNewFolderDialog::Draw(FUiFrame& Frame)
 	ImGui::TextUnformatted("The folder to make in the project's content:");
 	if (bFocusField)
 	{
-		ImGui::SetKeyboardFocusHere();
+		Frame.KeyboardFocus.Ask(Title);
 		bFocusField = false;
 	}
 	ImGui::SetNextItemWidth(FUiDialog::GetFieldWidth());
@@ -99,7 +100,7 @@ void FNewFolderDialog::Draw(FUiFrame& Frame)
 			const FJsonValue* const Folder = Result.GetValue().FindMember("Folder");
 			WW_CHECK(Folder != nullptr && Folder->IsString());
 			Frame.Requests.ContentToSelect = Folder->GetString();
-			ImGui::CloseCurrentPopup();
+			FUiDialog::Close(Frame, Title);
 		}
 		else
 		{
@@ -108,7 +109,7 @@ void FNewFolderDialog::Draw(FUiFrame& Frame)
 	}
 	else if (bWasCancelClicked || FUiDialog::IsAnswerKeyPressed(ImGuiKey_Escape))
 	{
-		ImGui::CloseCurrentPopup();
+		FUiDialog::Close(Frame, Title);
 	}
 	ImGui::EndPopup();
 }

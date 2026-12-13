@@ -2,6 +2,8 @@
 
 #include "Math/Color.h"
 #include "Ui/ImGuiLibrary.h"
+#include "Ui/UiFrame.h"
+#include "Ui/UiKeyboardFocus.h"
 #include "Ui/UiText.h"
 #include "Ui/UiTheme.h"
 
@@ -16,7 +18,7 @@ namespace
 	constexpr float MaxChannel = 255.0f;
 }
 
-bool FUiDialog::Begin(const char* Title)
+bool FUiDialog::Begin(FUiFrame& Frame, const char* Title)
 {
 	const ImGuiViewport* const MainViewport = ImGui::GetMainViewport();
 	ImGui::SetNextWindowPos(MainViewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
@@ -25,6 +27,10 @@ bool FUiDialog::Begin(const char* Title)
 	constexpr ImGuiWindowFlags Flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
 	if (!ImGui::BeginPopupModal(Title, nullptr, Flags))
 	{
+		// A window that is not open holds no keyboard. One that closed itself has released it already (Close). But the
+		// library closes a window that opened in a frame, and was laid out and asked for the keyboard, when another
+		// opens after it in that frame, in its place: that one releases here, in the frame after.
+		Frame.KeyboardFocus.Release(Title);
 		return false;
 	}
 
@@ -43,6 +49,12 @@ bool FUiDialog::Begin(const char* Title)
 		}
 	}
 	return true;
+}
+
+void FUiDialog::Close(FUiFrame& Frame, const char* Title)
+{
+	ImGui::CloseCurrentPopup();
+	Frame.KeyboardFocus.Release(Title);
 }
 
 bool FUiDialog::IsAnswerKeyPressed(ImGuiKey Key)

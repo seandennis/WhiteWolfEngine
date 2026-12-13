@@ -25,7 +25,7 @@ bool FNotSavedDialog::Draw(FUiFrame& Frame)
 		ImGui::OpenPopup(Title);
 		bWantsToOpen = false;
 	}
-	if (!FUiDialog::Begin(Title))
+	if (!FUiDialog::Begin(Frame, Title))
 	{
 		return false;
 	}

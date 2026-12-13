@@ -11,6 +11,7 @@
 #include "Ui/UiCommands.h"
 #include "Ui/UiFrame.h"
 #include "Ui/UiItems.h"
+#include "Ui/UiKeyboardFocus.h"
 #include "Ui/UiRequests.h"
 
 #include <filesystem>
@@ -120,7 +121,7 @@ void FNewMaterialDialog::Draw(FUiFrame& Frame)
 		ImGui::OpenPopup(Title);
 		bWantsToOpen = false;
 	}
-	if (!FUiDialog::Begin(Title))
+	if (!FUiDialog::Begin(Frame, Title))
 	{
 		return;
 	}
@@ -128,7 +129,7 @@ void FNewMaterialDialog::Draw(FUiFrame& Frame)
 	ImGui::TextUnformatted("The file in the project's content to keep the material in:");
 	if (bFocusField)
 	{
-		ImGui::SetKeyboardFocusHere();
+		Frame.KeyboardFocus.Ask(Title);
 		bFocusField = false;
 	}
 	ImGui::SetNextItemWidth(FUiDialog::GetFieldWidth());
@@ -155,7 +156,7 @@ void FNewMaterialDialog::Draw(FUiFrame& Frame)
 			const FJsonValue* const File = Result.GetValue().FindMember("File");
 			WW_CHECK(File != nullptr && File->IsString());
 			Frame.Requests.ContentToSelect = File->GetString();
-			ImGui::CloseCurrentPopup();
+			FUiDialog::Close(Frame, Title);
 		}
 		else
 		{
@@ -164,7 +165,7 @@ void FNewMaterialDialog::Draw(FUiFrame& Frame)
 	}
 	else if (bWasCancelClicked || FUiDialog::IsAnswerKeyPressed(ImGuiKey_Escape))
 	{
-		ImGui::CloseCurrentPopup();
+		FUiDialog::Close(Frame, Title);
 	}
 	ImGui::EndPopup();
 }

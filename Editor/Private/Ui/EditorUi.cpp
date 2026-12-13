@@ -28,6 +28,7 @@
 #include "Ui/UiFrame.h"
 #include "Ui/UiInput.h"
 #include "Ui/UiItems.h"
+#include "Ui/UiKeyboardFocus.h"
 #include "Ui/UiLayout.h"
 #include "Ui/UiRequests.h"
 #include "Ui/UiStatistics.h"
@@ -223,7 +224,8 @@ struct FEditorUi::FImplementation
 			Imports,
 			Thumbnails,
 			Statistics,
-			Clipboard};
+			Clipboard,
+			KeyboardFocus};
 		Frame.bIsContentDrawerOpen = ContentDrawer.IsOpen();
 		MenuBar.Draw(Frame);
 		Toolbar.Draw(Frame);
@@ -329,6 +331,9 @@ struct FEditorUi::FImplementation
 
 	/** What the user interface, and Dear ImGui for its text fields, copies to and pastes from. */
 	FUiClipboard Clipboard;
+
+	/** What gives text fields the keyboard without a click, and hides the mark of the keyboard again after them. */
+	FUiKeyboardFocus KeyboardFocus;
 
 	/**
 	 * True while the window had the keyboard in the last frame. When it gets it back, the user was in another

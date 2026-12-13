@@ -10,6 +10,7 @@
 #include "Ui/UiFrame.h"
 #include "Ui/UiIcons.h"
 #include "Ui/UiItems.h"
+#include "Ui/UiKeyboardFocus.h"
 #include "Ui/UiRequests.h"
 #include "Ui/UiText.h"
 #include "Ui/UiWorkspace.h"
@@ -79,6 +80,15 @@ void FOutlinerPanel::Draw(FUiFrame& Frame)
 		// which the library does not say of a text field that is not laid out.
 		Frame.Requests.EntityToRename.reset();
 		CommitRenaming(Frame.Editor);
+	}
+
+	// A renaming ends within this function, in whichever way it ends: with Enter or Escape, by going elsewhere, out of
+	// sight, or given up in the frame after it began. Its field held the keyboard until then, and the mark of the
+	// keyboard that the field showed is hidden again if it was hidden before, before the next frame would give Space to
+	// what the mark is on.
+	if (!RenamedEntityId.has_value())
+	{
+		Frame.KeyboardFocus.Release(Title);
 	}
 }
 
@@ -381,8 +391,8 @@ void FOutlinerPanel::DrawRenameField(FUiFrame& Frame, int64 EntityId, float Righ
 	if (bFocusRenameField)
 	{
 		// The field that is laid out next has the keyboard from the next frame on, if the panel still has it then and
-		// no button of the mouse is down.
-		ImGui::SetKeyboardFocusHere();
+		// no button of the mouse is down. It holds the keyboard until the renaming ends (Draw).
+		Frame.KeyboardFocus.Ask(Title);
 		bFocusRenameField = false;
 		bIsKeyboardDue = true;
 	}

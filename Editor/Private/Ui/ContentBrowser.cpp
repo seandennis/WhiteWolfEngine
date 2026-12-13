@@ -20,6 +20,7 @@
 #include "Ui/UiDroppedFiles.h"
 #include "Ui/UiFrame.h"
 #include "Ui/UiItems.h"
+#include "Ui/UiKeyboardFocus.h"
 #include "Ui/UiRectangle.h"
 #include "Ui/UiRequests.h"
 #include "Ui/UiStatistics.h"
@@ -578,8 +579,9 @@ void FContentBrowser::DrawToolbar(FUiFrame& Frame)
 	ImGui::SetNextItemWidth(-1.0f);
 	if (bFocusSearch)
 	{
-		// The field that is laid out next has the keyboard from the next frame on.
-		ImGui::SetKeyboardFocusHere();
+		// The field that is laid out next has the keyboard from the next frame on. It holds the keyboard under the
+		// view's prefix, until whoever asked for it releases it.
+		Frame.KeyboardFocus.Ask(ItemPrefix);
 		bFocusSearch = false;
 	}
 	// A field that is given the keyboard without a click, as here or with Tab, has what it holds selected, so that what

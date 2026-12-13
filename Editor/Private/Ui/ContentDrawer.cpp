@@ -4,6 +4,7 @@
 #include "Ui/ImGuiLibrary.h"
 #include "Ui/UiFrame.h"
 #include "Ui/UiItems.h"
+#include "Ui/UiKeyboardFocus.h"
 #include "Ui/UiRectangle.h"
 #include "Ui/UiRequests.h"
 
@@ -76,14 +77,6 @@ void FContentDrawer::Draw(FUiFrame& Frame)
 		{
 			bIsOpen = !bIsOpen;
 			bHasOpened = bIsOpen;
-			if (bIsOpen)
-			{
-				bWasKeyboardMarkShown = ImGui::GetIO().NavVisible;
-			}
-			else
-			{
-				HideKeyboardMarkAgain();
-			}
 		}
 	}
 
@@ -92,8 +85,7 @@ void FContentDrawer::Draw(FUiFrame& Frame)
 	// and opened since, and bring the drawer in front of that window. And the field is from then on the item that the
 	// library holds, before everything that is laid out after it: a button of the mouse that went down in that frame
 	// would lose its click to the field, or not be taken at all. So the drawer that has lost the keyboard by then, or
-	// beside which a button of the mouse went down in that frame, is closed again, before its field is laid out. The
-	// field has shown no mark of the keyboard yet: there is none to hide.
+	// beside which a button of the mouse went down in that frame, is closed again, before its field is laid out.
 	const bool bIsPressedElsewhere = HasMouseButtonGoneDown() && !IsMouseOverWindow(Title);
 	if (bIsOpen && bHasOpenedInFrameBefore && (!IsKeyboardInWindow(Title) || bIsPressedElsewhere))
 	{
@@ -101,6 +93,9 @@ void FContentDrawer::Draw(FUiFrame& Frame)
 	}
 	if (!bIsOpen)
 	{
+		// A drawer that is closed, by a request or in the frame after it opened, holds the keyboard no longer, and the
+		// mark of the keyboard is hidden again if it was hidden when the drawer opened.
+		Frame.KeyboardFocus.Release(ItemPrefix);
 		return;
 	}
 
@@ -146,7 +141,7 @@ void FContentDrawer::Draw(FUiFrame& Frame)
 		Drawer.Top = Corner.y;
 		Drawer.Right = Corner.x + Size.x;
 		Drawer.Bottom = Corner.y + Size.y;
-		Frame.Items.Add("ContentDrawer", Drawer);
+		Frame.Items.Add(ItemPrefix, Drawer);
 
 		const bool bHadSceneToOpen = Frame.Requests.SceneToOpen.has_value();
 		Browser.Draw(Frame);
@@ -167,21 +162,11 @@ void FContentDrawer::Draw(FUiFrame& Frame)
 	const bool bOpensScene = bHasAskedForScene && !Frame.Editor.IsPlaying();
 	if (bHasLostKeyboard || bOpensScene)
 	{
+		// Most clicks that take the keyboard from the drawer hide the mark of the keyboard by themselves, but not a
+		// press on the bar that a panel is scrolled with or on an edge that a window is sized by, nor the right button
+		// that opens a menu: those take the keyboard and leave the mark as it is. It is hidden again in this frame, if
+		// it was hidden when the drawer opened, before the next would give Space to what the mark is on.
 		bIsOpen = false;
-		HideKeyboardMarkAgain();
-	}
-}
-
-void FContentDrawer::HideKeyboardMarkAgain() const
-{
-	// The library shows the mark of the keyboard from when it gives the search field the keyboard, and would go on
-	// showing it on whatever was used last in the panel that has the keyboard next, where Space would then press that
-	// and no longer be the viewport's key. A hand that came with the mouse finds the mark hidden, as it left it. Most
-	// clicks that take the keyboard from the drawer hide the mark by themselves, but not a press on the bar that a
-	// panel is scrolled with or on an edge that a window is sized by, nor the right button that opens a menu: those
-	// take the keyboard and leave the mark as it is.
-	if (!bWasKeyboardMarkShown)
-	{
-		ImGui::SetNavCursorVisible(false);
+		Frame.KeyboardFocus.Release(ItemPrefix);
 	}
 }

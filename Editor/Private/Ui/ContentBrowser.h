@@ -99,7 +99,9 @@ public:
 
 	/**
 	 * Gives the keyboard to the field that narrows what is shown when the view is next laid out, with what the field
-	 * holds selected, so that what is typed next takes its place.
+	 * holds selected, so that what is typed next takes its place. The field holds the keyboard under the prefix of the
+	 * view's items (FUiKeyboardFocus::Ask): whoever calls this releases it under that prefix once the view is done
+	 * with.
 	 */
 	void FocusSearch();
 

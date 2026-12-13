@@ -19,6 +19,7 @@
 #include "Ui/UiCommands.h"
 #include "Ui/UiFrame.h"
 #include "Ui/UiItems.h"
+#include "Ui/UiKeyboardFocus.h"
 #include "Ui/UiNames.h"
 #include "Ui/UiText.h"
 #include "Ui/UiTheme.h"
@@ -37,6 +38,9 @@ namespace
 	/** What Dear ImGui knows the list of component classes by, and the menu of a component. */
 	constexpr const char* AddComponentMenuId = "##AddComponent";
 	constexpr const char* ComponentMenuId = "##ComponentMenu";
+
+	/** What the list of component classes holds the keyboard by while it is open (FUiKeyboardFocus). */
+	constexpr const char* AddComponentMenuHolder = "Details/AddComponent";
 
 	/** The property of an entity that is its transform, and what the steps that change it are called after. */
 	constexpr const char* TransformPropertyName = "RelativeTransform";
@@ -147,11 +151,11 @@ namespace
 
 void FDetailsPanel::Draw(FUiFrame& Frame)
 {
+	Pending = FPending();
 	if (Frame.Workspace.bShowDetails)
 	{
 		if (FUiPanel::Begin(Frame, Title, Frame.Workspace.bShowDetails))
 		{
-			Pending = FPending();
 			const std::vector<int64> Selection = Frame.Editor.GetSelection();
 			const WEntity* const Entity =
 				Selection.empty() ? nullptr : Frame.Editor.GetScene().FindEntityById(Selection.back());
@@ -172,6 +176,15 @@ void FDetailsPanel::Draw(FUiFrame& Frame)
 
 	// Also when the panel is closed or behind another tab: the widget that began a step is then gone.
 	EndFinishedChange(Frame);
+
+	// The list of component classes is closed by Escape, which the library takes before anything is laid out, by the
+	// class that is chosen in it, and by a click elsewhere, at the end of the frame before; and it is gone with the
+	// panel and with the entity that it was opened for. Its field held the keyboard until then, and the mark of the
+	// keyboard is hidden again if it was hidden when the list opened, also where the arrow keys showed it in the list.
+	if (!Pending.bIsAddComponentMenuOpen)
+	{
+		Frame.KeyboardFocus.Release(AddComponentMenuHolder);
+	}
 }
 
 void FDetailsPanel::DrawEntity(FUiFrame& Frame, const WEntity& Entity, std::size_t SelectedCount)
@@ -224,38 +237,38 @@ void FDetailsPanel::DrawAddComponentMenu(FUiFrame& Frame)
 	// A list of many classes is scrolled rather than as long as the window.
 	const float MaxHeight = ImGui::GetTextLineHeightWithSpacing() * ComponentListLineCount;
 	ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, MaxHeight));
-	if (!ImGui::BeginPopup(AddComponentMenuId))
+	if (ImGui::BeginPopup(AddComponentMenuId))
 	{
-		return;
-	}
-
-	if (ImGui::IsWindowAppearing())
-	{
-		// The list opens ready for the first letters of what is wanted.
-		ComponentSearchText.clear();
-		ImGui::SetKeyboardFocusHere();
-	}
-	ImGui::InputTextWithHint("##Search", "Search", &ComponentSearchText);
-	Frame.Items.NameLastItem("Details/AddComponent/Search");
-
-	for (const WClass* const Class : FComponentClasses::GetAddable())
-	{
-		const std::string& ClassName = Class->GetName();
-		const std::string Label = FUiText::MakeClassLabel(ClassName);
-		if (!FUiText::ContainsIgnoringCase(Label, ComponentSearchText))
+		if (ImGui::IsWindowAppearing())
 		{
-			continue;
+			// The list opens ready for the first letters of what is wanted.
+			ComponentSearchText.clear();
+			Frame.KeyboardFocus.Ask(AddComponentMenuHolder);
 		}
+		ImGui::InputTextWithHint("##Search", "Search", &ComponentSearchText);
+		Frame.Items.NameLastItem("Details/AddComponent/Search");
 
-		ImGui::PushID(ClassName.c_str());
-		if (ImGui::Selectable(Label.c_str()))
+		for (const WClass* const Class : FComponentClasses::GetAddable())
 		{
-			Pending.AddedComponentClass = ClassName;
+			const std::string& ClassName = Class->GetName();
+			const std::string Label = FUiText::MakeClassLabel(ClassName);
+			if (!FUiText::ContainsIgnoringCase(Label, ComponentSearchText))
+			{
+				continue;
+			}
+
+			ImGui::PushID(ClassName.c_str());
+			if (ImGui::Selectable(Label.c_str()))
+			{
+				Pending.AddedComponentClass = ClassName;
+			}
+			Frame.Items.NameLastItem(std::format("Details/AddComponent/{}", ClassName));
+			ImGui::PopID();
 		}
-		Frame.Items.NameLastItem(std::format("Details/AddComponent/{}", ClassName));
-		ImGui::PopID();
+		ImGui::EndPopup();
 	}
-	ImGui::EndPopup();
+	// A class that is chosen closes the list in this frame.
+	Pending.bIsAddComponentMenuOpen = ImGui::IsPopupOpen(AddComponentMenuId);
 }
 
 void FDetailsPanel::DrawTransform(FUiFrame& Frame, const WEntity& Entity)

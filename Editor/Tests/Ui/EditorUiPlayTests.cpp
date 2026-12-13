@@ -265,15 +265,15 @@ TEST_SUITE("FEditorUi play")
 			Test.SetKeyDown(EKey::LeftAlt, false);
 			Test.DrawFrames(3);
 		}
-		SUBCASE("The mark on a field of a panel, where Escape has nothing else to do")
+		SUBCASE("The mark on a row of a panel, where Escape has nothing else to do")
 		{
-			// Typing a name and taking it back leaves the keyboard's mark on the field.
-			const int64 EntityId = CreateEntity(Test, "Player");
-			Test.Editor.SetSelection({EntityId});
+			// A click on the row of an entity takes the keyboard there, and the arrow key below takes it to the next
+			// row and shows the keyboard's mark on it.
+			const int64 PlayerId = CreateEntity(Test, "Player");
+			CreateEntity(Test, "Enemy");
 			Test.DrawFrames(3);
-			Test.PressKey(EKey::F2);
-			Test.Type("Typed");
-			Test.PressKey(EKey::Escape);
+			Test.Click(std::format("Outliner/{}", PlayerId));
+			Test.PressKey(EKey::Down);
 		}
 		// While the mark is shown, Space presses what is marked, and the gizmo stays as it is.
 		Test.PressKey(EKey::Space);

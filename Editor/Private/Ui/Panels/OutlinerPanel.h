@@ -26,7 +26,9 @@ struct FUiFrame;
  * nothing. And the library gives the field the keyboard a frame after the renaming began, wherever the keyboard is by
  * then, and holds the field from then on: a renaming that has lost the keyboard by then, to a window that has to be
  * answered and opened in that frame or to something that was pressed in it, or in whose frame a button of the mouse is
- * down, is given up before its field is laid out, which would take the keyboard back, and the press with it.
+ * down, is given up before its field is laid out, which would take the keyboard back, and the press with it. The field
+ * holds the keyboard through FUiKeyboardFocus until the renaming ends, in whichever way, after which the mark of the
+ * keyboard is hidden again if it was hidden before the renaming began. The keyboard stays in the outliner.
  */
 class FOutlinerPanel
 {

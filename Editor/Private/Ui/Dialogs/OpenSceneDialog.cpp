@@ -7,6 +7,7 @@
 #include "Ui/UiCommands.h"
 #include "Ui/UiFrame.h"
 #include "Ui/UiItems.h"
+#include "Ui/UiKeyboardFocus.h"
 
 #include <cstddef>
 #include <format>
@@ -41,7 +42,7 @@ void FOpenSceneDialog::Draw(FUiFrame& Frame)
 		ImGui::OpenPopup(Title);
 		bWantsToOpen = false;
 	}
-	if (!FUiDialog::Begin(Title))
+	if (!FUiDialog::Begin(Frame, Title))
 	{
 		return;
 	}
@@ -90,7 +91,7 @@ void FOpenSceneDialog::Draw(FUiFrame& Frame)
 
 	if (bFocusField)
 	{
-		ImGui::SetKeyboardFocusHere();
+		Frame.KeyboardFocus.Ask(Title);
 		bFocusField = false;
 	}
 	ImGui::SetNextItemWidth(FUiDialog::GetFieldWidth());
@@ -112,7 +113,7 @@ void FOpenSceneDialog::Draw(FUiFrame& Frame)
 		const FCommandResult Result = FUiCommands::OpenScene(Editor, PathText);
 		if (Result.HasSucceeded())
 		{
-			ImGui::CloseCurrentPopup();
+			FUiDialog::Close(Frame, Title);
 		}
 		else
 		{
@@ -121,7 +122,7 @@ void FOpenSceneDialog::Draw(FUiFrame& Frame)
 	}
 	else if (bWasCancelClicked || FUiDialog::IsAnswerKeyPressed(ImGuiKey_Escape))
 	{
-		ImGui::CloseCurrentPopup();
+		FUiDialog::Close(Frame, Title);
 	}
 	ImGui::EndPopup();
 }

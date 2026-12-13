@@ -9,6 +9,7 @@
 #include "Ui/UiCommands.h"
 #include "Ui/UiFrame.h"
 #include "Ui/UiItems.h"
+#include "Ui/UiKeyboardFocus.h"
 
 #include <filesystem>
 #include <vector>
@@ -49,7 +50,7 @@ void FNewProjectDialog::Draw(FUiFrame& Frame)
 		ImGui::OpenPopup(Title);
 		bWantsToOpen = false;
 	}
-	if (!FUiDialog::Begin(Title))
+	if (!FUiDialog::Begin(Frame, Title))
 	{
 		return;
 	}
@@ -60,7 +61,7 @@ void FNewProjectDialog::Draw(FUiFrame& Frame)
 	ImGui::TextUnformatted("The name of the project:");
 	if (bFocusField)
 	{
-		ImGui::SetKeyboardFocusHere();
+		Frame.KeyboardFocus.Ask(Title);
 		bFocusField = false;
 	}
 	ImGui::SetNextItemWidth(FUiDialog::GetFieldWidth());
@@ -101,7 +102,7 @@ void FNewProjectDialog::Draw(FUiFrame& Frame)
 		const FCommandResult Result = FUiCommands::NewProject(Frame.Editor, Directory, NameText);
 		if (Result.HasSucceeded())
 		{
-			ImGui::CloseCurrentPopup();
+			FUiDialog::Close(Frame, Title);
 		}
 		else
 		{
@@ -110,7 +111,7 @@ void FNewProjectDialog::Draw(FUiFrame& Frame)
 	}
 	else if (bWasCancelClicked || FUiDialog::IsAnswerKeyPressed(ImGuiKey_Escape))
 	{
-		ImGui::CloseCurrentPopup();
+		FUiDialog::Close(Frame, Title);
 	}
 	ImGui::EndPopup();
 }

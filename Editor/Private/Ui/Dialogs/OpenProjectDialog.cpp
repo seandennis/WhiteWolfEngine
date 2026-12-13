@@ -8,6 +8,7 @@
 #include "Ui/UiCommands.h"
 #include "Ui/UiFrame.h"
 #include "Ui/UiItems.h"
+#include "Ui/UiKeyboardFocus.h"
 #include "Ui/UiRequests.h"
 
 #include <cstddef>
@@ -40,7 +41,7 @@ void FOpenProjectDialog::Draw(FUiFrame& Frame)
 		ImGui::OpenPopup(Title);
 		bWantsToOpen = false;
 	}
-	if (!FUiDialog::Begin(Title))
+	if (!FUiDialog::Begin(Frame, Title))
 	{
 		return;
 	}
@@ -92,7 +93,7 @@ void FOpenProjectDialog::Draw(FUiFrame& Frame)
 	ImGui::TextUnformatted("The project file, or the directory of the project, to open:");
 	if (bFocusField)
 	{
-		ImGui::SetKeyboardFocusHere();
+		Frame.KeyboardFocus.Ask(Title);
 		bFocusField = false;
 	}
 	ImGui::SetNextItemWidth(FUiDialog::GetFieldWidth());
@@ -117,7 +118,7 @@ void FOpenProjectDialog::Draw(FUiFrame& Frame)
 		const FCommandResult Result = FUiCommands::OpenProject(Frame.Editor, PathText);
 		if (Result.HasSucceeded())
 		{
-			ImGui::CloseCurrentPopup();
+			FUiDialog::Close(Frame, Title);
 		}
 		else
 		{
@@ -128,11 +129,11 @@ void FOpenProjectDialog::Draw(FUiFrame& Frame)
 	{
 		// A project is made in a window of its own, which opens in place of this one.
 		Frame.Requests.bNewProject = true;
-		ImGui::CloseCurrentPopup();
+		FUiDialog::Close(Frame, Title);
 	}
 	else if (bWasCancelClicked || FUiDialog::IsAnswerKeyPressed(ImGuiKey_Escape))
 	{
-		ImGui::CloseCurrentPopup();
+		FUiDialog::Close(Frame, Title);
 	}
 	ImGui::EndPopup();
 }

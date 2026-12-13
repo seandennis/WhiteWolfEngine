@@ -126,7 +126,9 @@ namespace
 		const bool bWantsScale = IsShortcutPressed(ImGuiKey_R);
 
 		// Space also presses the button that the keyboard has been taken to. While the mark of that is shown, the
-		// key is the button's, and is not asked for at all: asking would take it from the button.
+		// key is the button's, and is not asked for at all: asking would take it from the button. A field that is
+		// given the keyboard without a click leaves the mark as it found it (FUiKeyboardFocus), so that Space is the
+		// gizmo's again once the field is done with, unless the user showed the mark before.
 		const bool bWantsNext = !ImGui::GetIO().NavVisible && IsShortcutPressed(ImGuiKey_Space);
 
 		// While a mouse button is held, these keys are the camera's: W and E fly it, and the others are best left
@@ -218,8 +220,8 @@ namespace
 	 * while nobody has asked for the key: once a shortcut asks for it, the key is the shortcut's from the next frame
 	 * on. So the key is asked for only in a frame that begins with none of those to be done. A text field that is given
 	 * the keyboard in this frame is not held yet, and the Escape that comes with it is meant to end its typing all the
-	 * same. The mark of the keyboard is no reason to wait: it needs Escape only to be hidden, and it is shown after
-	 * typing, so that waiting for it would cost the user a press of Escape that seems to do nothing.
+	 * same. The mark of the keyboard is no reason to wait: it needs Escape only to be hidden, and waiting for it would
+	 * cost a user who showed it with the arrow keys a press of Escape that seems to do nothing.
 	 */
 	bool IsEscapeFree()
 	{
@@ -681,7 +683,7 @@ void FMainMenuBar::DrawAboutWindow(FUiFrame& Frame)
 		bWantsAboutWindow = false;
 	}
 
-	if (FUiDialog::Begin(AboutWindowTitle))
+	if (FUiDialog::Begin(Frame, AboutWindowTitle))
 	{
 		ImGui::TextUnformatted("White Wolf Engine");
 		ImGui::TextUnformatted(std::format("Version {}", FEngineVersion::Current().ToString()).c_str());
