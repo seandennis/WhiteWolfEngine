@@ -4,10 +4,15 @@
 
 #include "Json/JsonValue.h"
 #include "Math/LinearColor.h"
+#include "Reflection/EnumNames.h"
+#include "Reflection/EnumValueName.h"
 
+#include <array>
 #include <cmath>
 #include <concepts>
+#include <cstddef>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -18,7 +23,7 @@
  * Describes a value type that can be a reflected property: its name and how it converts to and from JSON.
  *
  * There is a specialization for each such type: bool, the fixed-width integers, float, double, std::string, FVector,
- * FVector3f, FQuat, FTransform and FLinearColor. Each provides:
+ * FVector3f, FQuat, FTransform and FLinearColor, and every enum that a TEnumNames gives names to. Each provides:
  *
  *     static constexpr std::string_view TypeName;
  *     static FJsonValue ToJson(const ValueType& Value);
@@ -26,6 +31,10 @@
  *
  * FromJson returns false and explains why in OutError when Json does not hold a value of the type; OutValue is then
  * in an unspecified but valid state.
+ *
+ * A type whose values have names, as an enum's have, also provides the names, in the order of the values:
+ *
+ *     static constexpr std::array<std::string_view, Count> ValueNames;
  */
 template <typename ValueType>
 struct TPropertyValueTraits;
@@ -240,4 +249,83 @@ struct TPropertyValueTraits<FTransform>
 
 	ENGINE_API static FJsonValue ToJson(const FTransform& Value);
 	ENGINE_API static bool FromJson(const FJsonValue& Json, FTransform& OutValue, std::string& OutError);
+};
+
+/**
+ * An enum that a TEnumNames gives names to (Reflection/EnumNames.h) is saved as the name of its value, a string.
+ * Reading takes one of those names, letter for letter, and refuses anything else with the names that there are. A
+ * value that has no name cannot be written down: saving one is a mistake in the code, and a fatal error.
+ */
+template <typename EnumType>
+	requires THasEnumNames<EnumType>
+struct TPropertyValueTraits<EnumType>
+{
+	static_assert(!TEnumNames<EnumType>::TypeName.empty(), "TEnumNames needs the name of its enum as TypeName");
+	static_assert(AreEnumValuesInOrder<EnumType>(),
+		"TEnumNames needs every value of its enum in Values, in order: the values 0, 1, 2 and so on");
+	static_assert(AreEnumNamesGiven<EnumType>(), "Every value in TEnumNames needs a name");
+	static_assert(AreEnumNamesDistinct<EnumType>(), "No two values in TEnumNames may have the same name");
+
+	static constexpr std::string_view TypeName = TEnumNames<EnumType>::TypeName;
+
+	/** The names of the values, in the order of the values: the name of the value N is ValueNames[N]. */
+	static constexpr std::array<std::string_view, std::size(TEnumNames<EnumType>::Values)> ValueNames = []
+	{
+		std::array<std::string_view, std::size(TEnumNames<EnumType>::Values)> Names{};
+		std::size_t Index = 0;
+		for (const TEnumValueName<EnumType>& Entry : TEnumNames<EnumType>::Values)
+		{
+			Names[Index] = Entry.Name;
+			++Index;
+		}
+		return Names;
+	}();
+
+	static FJsonValue ToJson(const EnumType& Value)
+	{
+		const TEnumNumber<EnumType> Number = GetEnumNumber(Value);
+		const bool bHasName = std::cmp_greater_equal(Number, 0) && std::cmp_less(Number, ValueNames.size());
+		WW_CHECKF(bHasName,
+			"{} has no name for its value {}, which therefore cannot be saved: give it one in TEnumNames<{}>",
+			TypeName,
+			Number,
+			TypeName);
+		return FJsonValue(ValueNames[static_cast<std::size_t>(Number)]);
+	}
+
+	static bool FromJson(const FJsonValue& Json, EnumType& OutValue, std::string& OutError)
+	{
+		if (!Json.IsString())
+		{
+			OutError = std::format("expected one of {} but found {}", ListValueNames(), Json.GetTypeDescription());
+			return false;
+		}
+
+		const std::string& Name = Json.GetString();
+		for (const TEnumValueName<EnumType>& Entry : TEnumNames<EnumType>::Values)
+		{
+			if (Entry.Name == Name)
+			{
+				OutValue = Entry.Value;
+				return true;
+			}
+		}
+		OutError = std::format("\"{}\" is not one of {}", Name, ListValueNames());
+		return false;
+	}
+
+	/** Returns the names of the values, in their order and with a comma between two: "Static, Dynamic, Kinematic". */
+	static std::string ListValueNames()
+	{
+		std::string List;
+		for (const std::string_view Name : ValueNames)
+		{
+			if (!List.empty())
+			{
+				List += ", ";
+			}
+			List += Name;
+		}
+		return List;
+	}
 };

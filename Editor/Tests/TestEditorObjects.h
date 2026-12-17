@@ -15,6 +15,8 @@
 #include "Object/ObjectMacros.h"
 #include "Object/ObjectPtr.h"
 #include "Object/WeakObjectPtr.h"
+#include "Reflection/EnumNames.h"
+#include "Reflection/EnumValueName.h"
 #include "Rendering/Texture.h"
 #include "Scene/Component.h"
 #include "Scene/EndPlayReason.h"
@@ -22,6 +24,7 @@
 
 #include <doctest/doctest.h>
 
+#include <array>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -62,6 +65,31 @@ public:
 	double Range = 1.5;
 };
 
+/** A gear of a gadget: an enum whose values have names, for the tests of how the editor shows and sets one. */
+enum class EEditorTestGear : uint8
+{
+	/** The first value, which a new element of a list of gears has. */
+	Low,
+
+	/** The value that a new gadget has. */
+	Middle,
+
+	/** The last value. */
+	High,
+};
+
+/** The names of the values of EEditorTestGear, which make it a type that properties can have. */
+template <>
+struct TEnumNames<EEditorTestGear>
+{
+	static constexpr std::string_view TypeName = "EEditorTestGear";
+	static constexpr std::array<TEnumValueName<EEditorTestGear>, 3> Values{{
+		{EEditorTestGear::Low, "Low"},
+		{EEditorTestGear::Middle, "Middle"},
+		{EEditorTestGear::High, "High"},
+	}};
+};
+
 /** A component with a property of every kind that the Details panel has a widget for. */
 WCLASS()
 class WEditorTestGadgetComponent : public WComponent
@@ -74,6 +102,12 @@ public:
 
 	WPROPERTY()
 	uint8 Level = 3;
+
+	WPROPERTY(Category = "Motion")
+	EEditorTestGear Gear = EEditorTestGear::Middle;
+
+	WPROPERTY(Category = "Motion")
+	std::vector<EEditorTestGear> Gears;
 
 	WPROPERTY(Category = "Motion")
 	float Speed = 1.5f;

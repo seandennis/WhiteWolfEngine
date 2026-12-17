@@ -94,6 +94,7 @@ TEST_SUITE("TValueProperty")
 		CHECK(FindValueProperty("Rotation").GetTypeName() == "FQuat");
 		CHECK(FindValueProperty("Color").GetTypeName() == "FLinearColor");
 		CHECK(FindValueProperty("Transform").GetTypeName() == "FTransform");
+		CHECK(FindValueProperty("Pace").GetTypeName() == "ETestPace");
 	}
 
 	TEST_CASE("A value property holds no object references")
@@ -205,6 +206,7 @@ TEST_SUITE("TValueProperty")
 		Source->Transform.Location = FVector(-5.0, 6.0, 7.0e9);
 		Source->Transform.Rotation = FQuat(0.0f, 1.0f, 0.0f, 0.0f);
 		Source->Transform.Scale = FVector3f(1.0f, 2.0f, 3.0f);
+		Source->Pace = ETestPace::Fast;
 		WTestValueObject* const Target = NewObject<WTestValueObject>();
 
 		for (const char* const Name : {"bFlag",
@@ -222,7 +224,8 @@ TEST_SUITE("TValueProperty")
 				 "Location",
 				 "Direction",
 				 "Rotation",
-				 "Transform"})
+				 "Transform",
+				 "Pace"})
 		{
 			INFO("Property: ", Name);
 			CHECK(Import(*Target, Name, Export(*Source, Name)));
@@ -244,6 +247,7 @@ TEST_SUITE("TValueProperty")
 		CHECK(Target->Direction == Source->Direction);
 		CHECK(Target->Rotation == Source->Rotation);
 		CHECK(Target->Transform == Source->Transform);
+		CHECK(Target->Pace == Source->Pace);
 	}
 
 	TEST_CASE("A floating-point property accepts an integer")

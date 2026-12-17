@@ -89,7 +89,8 @@ void FPropertyCommands::Register(FCommandRegistry& Registry)
 	Registry.Register(
 		{"Object.GetProperties",
 			"Returns the class of an entity or component and the value of every property that is saved with the "
-			"scene. A reference to an entity or component is its identifier.",
+			"scene. A reference to an entity or component is its identifier, and the value of an enum the name of "
+			"that value.",
 			{ObjectParameter},
 			ECommandEffect::LeavesScene},
 		GetProperties);
@@ -110,6 +111,7 @@ void FPropertyCommands::Register(FCommandRegistry& Registry)
 				FCommandParameter::Required("Value",
 					ECommandArgumentType::Json,
 					"The new value, in the form Object.GetProperty returns it. A reference to an entity or "
-					"component is its identifier, and null is no reference.")}},
+					"component is its identifier, and null is no reference. A value of an enum is the name of one "
+					"of its values; a name that none of them has is refused with the names that they have.")}},
 		SetProperty);
 }

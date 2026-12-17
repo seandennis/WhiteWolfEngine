@@ -68,6 +68,7 @@ namespace
 		"Rotation",
 		"Color",
 		"Transform",
+		"Pace",
 		"Numbers",
 		"Names",
 		"Strong",

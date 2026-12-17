@@ -5,6 +5,7 @@
 #include "Object/ObjectMacros.h"
 #include "Object/ObjectPtr.h"
 #include "Object/WeakObjectPtr.h"
+#include "Reflection/TestEnumProperties.h"
 #include "Scene/Component.h"
 #include "Scene/EndPlayReason.h"
 #include "Scene/Entity.h"
@@ -72,6 +73,12 @@ public:
 
 	WPROPERTY()
 	std::vector<TObjectPtr<WEntity>> Waypoints;
+
+	WPROPERTY()
+	ETestPace Pace = ETestPace::Steady;
+
+	WPROPERTY()
+	std::vector<ETestPace> Paces;
 
 	/** Not saved. */
 	WPROPERTY(Transient)

@@ -64,6 +64,11 @@ std::string WTestValueObject::Describe() const
 	return "base";
 }
 
+ETestPace WTestValueObject::GetFasterPace(ETestPace Current) const
+{
+	return Current == ETestPace::Slow ? ETestPace::Steady : ETestPace::Fast;
+}
+
 std::string WTestDerivedValueObject::Describe() const
 {
 	return "derived";

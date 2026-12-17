@@ -34,6 +34,7 @@
 #include <cstring>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -462,11 +463,16 @@ namespace
 
 	/**
 	 * Returns the value that a new element of a list begins with, as JSON: false, zero, no text, no rotation,
-	 * white, an empty list, no reference. It is what the user then changes, so all it has to be is a value of
-	 * the type.
+	 * white, the first value of an enum, an empty list, no reference. It is what the user then changes, so all it
+	 * has to be is a value of the type.
 	 */
 	FJsonValue MakeNewElement(const FProperty& ElementProperty)
 	{
+		const std::span<const std::string_view> ValueNames = ElementProperty.GetValueNames();
+		if (!ValueNames.empty())
+		{
+			return FJsonValue(ValueNames.front());
+		}
 		const std::string TypeName = ElementProperty.GetTypeName();
 		FJsonValue Zero;
 		if (TryMakeZeroOf<int8, int16, int32, int64, uint8, uint16, uint32, uint64, float, double>(TypeName, Zero))
@@ -911,7 +917,13 @@ FPropertyEditor::FValueEdit FPropertyEditor::EditValue(
 	FValueEdit Edit;
 	const std::string TypeName = Property.GetTypeName();
 
-	if (IsOfType<bool>(TypeName))
+	// Values that have names are asked for first: the name of an enum's type is the code's, and could be that of
+	// another type, whose widget would then read the enum's value as a value of that type.
+	if (!Property.GetValueNames().empty())
+	{
+		Edit = EditNamedValue(Frame, Property, Value, ItemName, Width);
+	}
+	else if (IsOfType<bool>(TypeName))
 	{
 		bool bIsOn = *static_cast<const bool*>(Value);
 		if (ImGui::Checkbox("##Value", &bIsOn))
@@ -1101,6 +1113,41 @@ FPropertyEditor::FValueEdit FPropertyEditor::EditColor(
 		NewColor.A = std::clamp(NewColor.A, 0.0f, 1.0f);
 		Edit.NewValue = TPropertyValueTraits<FLinearColor>::ToJson(NewColor);
 	}
+	return Edit;
+}
+
+FPropertyEditor::FValueEdit FPropertyEditor::EditNamedValue(
+	FUiFrame& Frame, const FProperty& Property, const void* Value, const std::string& ItemName, float Width)
+{
+	FValueEdit Edit;
+
+	// A value is known by its name, which is what it is saved as and what Object.SetProperty takes.
+	FScenePropertyContext Context(Frame.Editor.GetScene());
+	const FJsonValue Current = Property.ExportJson(Value, Context);
+	const std::string& CurrentName = Current.GetString();
+
+	// The names are the code's, and are written by FUiNames: neither the field nor a line has one as its own
+	// text, which would end at the first "##" in it.
+	ImGui::SetNextItemWidth(Width);
+	if (ImGui::BeginCombo("##Value", nullptr))
+	{
+		for (const std::string_view Name : Property.GetValueNames())
+		{
+			// Told apart by name, which no two values share. The lines are named below a part of their own, so that
+			// a value named as a part of the row, as "Reset" or "Label", is not taken for that part.
+			ImGui::PushID(Name.data(), Name.data() + Name.size());
+			const std::string LineName = std::format("{}/Values/{}", ItemName, Name);
+			if (FUiNames::Selectable(Frame, LineName, FUiText::SplitWords(Name), Name == CurrentName))
+			{
+				Edit.NewValue = FJsonValue(Name);
+			}
+			ImGui::PopID();
+		}
+		ImGui::EndCombo();
+	}
+	// The list is a window of its own; ending it makes the field the last item again.
+	Frame.Items.NameLastItem(ItemName);
+	FUiNames::WriteInField(FUiText::SplitWords(CurrentName));
 	return Edit;
 }
 

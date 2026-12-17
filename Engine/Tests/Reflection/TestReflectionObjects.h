@@ -8,6 +8,7 @@
 #include "Object/ObjectPtr.h"
 #include "Object/WeakObjectPtr.h"
 #include "Reflection/PropertyJsonContext.h"
+#include "Reflection/TestEnumProperties.h"
 
 #include <string>
 #include <vector>
@@ -75,6 +76,9 @@ public:
 	FTransform Transform;
 
 	WPROPERTY()
+	ETestPace Pace = ETestPace::Steady;
+
+	WPROPERTY()
 	std::vector<int32> Numbers;
 
 	WPROPERTY()
@@ -133,6 +137,10 @@ public:
 	{
 		return PrivateValue;
 	}
+
+	/** Returns the pace after Current, and Fast for Fast. */
+	WFUNCTION()
+	ETestPace GetFasterPace(ETestPace Current) const;
 
 	void SetPrivateValue(int32 NewValue)
 	{

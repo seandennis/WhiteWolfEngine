@@ -6,7 +6,9 @@
 #include "Reflection/PropertyFlags.h"
 #include "Reflection/PropertySpecifiers.h"
 
+#include <span>
 #include <string>
+#include <string_view>
 
 class FJsonValue;
 class IObjectReferenceVisitor;
@@ -39,6 +41,13 @@ public:
 
 	/** Returns the C++ type of the value as it is written in source: "int32", "FVector", "TObjectPtr<WDoor>". */
 	virtual std::string GetTypeName() const = 0;
+
+	/**
+	 * Returns the names of the values that a value of the property can be, in the order of the values, for a
+	 * property of an enum that a TEnumNames gives names to (Reflection/EnumNames.h): such a value is saved as its
+	 * name, and read from it. Empty for every other property, an array of an enum's included.
+	 */
+	virtual std::span<const std::string_view> GetValueNames() const;
 
 	EPropertyFlags GetFlags() const
 	{

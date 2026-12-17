@@ -22,7 +22,8 @@ struct FUiFrame;
 /**
  * Lays out the rows that show the values of reflected properties and let the user change them: a box to tick for
  * a bool, a number to drag or type for a number, three for a vector, angles for a rotation, a colour to pick, a
- * list to choose from for a reference to an entity or component, and so on for every type that can be a property.
+ * list to choose from for an enum and for a reference to an entity or component, and so on for every type that can
+ * be a property.
  *
  * The rows go into a table of two columns, what a value is called and the value, begun with BeginRows. A widget
  * does not change the value it shows. When the user has changed what it shows, the function that laid it out
@@ -163,6 +164,15 @@ private:
 	 * amounts of light.
 	 */
 	static FValueEdit EditColor(FUiFrame& Frame, const FLinearColor& Color, const std::string& ItemName, float Width);
+
+	/**
+	 * Lays out the value of a property whose values have names, as an enum's have (FProperty::GetValueNames): a
+	 * list of the names to choose from, whose lines are named "<ItemName>/Values/<name of the value>". A line that
+	 * is chosen gives its name, also the line of the value that the property has, as the list of a reference does:
+	 * a command that changes nothing makes no step of the history (D-041).
+	 */
+	static FValueEdit EditNamedValue(
+		FUiFrame& Frame, const FProperty& Property, const void* Value, const std::string& ItemName, float Width);
 
 	/**
 	 * Lays out a reference to an object of a class: a list of the scene's entities or components to choose from,

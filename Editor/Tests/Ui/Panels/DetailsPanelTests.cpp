@@ -83,6 +83,19 @@ namespace
 		return Count;
 	}
 
+	/**
+	 * Returns the colour of a line of a list near its right end and half-way down, where it has no letters: the
+	 * colour that marks a line, or that of the list.
+	 */
+	FColor ReadLineBackground(const FEditorUiTest& Test, const std::string& ItemName)
+	{
+		constexpr float PartOfWidth = 0.9f;
+		const FUiRectangle Rectangle = Test.RequireItem(ItemName);
+		const int32 X = static_cast<int32>(Rectangle.Left + Rectangle.GetWidth() * PartOfWidth);
+		const int32 Y = static_cast<int32>(Rectangle.Top + Rectangle.GetHeight() / 2.0f);
+		return Test.ReadPicture().GetPixel(X, Y);
+	}
+
 	/** Creates an entity in the editor's scene, selects it and shows it in the panel. */
 	int64 AddSelectedEntity(FEditorUiTest& Test, const char* Name)
 	{
@@ -682,6 +695,75 @@ TEST_SUITE("FDetailsPanel")
 		Test.PressKey(EKey::Escape);
 		CHECK_FALSE(Test.HasItem(Row(Ids.Component, "Tint/Picker")));
 		CHECK(CountLoggedErrors(Test.Capture) == 0);
+	}
+
+	TEST_CASE("An enum is chosen from a list of the names of its values, and each choice is one step")
+	{
+		FEditorUiTest Test(SurfaceWidth, SurfaceHeight);
+		const FGadgetIds Ids = AddSelectedGadget(Test);
+		const std::string Field = Row(Ids.Component, "Gear");
+		REQUIRE(GetGadget(Test, Ids).Gear == EEditorTestGear::Middle);
+		CHECK_FALSE(Test.HasItem(Row(Ids.Component, "Gear/Values/Low")));
+		const int32 MiddleInk = CountInk(Test, Field);
+
+		Test.Click(Field);
+		const std::string LowLine = Row(Ids.Component, "Gear/Values/Low");
+		const std::string MiddleLine = Row(Ids.Component, "Gear/Values/Middle");
+		const std::string HighLine = Row(Ids.Component, "Gear/Values/High");
+		REQUIRE(Test.HasItem(LowLine));
+		REQUIRE(Test.HasItem(MiddleLine));
+		REQUIRE(Test.HasItem(HighLine));
+		// The line of the value that the field has is marked, and no other.
+		CHECK(ReadLineBackground(Test, MiddleLine) != ReadLineBackground(Test, HighLine));
+		CHECK(ReadLineBackground(Test, LowLine) == ReadLineBackground(Test, HighLine));
+		Test.Click(LowLine);
+
+		CHECK(GetGadget(Test, Ids).Gear == EEditorTestGear::Low);
+		CHECK(GetLastStepName(Test) == "Set Gear");
+		CHECK_FALSE(Test.Editor.IsStepOpen());
+		CHECK_FALSE(Test.HasItem(Row(Ids.Component, "Gear/Values/Low")));
+		// The field says which value it has: the name of one of three letters has less ink than one of six.
+		CHECK(CountInk(Test, Field) < MiddleInk);
+		const std::vector<std::string> StepsAfterChoice = Test.Editor.GetHistory().GetUndoStepNames();
+
+		// The line of the value that the field has gives that value again, as the list of a reference does, which
+		// changes nothing and so makes no step.
+		Test.Click(Field);
+		CHECK(ReadLineBackground(Test, LowLine) != ReadLineBackground(Test, HighLine));
+		CHECK(ReadLineBackground(Test, MiddleLine) == ReadLineBackground(Test, HighLine));
+		Test.Click(LowLine);
+		CHECK(GetGadget(Test, Ids).Gear == EEditorTestGear::Low);
+		CHECK(Test.Editor.GetHistory().GetUndoStepNames() == StepsAfterChoice);
+		CHECK_FALSE(Test.Editor.IsStepOpen());
+
+		// The arrow puts back what a new gadget has; an undo takes that back, and another the whole choice.
+		Test.Click(Row(Ids.Component, "Gear/Reset"));
+		CHECK(GetGadget(Test, Ids).Gear == EEditorTestGear::Middle);
+		CHECK(GetLastStepName(Test) == "Reset Gear");
+		Test.PressKey(EKey::Z, {EKey::LeftControl});
+		CHECK(GetGadget(Test, Ids).Gear == EEditorTestGear::Low);
+		Test.PressKey(EKey::Z, {EKey::LeftControl});
+		CHECK(GetGadget(Test, Ids).Gear == EEditorTestGear::Middle);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A new element of a list of an enum has the first value, and is chosen like any value of one")
+	{
+		FEditorUiTest Test(SurfaceWidth, SurfaceHeight);
+		const FGadgetIds Ids = AddSelectedGadget(Test);
+		REQUIRE(GetGadget(Test, Ids).Gears.empty());
+
+		Test.Click(Row(Ids.Component, "Gears/Add"));
+		CHECK(GetGadget(Test, Ids).Gears == std::vector<EEditorTestGear>{EEditorTestGear::Low});
+
+		Test.Click(Row(Ids.Component, "Gears/0"));
+		Test.Click(Row(Ids.Component, "Gears/0/Values/High"));
+		Test.Click(Row(Ids.Component, "Gears/Add"));
+
+		const std::vector<EEditorTestGear> Expected = {EEditorTestGear::High, EEditorTestGear::Low};
+		CHECK(GetGadget(Test, Ids).Gears == Expected);
+		CHECK(GetLastStepName(Test) == "Set Gears");
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
 	TEST_CASE("A reference to an entity or to a component is chosen from a list of those of the scene")

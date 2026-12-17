@@ -6,12 +6,14 @@
 #include "Reflection/Property.h"
 #include "Reflection/PropertyValueTraits.h"
 
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 
 /**
- * A property whose value is a plain value type: a boolean, a number, a string or one of the math types. ValueType
- * must have a TPropertyValueTraits specialization.
+ * A property whose value is a plain value type: a boolean, a number, a string, one of the math types or an enum
+ * whose values have names. ValueType must have a TPropertyValueTraits specialization.
  */
 template <typename ValueType>
 class TValueProperty final : public FProperty
@@ -25,6 +27,18 @@ public:
 	std::string GetTypeName() const override
 	{
 		return std::string(TPropertyValueTraits<ValueType>::TypeName);
+	}
+
+	std::span<const std::string_view> GetValueNames() const override
+	{
+		if constexpr (requires { TPropertyValueTraits<ValueType>::ValueNames; })
+		{
+			return TPropertyValueTraits<ValueType>::ValueNames;
+		}
+		else
+		{
+			return FProperty::GetValueNames();
+		}
 	}
 
 	FJsonValue ExportJson(const void* Value, IPropertyJsonContext& /*Context*/) const override

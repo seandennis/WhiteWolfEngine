@@ -6,12 +6,15 @@
 #include "Object/TestObjects.h"
 #include "Reflection/FunctionFactory.h"
 #include "Reflection/ObjectProperty.h"
+#include "Reflection/Property.h"
+#include "Reflection/TestEnumProperties.h"
 #include "Reflection/TestReflectionObjects.h"
 #include "TestSupport/FatalErrorException.h"
 #include "TestSupport/ScopedLogCapture.h"
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <ostream>
@@ -36,11 +39,12 @@ TEST_SUITE("FFunction")
 	{
 		const std::vector<std::unique_ptr<FFunction>>& Functions = WTestValueObject::StaticClass()->GetOwnFunctions();
 
-		REQUIRE(Functions.size() == 12);
+		REQUIRE(Functions.size() == 13);
 		CHECK(Functions[0]->GetName() == "Add");
 		CHECK(Functions[1]->GetName() == "SetText");
 		CHECK(Functions[10]->GetName() == "Describe");
 		CHECK(Functions[11]->GetName() == "GetPrivateValue");
+		CHECK(Functions[12]->GetName() == "GetFasterPace");
 		CHECK(WTestDerivedValueObject::StaticClass()->GetOwnFunctions().empty());
 	}
 
@@ -209,6 +213,26 @@ TEST_SUITE("FFunction")
 		FindTestFunction("TryDivide").Invoke(Object, Arguments, &bSucceeded);
 		CHECK_FALSE(bSucceeded);
 		CHECK(Quotient == 42);
+	}
+
+	TEST_CASE("An enum with names is a parameter and a result like any value, described with the names")
+	{
+		const FScopedObjectTest ObjectTest;
+		WTestValueObject* const Object = NewObject<WTestValueObject>();
+		const FFunction& GetFasterPace = FindTestFunction("GetFasterPace");
+		REQUIRE(GetFasterPace.GetParameters().size() == 1);
+		REQUIRE(GetFasterPace.GetReturnProperty() != nullptr);
+		const FProperty& Parameter = *GetFasterPace.GetParameters()[0];
+		const std::vector<std::string_view> Names = {"Slow", "Steady", "Fast"};
+		ETestPace Current = ETestPace::Slow;
+		ETestPace Faster = ETestPace::Slow;
+		const std::array<void*, 1> Arguments{&Current};
+
+		CHECK(Parameter.GetTypeName() == "ETestPace");
+		CHECK(std::ranges::equal(Parameter.GetValueNames(), Names));
+		CHECK(GetFasterPace.GetReturnProperty()->GetTypeName() == "ETestPace");
+		GetFasterPace.Invoke(Object, Arguments, &Faster);
+		CHECK(Faster == ETestPace::Steady);
 	}
 
 	TEST_CASE("Invoke passes and returns objects as TObjectPtr")

@@ -1,4 +1,7 @@
 #include "Assets/TestAssets.h"
+#include "Commands/CommandDescription.h"
+#include "Commands/CommandParameter.h"
+#include "Commands/CommandRegistry.h"
 #include "Editor.h"
 #include "Rendering/Material.h"
 #include "Rendering/StaticMesh.h"
@@ -12,6 +15,7 @@
 #include <glm/geometric.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <algorithm>
 #include <format>
 #include <ostream>
 #include <string>
@@ -338,6 +342,97 @@ TEST_SUITE("Property commands")
 		CHECK(Test.Component->Label == "Unnamed");
 		CHECK(Test.Component->TargetEntity.Get() == Test.Player);
 		CHECK(Test.Component->Scores == std::vector<int32>{7, 8});
+	}
+
+	TEST_CASE("An enum is read as the name of its value, and set from the name of a value")
+	{
+		FPropertyCommandTest Test;
+		const WEditorTestGadgetComponent* const Gadget = Test.Player->AddComponent<WEditorTestGadgetComponent>();
+		REQUIRE(Gadget != nullptr);
+		const auto Execute = [&Test, Gadget](std::string_view CommandName, std::string_view Rest)
+		{
+			return Test.Execute(
+				CommandName, std::format(R"({{"Object": {}, "Property": "Gear"{}}})", Gadget->GetId(), Rest));
+		};
+
+		const FCommandResult Read = Execute("Object.GetProperty", "");
+		REQUIRE(Read.HasSucceeded());
+		CHECK(Read.GetValue() == FJsonValue("Middle"));
+
+		const FCommandResult Written = Execute("Object.SetProperty", R"(, "Value": "High")");
+		REQUIRE(Written.HasSucceeded());
+		CHECK(Gadget->Gear == EEditorTestGear::High);
+
+		// A list of an enum is a list of names.
+		REQUIRE(Test.Execute("Object.SetProperty",
+						std::format(R"({{"Object": {}, "Property": "Gears", "Value": ["Low", "High", "Low"]}})",
+							Gadget->GetId()))
+					.HasSucceeded());
+		const std::vector<EEditorTestGear> Expected = {
+			EEditorTestGear::Low, EEditorTestGear::High, EEditorTestGear::Low};
+		CHECK(Gadget->Gears == Expected);
+	}
+
+	TEST_CASE("An enum is not set from what names no value of it, and the refusal names the values there are")
+	{
+		FPropertyCommandTest Test;
+		WEditorTestGadgetComponent* const Gadget = Test.Player->AddComponent<WEditorTestGadgetComponent>();
+		REQUIRE(Gadget != nullptr);
+		Gadget->Gears = {EEditorTestGear::High};
+		std::string PropertyName = "Gear";
+		std::string ValueText;
+		std::string ExpectedReason;
+
+		SUBCASE("A name that no value has")
+		{
+			ValueText = R"("Overdrive")";
+			ExpectedReason = R"("Overdrive" is not one of Low, Middle, High)";
+		}
+		SUBCASE("The name of a value in other capitals")
+		{
+			ValueText = R"("high")";
+			ExpectedReason = R"("high" is not one of Low, Middle, High)";
+		}
+		SUBCASE("The number of a value")
+		{
+			ValueText = "2";
+			ExpectedReason = "expected one of Low, Middle, High but found a number";
+		}
+		SUBCASE("A list with an element that names no value, after one that does")
+		{
+			PropertyName = "Gears";
+			ValueText = R"(["Low", "Neutral"])";
+			ExpectedReason = R"(element 1: "Neutral" is not one of Low, Middle, High)";
+		}
+
+		const FCommandResult Result = Test.Execute("Object.SetProperty",
+			std::format(
+				R"({{"Object": {}, "Property": "{}", "Value": {}}})", Gadget->GetId(), PropertyName, ValueText));
+
+		CHECK_FALSE(Result.HasSucceeded());
+		CHECK(Result.GetError() ==
+			std::format("The property \"{}\" of the class WEditorTestGadgetComponent was not changed: {}.",
+				PropertyName,
+				ExpectedReason));
+		CHECK(Gadget->Gear == EEditorTestGear::Middle);
+		CHECK(Gadget->Gears == std::vector<EEditorTestGear>{EEditorTestGear::High});
+	}
+
+	TEST_CASE("The commands tell an agent that the value of an enum is the name of one of its values")
+	{
+		FPropertyCommandTest Test;
+		const FCommandDescription* const GetProperties = Test.Editor.GetCommands().Find("Object.GetProperties");
+		const FCommandDescription* const SetProperty = Test.Editor.GetCommands().Find("Object.SetProperty");
+		REQUIRE(GetProperties != nullptr);
+		REQUIRE(SetProperty != nullptr);
+		const auto Value = std::ranges::find(SetProperty->Parameters, "Value", &FCommandParameter::Name);
+		REQUIRE(Value != SetProperty->Parameters.end());
+
+		// The descriptions are all that an agent knows of a command: they say what an enum takes before a refusal
+		// does, which the editor would log as a warning for the user to see.
+		CHECK(GetProperties->Summary.ends_with("and the value of an enum the name of that value."));
+		CHECK(Value->Description.ends_with("A value of an enum is the name of one of its values; a name that none of "
+										   "them has is refused with the names that they have."));
 	}
 
 	TEST_CASE("Properties that are not saved are neither read nor changed")

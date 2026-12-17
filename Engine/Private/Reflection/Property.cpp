@@ -31,6 +31,11 @@ const void* FProperty::GetValuePtr(const WObject* Container) const
 	return GetValuePtr(const_cast<WObject*>(Container));
 }
 
+std::span<const std::string_view> FProperty::GetValueNames() const
+{
+	return {};
+}
+
 bool FProperty::ContainsObjectReferences() const
 {
 	return false;
