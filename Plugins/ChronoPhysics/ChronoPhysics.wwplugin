@@ -1,0 +1,8 @@
+{
+  "Format": "WhiteWolfPlugin",
+  "Version": 1,
+  "Name": "ChronoPhysics",
+  "PluginVersion": "1.0.0",
+  "Description": "Physics on Project Chrono: rigid bodies that fall, collide and rest.",
+  "Dependencies": []
+}

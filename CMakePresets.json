@@ -24,6 +24,15 @@
       }
     },
     {
+      "name": "windows-no-plugins",
+      "displayName": "Windows x64, Visual Studio (MSVC), without plugins",
+      "description": "The product toolchain with every plugin off: nothing that only a plugin needs is downloaded or built.",
+      "inherits": "windows",
+      "cacheVariables": {
+        "WW_PLUGIN_CHRONO_PHYSICS": "OFF"
+      }
+    },
+    {
       "name": "linux-gcc",
       "displayName": "Linux, GCC (development only)",
       "description": "Development build used to cross-check the code with a second compiler.",
@@ -36,6 +45,15 @@
         "type": "equals",
         "lhs": "${hostSystemName}",
         "rhs": "Linux"
+      }
+    },
+    {
+      "name": "linux-gcc-no-plugins",
+      "displayName": "Linux, GCC, without plugins (development only)",
+      "description": "The GCC development build with every plugin off: nothing that only a plugin needs is downloaded or built.",
+      "inherits": "linux-gcc",
+      "cacheVariables": {
+        "WW_PLUGIN_CHRONO_PHYSICS": "OFF"
       }
     },
     {
@@ -82,8 +100,18 @@
       "configuration": "Release"
     },
     {
+      "name": "windows-no-plugins-debug",
+      "configurePreset": "windows-no-plugins",
+      "configuration": "Debug"
+    },
+    {
       "name": "linux-gcc-debug",
       "configurePreset": "linux-gcc",
+      "configuration": "Debug"
+    },
+    {
+      "name": "linux-gcc-no-plugins-debug",
+      "configurePreset": "linux-gcc-no-plugins",
       "configuration": "Debug"
     },
     {
@@ -127,9 +155,21 @@
       "configuration": "Release"
     },
     {
+      "name": "windows-no-plugins-debug",
+      "inherits": "test-base",
+      "configurePreset": "windows-no-plugins",
+      "configuration": "Debug"
+    },
+    {
       "name": "linux-gcc-debug",
       "inherits": "test-base",
       "configurePreset": "linux-gcc",
+      "configuration": "Debug"
+    },
+    {
+      "name": "linux-gcc-no-plugins-debug",
+      "inherits": "test-base",
+      "configurePreset": "linux-gcc-no-plugins",
       "configuration": "Debug"
     },
     {
@@ -189,6 +229,24 @@
       ]
     },
     {
+      "name": "windows-no-plugins-debug",
+      "displayName": "Windows without plugins: configure, build and test (Debug)",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "windows-no-plugins"
+        },
+        {
+          "type": "build",
+          "name": "windows-no-plugins-debug"
+        },
+        {
+          "type": "test",
+          "name": "windows-no-plugins-debug"
+        }
+      ]
+    },
+    {
       "name": "linux-gcc-debug",
       "displayName": "Linux GCC: configure, build and test (Debug)",
       "steps": [
@@ -203,6 +261,24 @@
         {
           "type": "test",
           "name": "linux-gcc-debug"
+        }
+      ]
+    },
+    {
+      "name": "linux-gcc-no-plugins-debug",
+      "displayName": "Linux GCC without plugins: configure, build and test (Debug)",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "linux-gcc-no-plugins"
+        },
+        {
+          "type": "build",
+          "name": "linux-gcc-no-plugins-debug"
+        },
+        {
+          "type": "test",
+          "name": "linux-gcc-no-plugins-debug"
         }
       ]
     },

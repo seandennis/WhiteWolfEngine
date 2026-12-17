@@ -26,6 +26,7 @@ This file is the working agreement for every agent (and human) who changes this 
 | Source control | Git, on the `PATH`. CMake also uses it to fetch the pinned third-party sources |
 | Graphics | Vulkan 1.3, from the driver of a graphics card or from a software implementation such as Lavapipe. Needed to run the renderer and its tests, not to build. No Vulkan SDK is required |
 | Formatter | clang-format 18 (exactly major version 18) |
+| Physics | Nothing to install: Project Chrono, which the ChronoPhysics plugin is built on, is downloaded by the first configure and built by the first build, with the compiler above (D-124) |
 | Development cross-checks | GCC 13+, Clang 18+ and Ninja on Linux. Not a shipping platform; see D-004 |
 
 On Windows, run every command below from a **Developer PowerShell for VS** (2022 or 2026) so that `cmake` and `ctest` are on the `PATH`. The developer shell does not add `git`: install Git for Windows, or add the copy bundled with Visual Studio (`Common7\IDE\CommonExtensions\Microsoft\TeamFoundation\Team Explorer\Git\cmd` under the Visual Studio installation) to the `PATH`. The first configure needs internet access to fetch the pinned third-party sources.
@@ -49,11 +50,18 @@ cmake --build --preset windows-debug      # build Debug   (or windows-release)
 ctest --preset windows-debug              # run all tests (or windows-release)
 ```
 
+The ChronoPhysics plugin is on by default, and its first build builds Project Chrono's core library, once for each configuration, which takes minutes (README.md says how many): the first configure downloads Chrono (568 MiB) and Eigen and configures Chrono as a project of its own, and the target `BuildChronoCore`, which the plugin waits for, builds Chrono's library and keeps it in `Build/<configure preset>/_deps/chrono-install/` until what decides its build changes (D-124). `cmake --build --preset windows-debug --target BuildChronoCore` builds it alone. With every plugin off, nothing that only a plugin needs is downloaded or built:
+
+```
+cmake --workflow --preset windows-no-plugins-debug
+```
+
 Development cross-checks on Linux use the same pattern with these presets:
 
 | Workflow preset | What it checks |
 | --- | --- |
 | `linux-gcc-debug`, `linux-gcc-release` | GCC with warnings as errors |
+| `linux-gcc-no-plugins-debug` | GCC with warnings as errors and every plugin off |
 | `linux-clang-debug` | Clang with warnings as errors |
 | `linux-sanitize` | GCC with AddressSanitizer, LeakSanitizer and UBSan; any report fails the test run |
 
@@ -67,6 +75,7 @@ CMake options:
 | --- | --- | --- |
 | `WW_BUILD_TESTS` | `ON` | Build the unit tests and register them with CTest |
 | `WW_SANITIZERS` | empty | Sanitizers for GCC/Clang development builds, for example `address;undefined` |
+| `WW_PLUGIN_CHRONO_PHYSICS` | `ON` | Build the ChronoPhysics plugin, and download and build Project Chrono for it (D-124). Off, nothing of it is downloaded |
 
 ## Test commands
 
@@ -78,15 +87,16 @@ Build\windows\Binaries\Debug\EngineTests.exe --test-suite="FVersion"
 Build\windows\Binaries\Debug\EngineTests.exe --test-case="*Parse*"
 ```
 
-- Tests use [doctest](https://github.com/doctest/doctest). Each module has one test executable, `<Module>Tests`, built from every file under `<Module>/Tests/`, and one CTest entry of the same name: `EngineTests` and `EditorTests`. The build tools have their own: `HeaderToolTests` and `ShaderCompilerTests`.
+- Tests use [doctest](https://github.com/doctest/doctest). Each module has one test executable, `<Module>Tests`, built from every file under `<Module>/Tests/`, and one CTest entry of the same name: `EngineTests` and `EditorTests`, and for each plugin of the product `ChronoPhysicsTests`, built only when the plugin is. The build tools have their own: `HeaderToolTests` and `ShaderCompilerTests`.
 - Tests are headless: they never open a window, wait for input or need a display. The renderer tests do need Vulkan 1.3: they create an `FRenderDevice`, draw to an `FRenderTarget` and read the pixels back, on whatever graphics card or software driver the machine has. A machine without Vulkan fails them; it does not skip them.
 - Test executables are built with `DOCTEST_CONFIG_NO_MULTITHREADING`: call doctest assertions (`CHECK`, `REQUIRE`) on the main thread only. A test may start threads that run engine code. A test that needs a window creates an `FScopedHeadlessPlatform` (`Tests/Platform/ScopedHeadlessPlatform.h`), under which `FWindow::Create` makes windows that exist in memory only, and feeds input through `Window->GetInput().HandleKeyEvent(...)`.
 - `WhiteWolfEditor.ServesAnAgent` is a CTest entry that starts the editor's executable as an agent does, gives it the messages of `Editor/Tests/Agent/AgentSession.jsonl` on its standard input and checks its answers (`RunAgentSession.cmake`). `WhiteWolfEditor.TakesPathsOfAnyLetters` starts it with a path of letters of other languages for its screenshot and finds the picture there (`RunScreenshotOfAnyName.cmake`).
-- **The test plugins.** `EngineTests` and `EditorTests` are built after the two plugins of `Engine/TestPlugins/`, and `EngineTests` also after the libraries of `Engine/TestLibraries/`, and the `main` of each points the plugin manager at `TestPlugins` beside the engine's library before any test runs, so that no test depends on which plugins the build has (D-116). A test that activates plugins, or points the manager at another directory, creates an `FScopedTestPlugins` (`TestSupport/ScopedTestPlugins.h`), which points the manager at the test plugins or at the directory it is given, and puts back the directory and the active plugins when it goes. A library stays loaded until the process ends, and a test may run alone or after any other: a test activates the plugins it needs, checks only what follows from that, and never assumes that a test plugin is not loaded yet. An editor that opens a project makes that project's plugins the active ones, and one that is destroyed with a project open makes none active (D-118): a test that activates plugins itself and opens a project activates them after opening it. `"no plugin named TestPluginBase is available"` means that the test plugins were not built: build the test executable or the whole build, not one of its libraries.
-- The test presets end a test that runs longer than 2700 seconds and report it as failed (`test-base` in `CMakePresets.json`), so that a test that hangs is named. A job of continuous integration ends after 60 minutes, which may come first, as the build takes part of them.
+- **The test plugins.** `EngineTests` and `EditorTests` are built after the two plugins of `Engine/TestPlugins/`, and `EngineTests` also after the libraries of `Engine/TestLibraries/`, and the `main` of each points the plugin manager at `TestPlugins` beside the engine's library before any test runs, so that no test depends on which plugins the build has (D-116). A test that activates plugins, or points the manager at another directory, creates an `FScopedTestPlugins` (`TestSupport/ScopedTestPlugins.h`), which points the manager at the test plugins or at the directory it is given, and puts back the directory and the active plugins when it goes. A library stays loaded until the process ends, and a test may run alone or after any other: a test activates the plugins it needs, checks only what follows from that, and never assumes that a test plugin is not loaded yet. An editor that opens a project makes that project's plugins the active ones, and one that is destroyed with a project open makes none active (D-118): a test that activates plugins itself and opens a project activates them after opening it. `"no plugin named TestPluginBase is available"` means that the test plugins were not built: build the test executable or the whole build, not one of its libraries. The tests of a plugin of the product, as `ChronoPhysicsTests`, leave the manager at `Plugins` beside the engine's library, where the plugin's own descriptor is.
+- The test presets end a test that runs longer than 2700 seconds and report it as failed (`test-base` in `CMakePresets.json`), so that a test that hangs is named. A job of continuous integration ends after 120 minutes where it builds Project Chrono and after 60 minutes where every plugin is off, which may come first, as the build takes part of them.
 - `EngineTests.HidesClassesLoadedWithoutTheManager` is a CTest entry that runs one test case by itself, which the run of all tests skips (`doctest::skip()`): it needs a process that has loaded no test plugin's library yet, and loads them without the plugin manager. A test that needs such a process gets a CTest entry of its own in the same way, with `--no-skip`, and the entry fails where no test case has its name, so that renaming the test cannot pass unseen.
 - `EngineTests.DetectsMemoryLeaks` is a CTest entry that leaks memory on purpose and passes only if the leak is reported. It exists in MSVC Debug builds and under `linux-sanitize`, the builds that can detect leaked allocations.
 - A test executable's `main` starts with `FProcessDiagnostics::DisableErrorDialogs()` and `FProcessDiagnostics::EnableMemoryLeakReport()`, so a crash cannot hang the run in a dialog and leaks are reported at exit.
+- `CMake.RemovesStalePluginDescriptors` is a CTest entry that runs `CMake/Tests/StalePluginDescriptorsTests.cmake` as a script: it lays out directories of binaries in `Build/<preset>/TestOutput/` and checks what `ww_remove_stale_plugin_descriptors` removes. A function of the build that can run in a script is tested like that.
 - `CodeStyle.ClangFormat` is a CTest entry that runs the format check. It reports **Skipped** (not Passed) when clang-format 18 is not installed; install it rather than committing unchecked code.
 - Test files mirror the source tree and are named `<Subject>Tests.cpp`, for example `Engine/Tests/Core/VersionTests.cpp` tests `Engine/Public/Core/Version.h`.
 - Group the cases for a type in `TEST_SUITE("<TypeName>")`. Name each `TEST_CASE` as a sentence that states the expected behaviour.
@@ -112,10 +122,12 @@ CMakePresets.json         Configure, build, test and workflow presets
 CMake/                    Build helpers
   WhiteWolfCompilerSettings.cmake   Warning levels, conformance flags, sanitizers
   WhiteWolfModule.cmake             ww_add_module(), ww_add_module_tests(), ww_generate_reflection(), ww_add_shaders(),
-                                    ww_add_plugin(), ww_get_binary_directory() (where executables and libraries go)
+                                    ww_add_plugin(), ww_remove_stale_plugin_descriptors(), ww_get_binary_directory()
+                                    (where executables and libraries go)
   WhiteWolfThirdParty.cmake         Pinned engine and editor dependencies (glm, GLFW, Vulkan-Headers, NVRHI, glslang,
                                     stb, cgltf, miniaudio, Dear ImGui)
   WhiteWolfThirdPartyTesting.cmake  Pinned test-only dependencies (doctest)
+  Tests/                            Tests of the build's functions, run as scripts (StalePluginDescriptorsTests.cmake)
 Engine/                   The core engine module (WhiteWolfEngine.dll)
   CMakeLists.txt
   Public/                 Headers other modules may include
@@ -308,6 +320,14 @@ Editor/                   The editor module (WhiteWolfEditorCore.dll): everythin
                           the viewport share, and TestContentBrowser.h what those of the Content Browser share
     Ui/ReferenceImages/   The reference image of the editor's default layout
     Agent/                The agent server's tests, and a session of messages that CTest gives the executable
+Plugins/                  The plugins of the product; CMakeLists.txt adds each behind an option of its own
+  ChronoPhysics/          Physics on Project Chrono (ChronoPhysics.dll, D-124)
+    ChronoPhysics.wwplugin  The plugin's descriptor
+    CMake/                Chrono.cmake: the pins of Project Chrono and Eigen, their download, Chrono's configure and
+                          the target BuildChronoCore; BuildChrono.cmake: the build of Chrono's core library
+    Public/               ChronoSystem.h (FChronoSystem: a Chrono system, set up as the plugin needs it)
+    Private/              Sources
+    Tests/                Unit tests (ChronoPhysicsTests executable); TestChronoPhysics.h has FScopedChronoPhysicsTest
 Tools/
   Format.cmake            Formats or checks all C++ sources
   GitHooks/pre-commit     Optional hook that runs the format check
@@ -324,7 +344,7 @@ docs/
   DECISIONS.md            Decision log
 ```
 
-Reserved by the specification and created by later milestones: `Runtime/` (game runtime executable) and `Plugins/<Name>/` (optional plugin DLLs).
+Reserved by the specification and created by a later milestone: `Runtime/` (game runtime executable).
 
 ## Adding code
 
@@ -335,7 +355,7 @@ Reserved by the specification and created by later milestones: `Runtime/` (game 
 - **Tests**: add `<Module>/Tests/<Area>/<Subject>Tests.cpp` in the same commit as the code it tests.
 - **Test helper types** that exist only to exercise one feature may share a single `Test<Feature>.h`/`.cpp` pair, as `Tests/Object/TestObjects.h` does. This is the only exception to one type per file.
 - **A new module**: call `ww_add_module(<Name>)` and `ww_add_module_tests(<Name>)` from the module's `CMakeLists.txt`; see `Engine/CMakeLists.txt`. Both run the header tool for the module, so its `WCLASS()` classes are registered without further CMake.
-- **A new plugin**: a directory `Plugins/<Name>/` with the descriptor `<Name>.wwplugin`, `Public/`, `Private/` and `Tests/`, and a `CMakeLists.txt` that calls `ww_add_plugin(<Name>)`, which also builds its tests, added to the build with `add_subdirectory(Plugins/<Name>)` in the root `CMakeLists.txt`; see [Plugins](#plugins). Its API macro is `<NAME>_API`. A plugin that depends on another names it among the descriptor's `Dependencies` and nowhere else: `ww_add_plugin` links what the descriptor names, and the configuration fails if the plugin links to another plugin. A plugin only for the tests is `ww_add_plugin(<Name> TEST)` in `Engine/TestPlugins/`, as the two that are there.
+- **A new plugin**: a directory `Plugins/<Name>/` with the descriptor `<Name>.wwplugin`, `Public/`, `Private/` and `Tests/`, and a `CMakeLists.txt` that calls `ww_add_plugin(<Name>)`, which also builds its tests, added to the build in `Plugins/CMakeLists.txt` behind an option of its own, `WW_PLUGIN_<NAME>` in capitals with words apart, which is on by default, as `WW_PLUGIN_CHRONO_PHYSICS` is; see [Plugins](#plugins). Its API macro is `<NAME>_API`. A plugin that depends on another names it among the descriptor's `Dependencies` and nowhere else: `ww_add_plugin` links what the descriptor names, and the configuration fails if the plugin links to another plugin. A plugin only for the tests is `ww_add_plugin(<Name> TEST)` in `Engine/TestPlugins/`, as the two that are there.
 
 ## Code style
 
@@ -487,9 +507,9 @@ Tests that create objects start with `const FScopedObjectTest ObjectTest;` (`Tes
 
 A plugin is an optional module: a library that adds classes, which a project enables or leaves out (D-116).
 
-- **A plugin is a directory `Plugins/<Name>/`** with a descriptor, `<Name>.wwplugin`, beside `Public/`, `Private/` and `Tests/`, and a `CMakeLists.txt` that calls `ww_add_plugin(<Name>)`, which the root `CMakeLists.txt` adds with `add_subdirectory`. That builds `<Name>.dll` (on Linux `lib<Name>.so`) as `ww_add_module` builds a module, with the API macro `<NAME>_API`, reflection and the tests `<Name>Tests`. Everything a plugin adds is a `WCLASS()`, which registers itself when the library loads: a plugin has no entry point, its components are listed, added, saved and shown like any other, and the engine finds its physics backend by itself (see [Physics](#physics)).
+- **A plugin is a directory `Plugins/<Name>/`** with a descriptor, `<Name>.wwplugin`, beside `Public/`, `Private/` and `Tests/`, and a `CMakeLists.txt` that calls `ww_add_plugin(<Name>)`, which `Plugins/CMakeLists.txt` adds with `add_subdirectory` while the plugin's option is on. That builds `<Name>.dll` (on Linux `lib<Name>.so`) as `ww_add_module` builds a module, with the API macro `<NAME>_API`, reflection and the tests `<Name>Tests`. Everything a plugin adds is a `WCLASS()`, which registers itself when the library loads: a plugin has no entry point, its components are listed, added, saved and shown like any other, and the engine finds its physics backend by itself (see [Physics](#physics)).
 - **The descriptor is JSON** (`FPluginDescriptor`): `{"Format": "WhiteWolfPlugin", "Version": 1, "Name": "ChronoPhysics", "PluginVersion": "1.0.0", "Description": "...", "Dependencies": ["OtherPlugin"]}`. The name is ASCII letters and digits beginning with a letter, but not with `WhiteWolf` in any capitals, as the engine's own libraries are named, and the file is called after it, letter for letter. A plugin names the plugins it depends on there and nowhere else: `ww_add_plugin` reads the descriptor by the rules by which the engine reads it, links the plugin to each plugin that it names and stops the configure if one is not a plugin of the build declared before it, and at the end of the configure stops it if the plugin links to a plugin that the descriptor does not name (`ww_check_plugin_links`). Changing the descriptor configures the build again.
-- **Where the files are.** The libraries are built beside everything else, in `Binaries/<Config>/`, and the build copies each descriptor into `Binaries/<Config>/Plugins/`. `FPluginManager` reads the descriptors of `Plugins` beside the engine's library when it is first asked anything or `WClass` first finds or lists classes, and takes a plugin's library from the directory above the descriptor's, so that the system finds what a plugin needs as it finds what the engine needs. A plugin whose descriptor cannot be read, whose library is not there, whose dependency is not available or whose dependencies go round in a circle is left out, with a warning to `LogPlugins` that says why, and so is what depends on it.
+- **Where the files are.** The libraries are built beside everything else, in `Binaries/<Config>/`, and the build copies each descriptor into `Binaries/<Config>/Plugins/`. `FPluginManager` reads the descriptors of `Plugins` beside the engine's library when it is first asked anything or `WClass` first finds or lists classes, and takes a plugin's library from the directory above the descriptor's, so that the system finds what a plugin needs as it finds what the engine needs. A plugin whose descriptor cannot be read, whose library is not there, whose dependency is not available or whose dependencies go round in a circle is left out, with a warning to `LogPlugins` that says why, and so is what depends on it. A configure removes from `Plugins/` the descriptors of the plugins of the product that the build no longer has, as after a plugin's option was turned off, in every configuration, and leaves their libraries (`ww_remove_stale_plugin_descriptors`), and the editor's executable depends on every plugin of the product, so that building the editor alone builds the plugins that it offers.
 - **A plugin's library is loaded once and stays loaded until the process ends; the plugin is active or not.** `FPluginManager::Activate(Names, Error)` loads what is not loaded yet, dependencies first, and makes exactly the plugins named the active ones; it refuses a list that lacks a dependency of one of its plugins, a name that no plugin has, a library that has the name of a library that is loaded from another file, as the same plugin of another build, and a library that the system cannot load, and then leaves the active plugins as they were. `CollectWithDependencies` and `FindDependents` say what enabling or disabling a plugin takes.
 - **A class of a plugin that is not active is hidden**: `WClass::FindByName` does not find it and `WClass::GetAllClasses` does not list it, so nothing offers it, adds it or loads it from a file. Its objects go on working: whoever deactivates a plugin destroys them. `WClass::GetPluginName` is the plugin a class belongs to, found from the file of the module that holds the class's own `StaticClass` (`FNativeClassDescription::GetStaticClass`, which `WW_IMPLEMENT_CLASS` sets), and empty for the classes of the engine, of other modules and of descriptions written by hand. The classes of a plugin's library that the system loads without the manager, as one that another library or a program links, are given their plugin, and hidden while it is not active, before `FindByName` or `GetAllClasses` next looks for a class.
 - **Libraries are loaded by their whole path,** with `FNativeLibrary::Load`, which on Windows looks for what a library needs beside it and in the program's and the system's directories, never in the working directory or along the `PATH`, and shows no window of the system; on Linux the system finds what a library needs through the paths that the build writes into each library. Never call `LoadLibrary` or `dlopen` anywhere else.
@@ -631,8 +651,9 @@ Rigid bodies and their colliders are components of the engine, and what moves th
 ## Third-party dependencies
 
 - Prefer small, widely used, permissively licensed libraries. The engine's required stack is fixed by the specification.
-- Fetch with CMake `FetchContent`, pinned to a full commit SHA with the release tag in a comment, and marked `SYSTEM` so its headers cannot break warnings-as-errors.
+- Fetch with CMake `FetchContent`, pinned to a full commit SHA with the release tag in a comment, and marked `SYSTEM` so its headers cannot break warnings-as-errors. A large one may be fetched as the archive of its pinned commit, checked by its hash (D-005).
 - A dependency that only a plugin needs is fetched inside that plugin's CMake option, so a disabled plugin downloads and compiles nothing.
+- A library that cannot be a subproject of this build, as Project Chrono, which uses `CMAKE_SOURCE_DIR` throughout, is downloaded only (a `SOURCE_SUBDIR` that has no `CMakeLists.txt`), configured as a project of its own while the engine is configured, built by a target of the engine's build for the configuration that is built, and linked through an imported target that has its include directories, which are then external to the compiler, and none of its compile or link options (`Plugins/ChronoPhysics/CMake/Chrono.cmake`, D-124).
 - Third-party types stay out of engine public headers unless the specification says otherwise.
 - Record every dependency in `docs/DECISIONS.md`: what it is, its version and licence, and why it was chosen.
 
@@ -642,7 +663,7 @@ Rigid bodies and their colliders are components of the engine, and what moves th
 - Commit message: an imperative subject line of at most 72 characters ("Add version parsing"), a blank line, then a body explaining what changed and why.
 - `main` must always build and pass every test.
 - Optional but recommended once per clone: `git config core.hooksPath Tools/GitHooks` to reject unformatted commits.
-- Continuous integration (`.github/workflows/ci.yml`) builds and tests with MSVC from Visual Studio 2022 and from Visual Studio 2026 on Windows and with the Linux cross-check presets, and checks formatting. A milestone is complete only when CI is green on the commit that finishes it.
+- Continuous integration (`.github/workflows/ci.yml`) builds and tests with MSVC from Visual Studio 2022 and from Visual Studio 2026 on Windows and with the Linux cross-check presets, builds and tests with every plugin off with `windows-no-plugins-debug` and `linux-gcc-no-plugins-debug` and checks that nothing of a plugin was downloaded then, and checks formatting. The jobs with plugins keep Project Chrono's built library in GitHub's cache, under a key that is a hash of what decides its build, the stamp of Chrono's configure and `BuildChrono.cmake` (D-124). A milestone is complete only when CI is green on the commit that finishes it.
 - If you worked on a machine without MSVC, say so when you hand off, and treat the change as unverified until the Windows CI job passes.
 
 ### Pre-commit review checklist
@@ -650,7 +671,7 @@ Rigid bodies and their colliders are components of the engine, and what moves th
 Run this before every commit. Do not commit until every item is true.
 
 1. **Formatted**: `cmake -P Tools/Format.cmake` leaves no changes.
-2. **Builds and passes on every preset this machine supports**: on Windows, `windows-debug` and `windows-release`; on Linux, `linux-gcc-debug`, `linux-gcc-release`, `linux-clang-debug` and `linux-sanitize`. Zero warnings, zero failed tests, no skipped test you could have enabled.
+2. **Builds and passes on every preset this machine supports**: on Windows, `windows-debug`, `windows-release` and `windows-no-plugins-debug`; on Linux, `linux-gcc-debug`, `linux-gcc-release`, `linux-clang-debug`, `linux-sanitize` and `linux-gcc-no-plugins-debug`. Zero warnings, zero failed tests, no skipped test you could have enabled.
 3. **Review the staged diff** (`git diff --staged`) line by line and confirm:
    1. **Code style**: naming, prefixes, formatting, comments and language rules above are followed.
    2. **Production quality**: no `TODO`/`FIXME`/hack, no dead or commented-out code, no debugging leftovers, every error path handled, no warning suppressed without a recorded reason, no behaviour that depends on undefined or unspecified results.

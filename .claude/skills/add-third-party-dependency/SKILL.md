@@ -26,7 +26,7 @@ Declare the dependency in the right CMake file:
 | Used by | Declare it in |
 | --- | --- |
 | Tests only | `CMake/WhiteWolfThirdPartyTesting.cmake` |
-| A plugin | That plugin's `CMakeLists.txt`, inside its `WW_PLUGIN_<NAME>` option, so a disabled plugin fetches nothing |
+| A plugin | That plugin's `CMakeLists.txt`, or a file of its own that only that includes, as `Plugins/ChronoPhysics/CMake/Chrono.cmake`: `Plugins/CMakeLists.txt` adds the plugin only while its `WW_PLUGIN_<NAME>` option is on, so a disabled plugin fetches nothing |
 | The engine, editor or runtime | `CMake/WhiteWolfThirdParty.cmake` |
 
 Follow this pattern exactly:
@@ -41,9 +41,17 @@ FetchContent_Declare(<name>
 FetchContent_MakeAvailable(<name>)
 ```
 
-- Always pin a full commit SHA, never a branch or a bare tag name.
+- Always pin a full commit SHA, never a branch or a bare tag name. A large repository may be fetched as GitHub's archive of the pinned commit instead, `URL https://github.com/<owner>/<repository>/archive/<SHA>.tar.gz` with `URL_HASH SHA256=<hash>`: download it twice and compare the hashes before pinning one (D-005, D-124).
 - Always pass `SYSTEM` so the library's headers cannot break warnings-as-errors.
 - Never copy third-party source files into the repository by hand.
+
+A library that cannot be a subproject, because its CMake uses `CMAKE_SOURCE_DIR` or `CMAKE_BINARY_DIR` or changes targets that are not its own, is downloaded only and built as a project of its own, as Project Chrono is (D-124, `Plugins/ChronoPhysics/CMake/`):
+
+- Declare it with `SOURCE_SUBDIR WhiteWolfDownloadOnly`, a directory that has no `CMakeLists.txt`, so that `FetchContent_MakeAvailable` downloads and adds nothing.
+- Configure it with `execute_process` at configure time, with the engine's generator and compilers and its options in a script given with `-C`, and only when a stamp of what decides its build has changed.
+- Build it with a custom target for the configuration that is built, which keeps its files in `_deps/<name>-install/<Config>` with a stamp, and on Windows copies its DLL into `ww_get_binary_directory()`.
+- Link it through an `IMPORTED` target written by hand, with its include directories and the definitions that decide how its types are laid out, and none of its compile or link options: those that a library puts on its users switch warnings off in first-party code.
+- In CI, build that target in a step of its own and keep its install directory in the cache, under a key that is a hash of exactly what its build stamp holds, restored after the configure that writes the configure's stamp: a key that misses something the stamp holds is found while the build runs again, and is then never saved.
 
 ## 3. Contain
 

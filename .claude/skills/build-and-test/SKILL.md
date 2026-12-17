@@ -11,8 +11,10 @@ All commands run from the repository root. On Windows use a **Developer PowerShe
 
 | Machine | Workflow presets to run |
 | --- | --- |
-| Windows with Visual Studio 2022 or 2026 | `windows-debug`, `windows-release` |
-| Linux (development cross-check) | `linux-gcc-debug`, `linux-gcc-release`, `linux-clang-debug`, `linux-sanitize` |
+| Windows with Visual Studio 2022 or 2026 | `windows-debug`, `windows-release`, `windows-no-plugins-debug` |
+| Linux (development cross-check) | `linux-gcc-debug`, `linux-gcc-release`, `linux-clang-debug`, `linux-sanitize`, `linux-gcc-no-plugins-debug` |
+
+The `no-plugins` presets build and test with every plugin off, in a build directory of their own: the test suite must pass with every plugin enabled and with every plugin disabled.
 
 Windows with MSVC is the product toolchain and the result that counts. The Linux presets only cross-check the code; they never replace a Windows run.
 
@@ -23,16 +25,20 @@ Each command configures, builds and runs every test, and stops at the first fail
 ```
 cmake --workflow --preset windows-debug
 cmake --workflow --preset windows-release
+cmake --workflow --preset windows-no-plugins-debug
 ```
 
-On Linux, run all four:
+On Linux, run all five:
 
 ```
 cmake --workflow --preset linux-gcc-debug
 cmake --workflow --preset linux-gcc-release
 cmake --workflow --preset linux-clang-debug
 cmake --workflow --preset linux-sanitize
+cmake --workflow --preset linux-gcc-no-plugins-debug
 ```
+
+The first build of a preset with the ChronoPhysics plugin also downloads and builds Project Chrono, which takes minutes for each configuration (`README.md` says how many) and is not done again until what decides Chrono's build changes (D-124).
 
 Success is `100% tests passed` from every preset with no compiler warnings (warnings are errors). A test reported as `Skipped` is not a pass: read why and fix the cause. `CodeStyle.ClangFormat` is skipped only when clang-format 18 is missing.
 
@@ -67,6 +73,11 @@ New source files need no CMake edit. On Windows, the build that first notices a 
 | `No such preset` | The preset is for the other operating system; see the table in step 1. |
 | Configure fails with `could not find git` | `git` is not on the `PATH`. Install Git for Windows or add the copy bundled with Visual Studio; see "Toolchain" in `AGENTS.md`. |
 | Configure fails while fetching a dependency | The first configure needs internet access to GitHub. Retry when the network is available; never vendor a copy by hand. |
+| Configure fails with `Project Chrono's configure failed` | Chrono's own configure, which the engine's runs, failed. The message ends with the end of what it printed; all of it is in `Build/<configure preset>/_deps/chrono-build/WhiteWolfConfigure.log`. The next configure starts Chrono's from nothing. |
+| Configure fails with `did not leave CHRONO_HAS_CUDA undefined` (or Thrust, OpenMP or SIMD) | Chrono found something on this machine, such as the CUDA toolkit, that it would build its core with, which the plugin keeps out so that the core is the same everywhere (D-124). Find in `WhiteWolfConfigure.log` what it found, and keep it from Chrono in `Plugins/ChronoPhysics/CMake/Chrono.cmake`; never relax the check. |
+| The build fails in `BuildChronoCore` with `Building Project Chrono's core library (Debug) failed` | Chrono's own build failed. What it printed is in `Build/<configure preset>/_deps/chrono-build/WhiteWolfBuild-Debug.log` (or `-Release.log`). A compiler that ran out of memory (C1060, C3859) is the usual cause: build again. A path that is too long means the repository is too deep: move it to a directory of at most about 100 characters. |
+| Configure fails with `builds Project Chrono with a generator of several configurations only` | The build directory was configured without a preset, with a generator of one configuration. Configure with a preset, or with `-DWW_PLUGIN_CHRONO_PHYSICS=OFF` (D-124). |
+| `CMake.RemovesStalePluginDescriptors` fails | `ww_remove_stale_plugin_descriptors` in `CMake/WhiteWolfModule.cmake` removed or kept a file that it should not have. The message names each such file; the directories it lays out are under `Build/<configure preset>/TestOutput/StalePluginDescriptors/`. |
 | doctest fails to compile with `use of undefined type 'std::basic_ostream'` (MSVC) | A `CHECK` compares a type that doctest prints with `operator<<`, such as `std::string_view`, and the test file does not include `<ostream>`. Include it. |
 | An error of the form `Header.h(12): error: ...` from the step "Generating reflection code" | `WhiteWolfHeaderTool` rejected a `WCLASS()`, `WPROPERTY()` or `WFUNCTION()` declaration. The message says what to change; the rules are in "Objects and garbage collection" in `AGENTS.md`. |
 | A compile error inside `<Module>.generated.cpp` | A reflected member has a type that cannot be reflected, or the header of a class from another module is not included. Fix the declaration in the header; never edit the generated file. |

@@ -149,11 +149,13 @@ endfunction()
 # declares and those it links are the same. Editing the descriptor configures the build again.
 # The build copies the descriptor into Plugins/ beside the binaries, where FPluginManager looks for
 # it, and the plugin's library is built beside the binaries, where the system finds what it needs.
-# The plugin's own tests, <name>Tests, are built from its Tests/ directory.
+# The plugin's own tests, <name>Tests, are built from its Tests/ directory. The plugin is added to
+# the global property WW_PRODUCT_PLUGINS, the plugins of the product that this build has.
 #
 # TEST declares a plugin that exists only for the engine's tests: its descriptor goes to
-# TestPlugins/ instead, and it has no tests of its own. A plugin of either kind depends only on
-# plugins of its own kind, whose descriptors are in the same directory.
+# TestPlugins/ instead, and it has no tests of its own and is not a plugin of the product. A
+# plugin of either kind depends only on plugins of its own kind, whose descriptors are in the same
+# directory.
 function(ww_add_plugin name)
     cmake_parse_arguments(PARSE_ARGV 1 arg "TEST" "" "PUBLIC_DEPENDENCIES;PRIVATE_DEPENDENCIES")
     if(arg_UNPARSED_ARGUMENTS)
@@ -312,8 +314,34 @@ function(ww_add_plugin name)
     add_dependencies(${name} ${name}Descriptor)
 
     if(NOT arg_TEST)
+        set_property(GLOBAL APPEND PROPERTY WW_PRODUCT_PLUGINS ${name})
         ww_add_module_tests(${name})
     endif()
+endfunction()
+
+# ww_remove_stale_plugin_descriptors(<binaries directory> [<plugin>...])
+#
+# Removes the descriptors of the plugins of the product that are not among the plugins given,
+# the plugins that this build has, from Plugins/ in the binaries directory and from Plugins/ in
+# each of its directories, which are the directories of the configurations (D-116). A descriptor
+# that a build of another configure left there, as before a plugin's option was turned off, would
+# make the editor offer a plugin whose library is of an older build. The plugin's library is left:
+# nothing loads it without its descriptor. Each descriptor that is removed is named in a message.
+# The directories of the test plugins, TestPlugins/, are not looked into.
+function(ww_remove_stale_plugin_descriptors binaries_directory)
+    set(plugins ${ARGN})
+    file(GLOB descriptors LIST_DIRECTORIES false
+        "${binaries_directory}/Plugins/*.wwplugin"
+        "${binaries_directory}/*/Plugins/*.wwplugin")
+    foreach(descriptor IN LISTS descriptors)
+        # The engine reads a descriptor only from a file called after its plugin, letter for letter.
+        get_filename_component(file_name "${descriptor}" NAME)
+        string(REGEX REPLACE "[.]wwplugin$" "" plugin "${file_name}")
+        if(NOT plugin IN_LIST plugins)
+            file(REMOVE "${descriptor}")
+            message(STATUS "Removed the descriptor of the plugin ${plugin}, which this build does not have: ${descriptor}")
+        endif()
+    endforeach()
 endfunction()
 
 # ww_check_plugin_links(<name>)

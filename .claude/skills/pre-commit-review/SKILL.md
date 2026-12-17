@@ -19,8 +19,8 @@ This rewrites all first-party C++ files with clang-format 18. If it reports that
 
 Run every workflow preset this machine supports (see the `build-and-test` skill):
 
-- Windows: `cmake --workflow --preset windows-debug` and `cmake --workflow --preset windows-release`
-- Linux: `linux-gcc-debug`, `linux-gcc-release`, `linux-clang-debug`, `linux-sanitize`
+- Windows: `cmake --workflow --preset windows-debug`, `cmake --workflow --preset windows-release` and `cmake --workflow --preset windows-no-plugins-debug`
+- Linux: `linux-gcc-debug`, `linux-gcc-release`, `linux-clang-debug`, `linux-sanitize`, `linux-gcc-no-plugins-debug`
 
 All must end with `100% tests passed`, with no warnings and no avoidable skipped tests.
 

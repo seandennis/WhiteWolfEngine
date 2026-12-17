@@ -60,6 +60,8 @@ add_subdirectory(Tools/HeaderTool)
 add_subdirectory(Tools/ShaderCompiler)
 add_subdirectory(Engine)
 add_subdirectory(Editor)
+# The optional plugins, each behind an option of its own.
+add_subdirectory(Plugins)
 
 # Code style. `format` rewrites the sources with clang-format and `format-check` verifies them;
 # CTest runs the same check, so a passing test run also means the code is formatted.
@@ -78,4 +80,10 @@ if(WW_BUILD_TESTS)
     add_test(NAME CodeStyle.ClangFormat
         COMMAND "${CMAKE_COMMAND}" -DCHECK=ON -DALLOW_SKIP=ON -P "${format_script}")
     set_tests_properties(CodeStyle.ClangFormat PROPERTIES SKIP_REGULAR_EXPRESSION "FORMAT CHECK SKIPPED")
+
+    # ww_remove_stale_plugin_descriptors, run as a script on directories that the test lays out.
+    add_test(NAME CMake.RemovesStalePluginDescriptors
+        COMMAND "${CMAKE_COMMAND}"
+            "-DOUTPUT=${CMAKE_BINARY_DIR}/TestOutput"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/CMake/Tests/StalePluginDescriptorsTests.cmake")
 endif()
