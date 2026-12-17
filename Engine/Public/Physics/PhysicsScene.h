@@ -47,7 +47,8 @@ public:
 
 	/**
 	 * Puts a body somewhere else at once, without passing through what lies between, as when something other than the
-	 * physics moves its entity. A dynamic body goes on moving as it moved.
+	 * physics moves its entity. A dynamic body goes on moving as it moved. A kinematic body goes from there to a target
+	 * that it was given for the next step, before or after the move.
 	 *
 	 * @param Location Where the origin of the body is to be, measured from the physics origin.
 	 * @param Rotation How it is to be turned. Of unit length.
@@ -101,7 +102,9 @@ public:
 	 * @param Seconds How long the step is, above zero and finite.
 	 * @param OutContacts Receives the points where two bodies touched during the step, in place of what it held:
 	 * every pair of bodies that touches at its end, and also a pair that touched only within it, where the plugin
-	 * steps in parts and sees that.
+	 * steps in parts and sees that. A plugin that finds touches as each part of a step begins, from where the bodies
+	 * are then, takes the pairs that touch as the last part begins for those that touch at the end: a touch that
+	 * begins or ends within the last part is then reported a step late.
 	 */
 	virtual void Step(double Seconds, std::vector<FPhysicsContact>& OutContacts) = 0;
 

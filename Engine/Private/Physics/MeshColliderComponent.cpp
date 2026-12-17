@@ -1,12 +1,16 @@
 #include "Physics/MeshColliderComponent.h"
 
+#include "Math/Vector.h"
 #include "Physics/PhysicsShape.h"
 #include "Physics/PhysicsShapeKind.h"
 #include "Rendering/StaticMesh.h"
 #include "Rendering/StaticMeshVertex.h"
 
+#include <glm/geometric.hpp>
+
 #include <cmath>
 #include <format>
+#include <initializer_list>
 #include <utility>
 #include <vector>
 
@@ -22,6 +26,18 @@ namespace
 	{
 		const int32 MirroredAxes = (Scale.x < 0.0f ? 1 : 0) + (Scale.y < 0.0f ? 1 : 0) + (Scale.z < 0.0f ? 1 : 0);
 		return MirroredAxes % 2 == 1;
+	}
+
+	/**
+	 * Returns true if a triangle has an area, worked out in double precision: false where its corners are in one place
+	 * or, as far as that precision tells, in one line, as they are of every triangle that names a corner twice. Single
+	 * precision would round the area of a long sliver away.
+	 */
+	bool HasArea(const FVector3f& First, const FVector3f& Second, const FVector3f& Third)
+	{
+		const FVector FirstCorner(First);
+		const FVector Across = glm::cross(FVector(Second) - FirstCorner, FVector(Third) - FirstCorner);
+		return Across != FVector(0.0);
 	}
 }
 
@@ -60,15 +76,32 @@ bool WMeshColliderComponent::SizeShape(const FVector3f& Scale, FPhysicsShape& Ou
 		Vertices.push_back(Position);
 	}
 
-	// A mirror image turns the corners of every triangle around, which is put right so that the front of each
-	// triangle is still the side that the renderer draws.
-	std::vector<uint32> Indices = ShapeMesh->GetIndices();
-	if (IsMirroring(Scale))
+	// A triangle without an area has no surface to collide with, and a physics library may take it for something
+	// else: Chrono points before the first corner for a triangle that names a corner twice (D-126). A mirror image
+	// turns the corners of every triangle around, which is put right so that the front of each triangle is still the
+	// side that the renderer draws.
+	const std::vector<uint32>& MeshIndices = ShapeMesh->GetIndices();
+	const bool bIsMirroring = IsMirroring(Scale);
+	std::vector<uint32> Indices;
+	Indices.reserve(MeshIndices.size());
+	for (std::size_t Index = 0; Index + 2 < MeshIndices.size(); Index += 3)
 	{
-		for (std::size_t Index = 0; Index + 2 < Indices.size(); Index += 3)
+		const uint32 First = MeshIndices[Index];
+		uint32 Second = MeshIndices[Index + 1];
+		uint32 Third = MeshIndices[Index + 2];
+		if (bIsMirroring)
 		{
-			std::swap(Indices[Index + 1], Indices[Index + 2]);
+			std::swap(Second, Third);
 		}
+		if (HasArea(Vertices[First], Vertices[Second], Vertices[Third]))
+		{
+			Indices.insert(Indices.end(), {First, Second, Third});
+		}
+	}
+	if (Indices.empty())
+	{
+		OutProblem = "no triangle of its mesh has an area: each names a corner twice or has its corners in one line";
+		return false;
 	}
 
 	OutShape.Kind = EPhysicsShapeKind::Mesh;

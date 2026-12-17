@@ -39,7 +39,8 @@ struct FPhysicsShape
 
 	/**
 	 * A mesh: every three indices name the corners of one triangle, counter-clockwise as seen from its front. There is
-	 * at least one triangle, and every index names a corner.
+	 * at least one triangle, every index names a corner, and every triangle has an area: its three corners are
+	 * different and, as far as double precision tells, not in one line.
 	 */
 	std::vector<uint32> Indices;
 

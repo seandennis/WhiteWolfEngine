@@ -1,30 +1,45 @@
 #include "ChronoPhysicsScene.h"
 
 #include "ChronoConversions.h"
-#include "Physics/PhysicsBackend.h"
 #include "Physics/PhysicsBodyDescription.h"
 #include "Physics/PhysicsBodyState.h"
-#include "Physics/PhysicsContact.h"
 #include "Physics/PhysicsMassProperties.h"
 #include "Physics/PhysicsRayHit.h"
-#include "Physics/PhysicsShape.h"
 #include "Physics/PhysicsShapeKind.h"
+#include "ShapeRayCast.h"
 
+#include <chrono/collision/ChCollisionInfo.h>
 #include <chrono/collision/ChCollisionModel.h>
 #include <chrono/collision/ChCollisionShape.h>
 #include <chrono/collision/ChCollisionShapeBox.h>
+#include <chrono/collision/ChCollisionShapeCylinder.h>
 #include <chrono/collision/ChCollisionShapeSphere.h>
+#include <chrono/collision/ChCollisionShapeTriangleMesh.h>
 #include <chrono/collision/ChCollisionSystem.h>
 #include <chrono/core/ChFrame.h>
 #include <chrono/core/ChFrameMoving.h>
+#include <chrono/core/ChMatrix33.h>
+#include <chrono/core/ChQuaternion.h>
+#include <chrono/core/ChRotation.h>
 #include <chrono/core/ChTypes.h>
 #include <chrono/core/ChVector3.h>
+#include <chrono/functions/ChFunctionPositionSetpoint.h>
+#include <chrono/functions/ChFunctionRotationSetpoint.h>
+#include <chrono/geometry/ChTriangleMeshConnected.h>
+#include <chrono/physics/ChBody.h>
 #include <chrono/physics/ChBodyAuxRef.h>
+#include <chrono/physics/ChContactContainer.h>
 #include <chrono/physics/ChContactMaterialNSC.h>
+#include <chrono/physics/ChContactable.h>
+#include <chrono/physics/ChLinkMotionImposed.h>
 #include <chrono/physics/ChSystemNSC.h>
+#include <chrono/utils/ChConstants.h>
+#include <glm/geometric.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <functional>
 #include <memory>
 #include <utility>
 
@@ -45,8 +60,15 @@ namespace
 	/** Tells ChBody::AccumulateForce that a force and the point that it acts at are along the world's axes. */
 	constexpr bool bIsAlongBodyAxes = false;
 
-	/** How far the length of a rotation may be from 1, which is further than rounding takes one of unit length. */
-	constexpr float RotationLengthTolerance = 1.0e-4f;
+	/**
+	 * How many times as heavy as the engine says a kinematic body is in Chrono, with its inertia as many times as
+	 * large: so heavy that what it carries or pushes moves it so little that its link keeps it where it is to be to the
+	 * last bits, which a body of its own mass under a crate a hundred times as heavy was not (D-126).
+	 */
+	constexpr double KinematicMassScale = 1.0e6;
+
+	/** How far the length of a rotation or a direction may be from 1, which is further than rounding takes one. */
+	constexpr float UnitLengthTolerance = 1.0e-4f;
 
 	/** Returns whether every element of a vector is finite. */
 	bool IsFinite(const FVector& Vector)
@@ -65,7 +87,7 @@ namespace
 	{
 		const bool bIsFinite = std::isfinite(Rotation.w) && std::isfinite(Rotation.x) && std::isfinite(Rotation.y) &&
 			std::isfinite(Rotation.z);
-		return bIsFinite && std::abs(glm::length(Rotation) - 1.0f) <= RotationLengthTolerance;
+		return bIsFinite && std::abs(glm::length(Rotation) - 1.0f) <= UnitLengthTolerance;
 	}
 
 	/** Returns whether a number is finite and above zero. */
@@ -103,15 +125,60 @@ namespace
 	}
 
 	/**
+	 * Returns whether a mesh has a triangle, whole triangles only, corners that are finite, indices that name one, and
+	 * triangles of three different corners: Chrono takes a triangle that names a corner twice for a neighbour of its
+	 * own, and then points before the first corner (ChCollisionModelBullet::injectTriangleMesh).
+	 */
+	bool IsMesh(const FPhysicsShape& Shape)
+	{
+		const std::size_t CornerCount = Shape.Vertices.size();
+		const bool bHasTriangles = !Shape.Indices.empty() && Shape.Indices.size() % 3 == 0;
+		const bool bHasFiniteCorners =
+			std::ranges::all_of(Shape.Vertices, [](const FVector3f& Vertex) { return IsFinite(Vertex); });
+		const bool bNamesCorners =
+			std::ranges::all_of(Shape.Indices, [CornerCount](uint32 Index) { return Index < CornerCount; });
+		bool bHasThreeCorners = true;
+		for (std::size_t Index = 0; Index + 2 < Shape.Indices.size(); Index += 3)
+		{
+			const uint32 First = Shape.Indices[Index];
+			const uint32 Second = Shape.Indices[Index + 1];
+			const uint32 Third = Shape.Indices[Index + 2];
+			bHasThreeCorners = bHasThreeCorners && First != Second && Second != Third && Third != First;
+		}
+		return bHasTriangles && bHasFiniteCorners && bNamesCorners && bHasThreeCorners;
+	}
+
+	/** Returns whether a shape has the sizes that its kind needs, finite and above zero. */
+	bool HasSize(const FPhysicsShape& Shape)
+	{
+		switch (Shape.Kind)
+		{
+			case EPhysicsShapeKind::Box:
+				return IsAboveZero(Shape.HalfExtents.x) && IsAboveZero(Shape.HalfExtents.y) &&
+					IsAboveZero(Shape.HalfExtents.z);
+			case EPhysicsShapeKind::Sphere:
+				return IsAboveZero(Shape.Radius);
+			case EPhysicsShapeKind::Capsule:
+				return IsAboveZero(Shape.Radius) && IsAboveZero(Shape.Height);
+			case EPhysicsShapeKind::Mesh:
+				return IsMesh(Shape);
+			default:
+				return false;
+		}
+	}
+
+	/**
 	 * Checks the description of a body as the interface promises it (IPhysicsScene::AddBody), which is a fatal error
-	 * where it breaks the promise: Chrono would take a mass of 0 for an inverse mass of 1e32, and a size or a value
-	 * that is not finite for a number.
+	 * where it breaks the promise: Chrono would take a mass of 0 for an inverse mass of 1e32, a size or a value that is
+	 * not finite for a number, and an index past the corners of a mesh, or a triangle that names a corner twice, for a
+	 * place in memory that is no corner.
 	 */
 	void CheckDescription(const FPhysicsBodyDescription& Description)
 	{
 		CheckPlacement(Description.Location, Description.Rotation);
 		const bool bIsDynamic = Description.Motion == EBodyMotion::Dynamic;
-		if (bIsDynamic)
+		// A kinematic body has a mass in Chrono too, which its link drives along its way.
+		if (Description.Motion != EBodyMotion::Static)
 		{
 			const FPhysicsMassProperties& MassProperties = Description.MassProperties;
 			const FVector& Diagonal = MassProperties.InertiaDiagonal;
@@ -119,26 +186,21 @@ namespace
 				IsAboveZero(Diagonal.x) && IsAboveZero(Diagonal.y) && IsAboveZero(Diagonal.z) &&
 				IsFinite(MassProperties.InertiaOffDiagonal);
 			WW_CHECKF(bHasMass,
-				"A dynamic physics body needs a mass, a centre of mass and an inertia that are finite, with a mass and "
-				"moments of inertia above zero: its mass is {}",
+				"A dynamic or kinematic physics body needs a mass, a centre of mass and an inertia that are finite, "
+				"with "
+				"a mass and moments of inertia above zero: its mass is {}",
 				MassProperties.Mass);
 		}
 		for (const FPhysicsShape& Shape : Description.Shapes)
 		{
 			WW_CHECKF(
 				!bIsDynamic || Shape.Kind != EPhysicsShapeKind::Mesh, "A dynamic physics body cannot have a mesh");
-			// Only boxes and balls are given to Chrono (CanCollide), so only their sizes are looked at.
-			const bool bIsBox = Shape.Kind == EPhysicsShapeKind::Box;
-			const bool bIsBall = Shape.Kind == EPhysicsShapeKind::Sphere;
-			const FVector3f& HalfExtents = Shape.HalfExtents;
-			const bool bHasBoxSize =
-				IsAboveZero(HalfExtents.x) && IsAboveZero(HalfExtents.y) && IsAboveZero(HalfExtents.z);
-			const bool bHasSize = (!bIsBox || bHasBoxSize) && (!bIsBall || IsAboveZero(Shape.Radius));
 			const bool bHasSurface = std::isfinite(Shape.Friction) && Shape.Friction >= 0.0f &&
 				Shape.Restitution >= 0.0f && Shape.Restitution <= 1.0f;
-			WW_CHECKF(bHasSize && IsFinite(Shape.Offset) && bHasSurface,
-				"A physics shape needs sizes that are finite and above zero, an offset that is finite, a friction that "
-				"is finite and not below zero, and a restitution from 0 to 1");
+			WW_CHECKF(HasSize(Shape) && IsFinite(Shape.Offset) && bHasSurface,
+				"A physics shape needs sizes that are finite and above zero, or a mesh of whole triangles of three "
+				"different corners that are finite, an offset that is finite, a friction that is finite and not below "
+				"zero, and a restitution from 0 to 1");
 		}
 	}
 
@@ -160,9 +222,17 @@ namespace
 		return Material;
 	}
 
-	/** Makes Chrono's shape of a box or a ball, with a material of its own. */
-	std::shared_ptr<chrono::ChCollisionShape> MakeCollisionShape(const FPhysicsShape& Shape)
+	/**
+	 * Adds Chrono's shapes of a shape of the engine to a collision model, each with the shape's material, and returns
+	 * them: one for a box and a ball, three for a capsule, and one for a mesh, which Chrono makes a shape of each of
+	 * its triangles of.
+	 */
+	std::vector<std::shared_ptr<chrono::ChCollisionShape>> AddCollisionShapes(
+		chrono::ChCollisionModel& Model, const FPhysicsShape& Shape)
 	{
+		const std::shared_ptr<chrono::ChContactMaterialNSC> Material = MakeMaterial(Shape);
+		const chrono::ChVector3d Offset = FChronoConversions::ToChronoVector(Shape.Offset);
+		std::vector<std::shared_ptr<chrono::ChCollisionShape>> Added;
 		switch (Shape.Kind)
 		{
 			case EPhysicsShapeKind::Box:
@@ -170,42 +240,174 @@ namespace
 				// Whole lengths along X, Y and Z, in that order. Never a ChBox made of three lengths, whose constructor
 				// takes the third for X.
 				const FVector3f Lengths = Shape.HalfExtents * 2.0f;
-				return chrono_types::make_shared<chrono::ChCollisionShapeBox>(
-					MakeMaterial(Shape), Lengths.x, Lengths.y, Lengths.z);
+				Added.push_back(
+					chrono_types::make_shared<chrono::ChCollisionShapeBox>(Material, Lengths.x, Lengths.y, Lengths.z));
+				Model.AddShape(Added.back(), chrono::ChFramed(Offset));
+				break;
 			}
 			case EPhysicsShapeKind::Sphere:
-				return chrono_types::make_shared<chrono::ChCollisionShapeSphere>(MakeMaterial(Shape), Shape.Radius);
+				Added.push_back(chrono_types::make_shared<chrono::ChCollisionShapeSphere>(Material, Shape.Radius));
+				Model.AddShape(Added.back(), chrono::ChFramed(Offset));
+				break;
 			case EPhysicsShapeKind::Capsule:
+			{
+				// Two balls and the cylinder between them, never Chrono's capsule: Chrono's algorithm for a capsule
+				// against a box takes a capsule to lie along the Y axis of its frame, and every other algorithm along
+				// Z, which Chrono makes it along (D-126).
+				const chrono::ChVector3d HalfStraight(0.0, Shape.Height / 2.0, 0.0);
+				for (const chrono::ChVector3d& End : {Offset - HalfStraight, Offset + HalfStraight})
+				{
+					Added.push_back(chrono_types::make_shared<chrono::ChCollisionShapeSphere>(Material, Shape.Radius));
+					Model.AddShape(Added.back(), chrono::ChFramed(End));
+				}
+				// Chrono's cylinder lies along the Z axis of its frame, which is turned onto the body's Y axis.
+				Added.push_back(
+					chrono_types::make_shared<chrono::ChCollisionShapeCylinder>(Material, Shape.Radius, Shape.Height));
+				Model.AddShape(Added.back(), chrono::ChFramed(Offset, chrono::QuatFromAngleX(-chrono::CH_PI_2)));
+				break;
+			}
 			case EPhysicsShapeKind::Mesh:
+			{
+				// Chrono ignores the frame of a mesh, so its corners are put into the body's space here. Its triangle
+				// shapes point into the corners, which the mesh shape keeps alive and unchanged with the body.
+				const std::shared_ptr<chrono::ChTriangleMeshConnected> Mesh =
+					chrono_types::make_shared<chrono::ChTriangleMeshConnected>();
+				std::vector<chrono::ChVector3d>& Corners = Mesh->GetCoordsVertices();
+				for (const FVector3f& Vertex : Shape.Vertices)
+				{
+					Corners.push_back(Offset + FChronoConversions::ToChronoVector(Vertex));
+				}
+				std::vector<chrono::ChVector3i>& Triangles = Mesh->GetIndicesVertexes();
+				for (std::size_t Index = 0; Index + 2 < Shape.Indices.size(); Index += 3)
+				{
+					Triangles.emplace_back(static_cast<int>(Shape.Indices[Index]),
+						static_cast<int>(Shape.Indices[Index + 1]),
+						static_cast<int>(Shape.Indices[Index + 2]));
+				}
+				Added.push_back(
+					chrono_types::make_shared<chrono::ChCollisionShapeTriangleMesh>(Material, Mesh, false, false));
+				Model.AddShape(Added.back(), chrono::ChFramed());
+				break;
+			}
 			default:
 				WW_CHECKF(false, "ChronoPhysics makes no shape of the kind {}", static_cast<int32>(Shape.Kind));
-				return nullptr;
+				break;
 		}
+		return Added;
 	}
+
+	/**
+	 * Returns whether a shape that Chrono's collision system names is one of a body's triggers: the shape itself, or
+	 * for a triangle of a mesh, the mesh that it belongs to.
+	 */
+	bool IsTrigger(
+		const std::vector<const chrono::ChCollisionShape*>& TriggerShapes, const chrono::ChCollisionShape* Shape)
+	{
+		return std::ranges::find(TriggerShapes, Shape) != TriggerShapes.end() ||
+			(Shape->GetParentShape() != nullptr &&
+				std::ranges::find(TriggerShapes, Shape->GetParentShape()) != TriggerShapes.end());
+	}
+
+	/** Chrono's narrowphase callback, which asks a function whether to keep each contact that the collision system
+	 * finds. */
+	class FNarrowphaseCallback final : public chrono::ChCollisionSystem::NarrowphaseCallback
+	{
+	public:
+		explicit FNarrowphaseCallback(std::function<bool(const chrono::ChCollisionInfo&)> InAccept)
+			: Accept(std::move(InAccept))
+		{
+		}
+
+		bool OnNarrowphase(chrono::ChCollisionInfo& Info) override
+		{
+			return Accept(Info);
+		}
+
+	private:
+		std::function<bool(const chrono::ChCollisionInfo&)> Accept;
+	};
+
+	/** What is noted of a contact of the contact container: its points, its normal from A to B, its distance and force.
+	 */
+	using FContactFunction = std::function<void(const chrono::ChVector3d& PointA,
+		const chrono::ChVector3d& PointB,
+		const chrono::ChVector3d& NormalFromAToB,
+		double Distance,
+		double NormalForce,
+		const chrono::ChContactable* ContactableA,
+		const chrono::ChContactable* ContactableB)>;
+
+	/** Hands every contact of Chrono's contact container to a function. */
+	class FContactReport final : public chrono::ChContactContainer::ReportContactCallback
+	{
+	public:
+		explicit FContactReport(FContactFunction InNote)
+			: Note(std::move(InNote))
+		{
+		}
+
+		bool OnReportContact(const chrono::ChVector3d& PointA,
+			const chrono::ChVector3d& PointB,
+			const chrono::ChMatrix33<>& PlaneCoordinates,
+			double Distance,
+			[[maybe_unused]] double EffectiveRadius,
+			const chrono::ChVector3d& ReactionForces,
+			[[maybe_unused]] const chrono::ChVector3d& ReactionTorques,
+			chrono::ChContactable* ContactableA,
+			chrono::ChContactable* ContactableB,
+			[[maybe_unused]] int ConstraintOffset) override
+		{
+			// The X axis of the contact's plane is its normal, and the first of its reaction forces is along it.
+			Note(PointA, PointB, PlaneCoordinates.GetAxisX(), Distance, ReactionForces.x(), ContactableA, ContactableB);
+			return true;
+		}
+
+	private:
+		FContactFunction Note;
+	};
 }
+
+FChronoPhysicsScene::FChronoPhysicsScene()
+	: Ground(chrono_types::make_shared<chrono::ChBody>())
+{
+	chrono::ChSystemNSC& ChronoSystem = System.GetSystem();
+	// At the physics origin, unturned, and without shapes: the links of kinematic bodies measure from it.
+	Ground->SetFixed(true);
+	ChronoSystem.AddBody(Ground);
+	ChronoSystem.GetCollisionSystem()->RegisterNarrowphaseCallback(chrono_types::make_shared<FNarrowphaseCallback>(
+		[this](const chrono::ChCollisionInfo& Info) { return AcceptContact(Info); }));
+}
+
+FChronoPhysicsScene::~FChronoPhysicsScene() = default;
 
 int64 FChronoPhysicsScene::AddBody(const FPhysicsBodyDescription& Description)
 {
 	CheckDescription(Description);
+	chrono::ChSystemNSC& ChronoSystem = System.GetSystem();
 	const std::shared_ptr<chrono::ChBodyAuxRef> ChronoBody = chrono_types::make_shared<chrono::ChBodyAuxRef>();
 	FBody Body;
 	Body.Motion = Description.Motion;
 	Body.ChronoBody = ChronoBody;
+	Body.Shapes = Description.Shapes;
 
-	if (Description.Motion == EBodyMotion::Dynamic)
+	if (Description.Motion == EBodyMotion::Static)
 	{
-		const FPhysicsMassProperties& MassProperties = Description.MassProperties;
-		ChronoBody->SetMass(MassProperties.Mass);
-		ChronoBody->SetInertia(FChronoConversions::ToChronoInertia(MassProperties));
-		// The centre of mass is placed against the reference frame, the body's origin, before the reference frame is
-		// placed in the world, which then carries the centre of mass along.
-		ChronoBody->SetFrameCOMToRef(chrono::ChFramed(FChronoConversions::ToChronoVector(MassProperties.CenterOfMass)));
-		Body.ForceAccumulator = ChronoBody->AddAccumulator();
+		// Chrono's solver leaves a fixed body where it is.
+		ChronoBody->SetFixed(true);
 	}
 	else
 	{
-		// Chrono's solver leaves a fixed body where it is. A kinematic body is put at its targets (Step).
-		ChronoBody->SetFixed(true);
+		const FPhysicsMassProperties& MassProperties = Description.MassProperties;
+		const double MassScale = Description.Motion == EBodyMotion::Kinematic ? KinematicMassScale : 1.0;
+		ChronoBody->SetMass(MassProperties.Mass * MassScale);
+		ChronoBody->SetInertia(FChronoConversions::ToChronoInertia(MassProperties) * MassScale);
+		// The centre of mass is placed against the reference frame, the body's origin, before the reference frame is
+		// placed in the world, which then carries the centre of mass along.
+		ChronoBody->SetFrameCOMToRef(chrono::ChFramed(FChronoConversions::ToChronoVector(MassProperties.CenterOfMass)));
+		if (Description.Motion == EBodyMotion::Dynamic)
+		{
+			Body.ForceAccumulator = ChronoBody->AddAccumulator();
+		}
 	}
 	ChronoBody->SetFrameRefToAbs(MakeFrame(Description.Location, Description.Rotation));
 
@@ -216,40 +418,77 @@ int64 FChronoPhysicsScene::AddBody(const FPhysicsBodyDescription& Description)
 	Model->SetSafeMargin(CollisionSafeMargin);
 	for (const FPhysicsShape& Shape : Description.Shapes)
 	{
-		if (CanCollide(Shape))
+		for (const std::shared_ptr<chrono::ChCollisionShape>& Added : AddCollisionShapes(*Model, Shape))
 		{
-			Model->AddShape(
-				MakeCollisionShape(Shape), chrono::ChFramed(FChronoConversions::ToChronoVector(Shape.Offset)));
+			if (Shape.bIsTrigger)
+			{
+				Body.TriggerShapes.push_back(Added.get());
+			}
 		}
 	}
-	// A body collides only once it is told to. A model without shapes, as of a body whose colliders all collide with
-	// nothing, is kept out of the world of Bullet by Chrono (ChCollisionSystemBullet::Add), and meets nothing.
+	// A body collides only once it is told to. A model without shapes is kept out of the world of Bullet by Chrono
+	// (ChCollisionSystemBullet::Add), and meets nothing.
 	ChronoBody->AddCollisionModel(Model);
 	ChronoBody->EnableCollision(true);
 
-	chrono::ChSystemNSC& ChronoSystem = System.GetSystem();
 	ChronoSystem.AddBody(ChronoBody);
 	// A system gives its collision system its bodies at its first step only, so a body that is made later is given to
 	// it here. The first step binds every body again, which does nothing to one that is bound.
 	ChronoSystem.GetCollisionSystem()->BindItem(ChronoBody);
 
+	if (Description.Motion == EBodyMotion::Kinematic)
+	{
+		Body.Placement = FTransform{Description.Location, Description.Rotation, FVector3f(1.0f)};
+		Body.PositionSetpoint = chrono_types::make_shared<chrono::ChFunctionPositionSetpoint>();
+		Body.RotationSetpoint = chrono_types::make_shared<chrono::ChFunctionRotationSetpoint>();
+		Body.PositionSetpoint->SetSetpointAndDerivatives(
+			FChronoConversions::ToChronoVector(Description.Location), chrono::VNULL, chrono::VNULL);
+		Body.RotationSetpoint->SetSetpointAndDerivatives(
+			FChronoConversions::ToChronoQuaternion(Description.Rotation), chrono::VNULL, chrono::VNULL);
+		// The link puts the body's origin, which is its reference frame as seen from its centre of mass, where the
+		// setpoints say, measured from the ground, which is at the physics origin.
+		Body.Link = chrono_types::make_shared<chrono::ChLinkMotionImposed>();
+		Body.Link->Initialize(ChronoBody, Ground, true, ChronoBody->GetFrameRefToCOM(), chrono::ChFramed());
+		Body.Link->SetPositionFunction(Body.PositionSetpoint);
+		Body.Link->SetRotationFunction(Body.RotationSetpoint);
+		ChronoSystem.AddLink(Body.Link);
+	}
+
 	++LastBody;
+	BodyNumbers.emplace(static_cast<const chrono::ChContactable*>(ChronoBody.get()), LastBody);
 	Bodies.emplace(LastBody, std::move(Body));
 	return LastBody;
 }
 
 void FChronoPhysicsScene::RemoveBody(int64 Body)
 {
-	// Chrono removes only a body that its system has, and checks that in Debug alone, so only a body of this scene is
-	// removed.
-	System.GetSystem().RemoveBody(FindBody(Body).ChronoBody);
+	const FBody& Removed = FindBody(Body);
+	chrono::ChSystemNSC& ChronoSystem = System.GetSystem();
+	// Chrono removes only what its system has, and checks that in Debug alone, so only a body of this scene is removed.
+	if (Removed.Link != nullptr)
+	{
+		ChronoSystem.RemoveLink(Removed.Link);
+	}
+	// Takes the body's model out of the collision system as well, so nothing collides with it from now on.
+	ChronoSystem.RemoveBody(Removed.ChronoBody);
+	BodyNumbers.erase(static_cast<const chrono::ChContactable*>(Removed.ChronoBody.get()));
 	Bodies.erase(Body);
 }
 
 void FChronoPhysicsScene::MoveBody(int64 Body, const FVector& Location, const FQuat& Rotation)
 {
-	chrono::ChBodyAuxRef& ChronoBody = *FindBody(Body).ChronoBody;
+	FBody& Moved = FindBody(Body);
 	CheckPlacement(Location, Rotation);
+	chrono::ChBodyAuxRef& ChronoBody = *Moved.ChronoBody;
+	if (Moved.Motion == EBodyMotion::Kinematic)
+	{
+		// A kinematic body moves only along the way to its targets, from where it is put now.
+		ChronoBody.SetFrameRefToAbs(MakeFrame(Location, Rotation));
+		ChronoBody.SetPosDt(chrono::VNULL);
+		ChronoBody.SetAngVelParent(chrono::VNULL);
+		Moved.Placement = FTransform{Location, Rotation, FVector3f(1.0f)};
+		return;
+	}
 	// Chrono keeps how a body turns as the rate at which its rotation changes, which a new rotation would turn too.
 	const chrono::ChVector3d AngularVelocity = ChronoBody.GetAngVelParent();
 	ChronoBody.SetFrameRefToAbs(MakeFrame(Location, Rotation));
@@ -332,42 +571,107 @@ void FChronoPhysicsScene::Step(double Seconds, std::vector<FPhysicsContact>& Out
 		"A physics step has to last a finite time above zero, not {}",
 		Seconds);
 
-	for (std::pair<const int64, FBody>& Entry : Bodies)
-	{
-		FBody& Body = Entry.second;
-		if (Body.Target.has_value())
-		{
-			Body.ChronoBody->SetFrameRefToAbs(MakeFrame(Body.Target->Location, Body.Target->Rotation));
-			Body.Target.reset();
-		}
-	}
-
-	// Chrono works out the forces on a body again only in a sub-step that has contacts, or after it is told that
-	// something changed. Forces, places and velocities may have changed since the last step, and a body that falls
-	// through the air would otherwise be pushed by the forces of the step before.
 	chrono::ChSystemNSC& ChronoSystem = System.GetSystem();
-	ChronoSystem.ForceUpdate();
-	System.Step(Seconds);
+	Touches.clear();
+	const std::shared_ptr<FContactReport> Report = chrono_types::make_shared<FContactReport>(
+		[this](const chrono::ChVector3d& PointA,
+			const chrono::ChVector3d& PointB,
+			const chrono::ChVector3d& NormalFromAToB,
+			double Distance,
+			double NormalForce,
+			const chrono::ChContactable* ContactableA,
+			const chrono::ChContactable* ContactableB)
+		{
+			NoteContact(FChronoConversions::ToLocation(PointA),
+				FChronoConversions::ToLocation(PointB),
+				FChronoConversions::ToLocation(NormalFromAToB),
+				Distance,
+				NormalForce,
+				ContactableA,
+				ContactableB);
+		});
+	System.Step(
+		Seconds,
+		[this, Seconds, &ChronoSystem](int32 SubStepIndex, int32 SubStepCount)
+		{
+			SteerKinematicBodies(Seconds, SubStepIndex, SubStepCount);
+			// Chrono brings its items up to date at the start of a sub-step only where there are contacts or it was
+		    // told that something changed: the setpoints of the links change before every sub-step, and places and
+		    // velocities may have been set since the last.
+			ChronoSystem.ForceUpdate();
+		},
+		[&ChronoSystem, &Report]([[maybe_unused]] int32 SubStepIndex, [[maybe_unused]] int32 SubStepCount)
+		{ ChronoSystem.GetContactContainer()->ReportAllContacts(Report); });
 
-	// A force lasts one step, and Chrono never empties an accumulator by itself.
 	for (std::pair<const int64, FBody>& Entry : Bodies)
 	{
 		FBody& Body = Entry.second;
 		if (Body.Motion == EBodyMotion::Dynamic)
 		{
+			// A force lasts one step, and Chrono never empties an accumulator by itself.
 			Body.ChronoBody->EmptyAccumulator(Body.ForceAccumulator);
+		}
+		else if (Body.Motion == EBodyMotion::Kinematic && Body.Target.has_value())
+		{
+			// The target is reached, and stays the body's place until it is given another.
+			Body.Placement = *Body.Target;
+			Body.Target.reset();
 		}
 	}
 
 	OutContacts.clear();
+	for (const std::pair<const FTouchKey, FPhysicsContact>& Entry : Touches)
+	{
+		OutContacts.push_back(Entry.second);
+	}
+	Touches.clear();
 }
 
-std::optional<FPhysicsRayHit> FChronoPhysicsScene::RayCast([[maybe_unused]] const FVector& Start,
-	[[maybe_unused]] const FVector3f& Direction,
-	[[maybe_unused]] double MaxDistance) const
+std::optional<FPhysicsRayHit> FChronoPhysicsScene::RayCast(
+	const FVector& Start, const FVector3f& Direction, double MaxDistance) const
 {
-	// Rays are cast from D-126 on; until then a ray meets nothing.
-	return std::nullopt;
+	const bool bIsDirection = IsFinite(Direction) && std::abs(glm::length(Direction) - 1.0f) <= UnitLengthTolerance;
+	WW_CHECKF(IsFinite(Start) && bIsDirection && IsAboveZero(MaxDistance),
+		"A physics ray cannot begin at ({}, {}, {}), go along ({}, {}, {}) and reach {} metres: it has to begin at a "
+		"finite place, go along a direction of unit length and reach a finite distance above zero",
+		Start.x,
+		Start.y,
+		Start.z,
+		Direction.x,
+		Direction.y,
+		Direction.z,
+		MaxDistance);
+
+	const chrono::ChVector3d WorldStart = FChronoConversions::ToChronoVector(Start);
+	const chrono::ChVector3d WorldDirection = FChronoConversions::ToChronoVector(Direction).GetNormalized();
+	std::optional<FPhysicsRayHit> Nearest;
+	for (const std::pair<const int64, FBody>& Entry : Bodies)
+	{
+		// The shapes are met where the body is now, in its own space.
+		const chrono::ChFrameMoving<double>& Origin = Entry.second.ChronoBody->GetFrameRefToAbs();
+		const FVector LocalStart = FChronoConversions::ToLocation(Origin.TransformPointParentToLocal(WorldStart));
+		const FVector LocalDirection =
+			FChronoConversions::ToLocation(Origin.TransformDirectionParentToLocal(WorldDirection));
+		for (const FPhysicsShape& Shape : Entry.second.Shapes)
+		{
+			// Only a hit that is nearer than the nearest so far counts, so a body of a lower number wins a tie.
+			const double Reach = Nearest.has_value() ? Nearest->Distance : MaxDistance;
+			FVector LocalNormal(0.0);
+			const std::optional<double> Distance =
+				FShapeRayCast::Intersect(Shape, LocalStart, LocalDirection, Reach, LocalNormal);
+			if (Distance.has_value() && (!Nearest.has_value() || *Distance < Nearest->Distance))
+			{
+				FPhysicsRayHit Hit;
+				Hit.Body = Entry.first;
+				Hit.Distance = *Distance;
+				Hit.Point = Start + FChronoConversions::ToLocation(WorldDirection) * *Distance;
+				Hit.Normal = glm::normalize(FChronoConversions::ToVector3f(
+					Origin.TransformDirectionLocalToParent(FChronoConversions::ToChronoVector(LocalNormal))));
+				Nearest = Hit;
+			}
+		}
+	}
+	return Nearest;
 }
 
 FChronoPhysicsScene::FBody& FChronoPhysicsScene::FindBody(int64 Body)
@@ -384,40 +688,114 @@ const FChronoPhysicsScene::FBody& FChronoPhysicsScene::FindBody(int64 Body) cons
 	return Found->second;
 }
 
-bool FChronoPhysicsScene::CanCollide(const FPhysicsShape& Shape)
+std::optional<int64> FChronoPhysicsScene::FindBodyNumber(const chrono::ChContactable* Contactable) const
 {
-	// A trigger only says what touches it, which a step does not report yet, so it is left out and touches nothing.
-	if (Shape.bIsTrigger)
+	const auto Found = BodyNumbers.find(Contactable);
+	if (Found == BodyNumbers.end())
 	{
+		return std::nullopt;
+	}
+	return Found->second;
+}
+
+bool FChronoPhysicsScene::AcceptContact(const chrono::ChCollisionInfo& Info)
+{
+	const std::optional<int64> NumberA = FindBodyNumber(Info.modelA->GetContactable());
+	const std::optional<int64> NumberB = FindBodyNumber(Info.modelB->GetContactable());
+	// The collision system holds the models of the scene's bodies only: a body that is taken out takes its model out.
+	WW_CHECKF(NumberA.has_value() && NumberB.has_value(),
+		"Chrono's collision system found a contact of a body that the physics scene does not have");
+	const FBody& BodyA = FindBody(*NumberA);
+	const FBody& BodyB = FindBody(*NumberB);
+	if (IsTrigger(BodyA.TriggerShapes, Info.shapeA) || IsTrigger(BodyB.TriggerShapes, Info.shapeB))
+	{
+		// The collision system also finds shapes up to an envelope apart, which do not touch yet.
+		const bool bOverlaps = Info.distance <= 0.0;
+		const bool bHasMover = BodyA.Motion != EBodyMotion::Static || BodyB.Motion != EBodyMotion::Static;
+		if (bOverlaps && bHasMover)
+		{
+			NoteTouch(*NumberA,
+				*NumberB,
+				FChronoConversions::ToLocation(Info.vpA),
+				FChronoConversions::ToLocation(Info.vpB),
+				FChronoConversions::ToLocation(Info.vN),
+				true);
+		}
 		return false;
 	}
-	switch (Shape.Kind)
+	// A kinematic body's link cannot give way, and a static body never moves: neither pushes the other (D-126).
+	return BodyA.Motion == EBodyMotion::Dynamic || BodyB.Motion == EBodyMotion::Dynamic;
+}
+
+void FChronoPhysicsScene::NoteContact(const FVector& PointA,
+	const FVector& PointB,
+	const FVector& NormalFromAToB,
+	double Distance,
+	double NormalForce,
+	const chrono::ChContactable* ContactableA,
+	const chrono::ChContactable* ContactableB)
+{
+	const std::optional<int64> NumberA = FindBodyNumber(ContactableA);
+	const std::optional<int64> NumberB = FindBodyNumber(ContactableB);
+	// The contacts of a sub-step are found at its start, of the bodies that the scene had all through it.
+	WW_CHECKF(NumberA.has_value() && NumberB.has_value(),
+		"Chrono's contact container holds a contact of a body that the physics scene does not have");
+	if (Distance <= TouchDistance || NormalForce != 0.0)
 	{
-		case EPhysicsShapeKind::Box:
-		case EPhysicsShapeKind::Sphere:
-			return true;
-		case EPhysicsShapeKind::Capsule:
-			if (!bHasWarnedOfCapsules)
-			{
-				bHasWarnedOfCapsules = true;
-				WW_LOG(LogPhysics,
-					Warning,
-					"ChronoPhysics collides boxes and spheres, and not yet capsules: the capsule colliders "
-					"of this game collide with nothing");
-			}
-			return false;
-		case EPhysicsShapeKind::Mesh:
-			if (!bHasWarnedOfMeshes)
-			{
-				bHasWarnedOfMeshes = true;
-				WW_LOG(LogPhysics,
-					Warning,
-					"ChronoPhysics collides boxes and spheres, and not yet meshes: the mesh colliders of this game "
-					"collide with nothing");
-			}
-			return false;
-		default:
-			WW_CHECKF(false, "ChronoPhysics does not know the kind of shape {}", static_cast<int32>(Shape.Kind));
-			return false;
+		NoteTouch(*NumberA, *NumberB, PointA, PointB, NormalFromAToB, false);
+	}
+}
+
+void FChronoPhysicsScene::NoteTouch(int64 BodyA,
+	int64 BodyB,
+	const FVector& PointA,
+	const FVector& PointB,
+	const FVector& NormalFromAToB,
+	bool bInvolvesTrigger)
+{
+	WW_CHECKF(BodyA != BodyB, "Chrono found a contact of the physics body {} with itself", BodyA);
+	const bool bIsAFirst = BodyA < BodyB;
+	const FTouchKey Key{std::min(BodyA, BodyB), std::max(BodyA, BodyB), bInvolvesTrigger};
+	FPhysicsContact Contact;
+	Contact.FirstBody = std::get<0>(Key);
+	Contact.SecondBody = std::get<1>(Key);
+	Contact.Point = (PointA + PointB) * 0.5;
+	// The second body pushes the first away from itself, against the normal that goes from the first to the second.
+	const FVector FromFirst = bIsAFirst ? NormalFromAToB : -NormalFromAToB;
+	Contact.Normal = glm::normalize(FVector3f(-FromFirst));
+	Contact.bInvolvesTrigger = bInvolvesTrigger;
+	// The first contact noted of a pair in a step stays its contact.
+	Touches.try_emplace(Key, Contact);
+}
+
+void FChronoPhysicsScene::SteerKinematicBodies(double Seconds, int32 SubStepIndex, int32 SubStepCount)
+{
+	const double Fraction = static_cast<double>(SubStepIndex) / static_cast<double>(SubStepCount);
+	for (std::pair<const int64, FBody>& Entry : Bodies)
+	{
+		FBody& Body = Entry.second;
+		if (Body.Motion != EBodyMotion::Kinematic)
+		{
+			continue;
+		}
+		// Evenly from where the body was to be at the start of the step to its target, along a straight line and
+		// turning about one axis, so that the body is where the sub-step starts and moves as fast as the whole way.
+		const FTransform& From = Body.Placement;
+		const FTransform& To = Body.Target.has_value() ? *Body.Target : Body.Placement;
+		const chrono::ChVector3d FromLocation = FChronoConversions::ToChronoVector(From.Location);
+		const chrono::ChVector3d Way = FChronoConversions::ToChronoVector(To.Location) - FromLocation;
+		const chrono::ChQuaterniond FromRotation = FChronoConversions::ToChronoQuaternion(From.Rotation);
+		chrono::ChQuaterniond Turn = FChronoConversions::ToChronoQuaternion(To.Rotation) * FromRotation.GetConjugate();
+		// The shorter of the two ways round.
+		if (Turn.e0() < 0.0)
+		{
+			Turn = -Turn;
+		}
+		const chrono::ChVector3d TurnVector = Turn.GetRotVec();
+		const chrono::ChQuaterniond Rotation = chrono::QuatFromRotVec(TurnVector * Fraction) * FromRotation;
+		Body.PositionSetpoint->SetSetpointAndDerivatives(FromLocation + Way * Fraction, Way / Seconds, chrono::VNULL);
+		// The angular velocity of the setpoint is along the axes of the turned body.
+		Body.RotationSetpoint->SetSetpointAndDerivatives(
+			Rotation, Rotation.RotateBack(TurnVector / Seconds), chrono::VNULL);
 	}
 }

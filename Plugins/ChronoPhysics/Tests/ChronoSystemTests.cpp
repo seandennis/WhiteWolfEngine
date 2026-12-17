@@ -34,12 +34,6 @@
 
 namespace
 {
-	/** The length of a frame of a game, which the tests step a system by. */
-	constexpr double FrameSeconds = 1.0 / 60.0;
-
-	/** The radius of the balls of the tests, in metres. */
-	constexpr double BallRadius = 0.5;
-
 	/**
 	 * Adds a fixed box of 10 by 1 by 10 metres to a system, whose top is the plane y = 0, for balls to land on.
 	 *
@@ -84,22 +78,6 @@ namespace
 		{
 			System.Step(FrameSeconds);
 		}
-	}
-
-	/** Returns how many of the messages are warnings or errors. */
-	int32 CountProblems(const std::vector<FLogMessage>& Messages)
-	{
-		return static_cast<int32>(std::ranges::count_if(Messages,
-			[](const FLogMessage& Message)
-			{ return Message.Verbosity == ELogVerbosity::Warning || Message.Verbosity == ELogVerbosity::Error; }));
-	}
-
-	/** Returns whether the last message that a capture recorded is a fatal error with a text in it. */
-	bool IsLastFatalError(const FScopedLogCapture& LogCapture, std::string_view Part)
-	{
-		const std::vector<FLogMessage> Messages = LogCapture.GetMessages();
-		return !Messages.empty() && Messages.back().Verbosity == ELogVerbosity::Fatal &&
-			Messages.back().Text.find(Part) != std::string::npos;
 	}
 
 	/** What the fatal error of a step that lasts no number of seconds above zero says. */
@@ -252,6 +230,56 @@ TEST_SUITE("FChronoSystem")
 		CHECK(System.GetSystem().GetChTime() == 0.0);
 	}
 
+	TEST_CASE("A step calls its functions before and after each sub-step, with its index and how many there are")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		FChronoSystem System;
+		const chrono::ChSystemNSC& Chrono = System.GetSystem();
+		std::vector<std::string> Calls;
+		const auto WriteDown = [&](std::string_view When)
+		{
+			return [&Calls, &Chrono, When](int32 SubStepIndex, int32 SubStepCount)
+			{
+				Calls.push_back(std::string(When) + " " + std::to_string(SubStepIndex) + " of " +
+					std::to_string(SubStepCount) + " after " + std::to_string(Chrono.GetNumSteps()));
+			};
+		};
+
+		// 2.4 sub-steps of a 240th of a second, taken in three.
+		System.Step(0.01, WriteDown("Before"), WriteDown("After"));
+
+		const std::vector<std::string> Expected = {"Before 0 of 3 after 0",
+			"After 0 of 3 after 1",
+			"Before 1 of 3 after 1",
+			"After 1 of 3 after 2",
+			"Before 2 of 3 after 2",
+			"After 2 of 3 after 3"};
+		CHECK(Calls == Expected);
+	}
+
+	TEST_CASE("A step with empty functions steps as one without, and a step that is a fatal error calls neither")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		const FScopedLogCapture LogCapture;
+		FChronoSystem System;
+		int32 CallCount = 0;
+		const FChronoSystem::FSubStepFunction Count = [&CallCount](int32, int32)
+		{
+			++CallCount;
+		};
+
+		System.Step(FrameSeconds, FChronoSystem::FSubStepFunction(), Count);
+		System.Step(FrameSeconds, Count, FChronoSystem::FSubStepFunction());
+		CHECK(CallCount == 2 * SubStepsPerFrame);
+		CHECK(System.GetSystem().GetNumSteps() == 2U * SubStepsPerFrame);
+
+		CHECK_THROWS_AS(System.Step(0.0, Count, Count), FFatalErrorException);
+		CHECK(IsLastFatalError(LogCapture, NoSecondsError));
+		CHECK_THROWS_AS(System.Step(std::numeric_limits<double>::max(), Count, Count), FFatalErrorException);
+		CHECK(IsLastFatalError(LogCapture, TooManySubStepsError));
+		CHECK(CallCount == 2 * SubStepsPerFrame);
+	}
+
 	TEST_CASE("Stepping for longer than an int32 of sub-steps is a fatal error")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;
@@ -281,7 +309,6 @@ TEST_SUITE("FChronoSystem")
 
 		// The linearized implicit Euler time stepper gives each sub-step its velocity first and then moves by it, so
 		// after n sub-steps of length h a body has fallen g h^2 (1 + 2 + ... + n): 10 g h^2 after four.
-		const double SubStepSeconds = 1.0 / 240.0;
 		const double ExpectedFall = 10.0 * 9.81 * SubStepSeconds * SubStepSeconds;
 		CHECK(std::abs((StartHeight - Ball->GetPos().y()) - ExpectedFall) < 1.0e-6);
 		CHECK(std::abs(Ball->GetPosDt().y() + 4.0 * 9.81 * SubStepSeconds) < 1.0e-6);

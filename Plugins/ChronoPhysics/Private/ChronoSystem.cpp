@@ -85,6 +85,11 @@ const chrono::ChSystemNSC& FChronoSystem::GetSystem() const
 
 void FChronoSystem::Step(double Seconds)
 {
+	Step(Seconds, FSubStepFunction(), FSubStepFunction());
+}
+
+void FChronoSystem::Step(double Seconds, const FSubStepFunction& BeforeSubStep, const FSubStepFunction& AfterSubStep)
+{
 	WW_CHECKF(std::isfinite(Seconds) && Seconds > 0.0,
 		"A Chrono system cannot be stepped for {} seconds: a step lasts a number of seconds above zero",
 		Seconds);
@@ -97,7 +102,15 @@ void FChronoSystem::Step(double Seconds)
 	const double SubStepSeconds = Seconds / SubStepCount;
 	for (int32 Index = 0; Index < Count; ++Index)
 	{
+		if (BeforeSubStep)
+		{
+			BeforeSubStep(Index, Count);
+		}
 		// Always 1: a step of the dynamics cannot fail.
 		System->DoStepDynamics(SubStepSeconds);
+		if (AfterSubStep)
+		{
+			AfterSubStep(Index, Count);
+		}
 	}
 }

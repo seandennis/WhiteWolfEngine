@@ -6,44 +6,72 @@
 #include "Math/Transform.h"
 #include "Math/Vector.h"
 #include "Physics/BodyMotion.h"
+#include "Physics/PhysicsContact.h"
 #include "Physics/PhysicsScene.h"
+#include "Physics/PhysicsShape.h"
 
 #include <map>
 #include <memory>
 #include <optional>
+#include <tuple>
+#include <unordered_map>
 #include <vector>
 
 namespace chrono
 {
+	class ChBody;
 	class ChBodyAuxRef;
+	class ChCollisionInfo;
+	class ChCollisionShape;
+	class ChContactable;
+	class ChFunctionPositionSetpoint;
+	class ChFunctionRotationSetpoint;
+	class ChLinkMotionImposed;
 }
 
-struct FPhysicsShape;
-
 /**
- * The physics of one game on Project Chrono (D-125): the bodies of the game in a Chrono system of their own
+ * The physics of one game on Project Chrono (D-125, D-126): the bodies of the game in a Chrono system of their own
  * (FChronoSystem), which WChronoPhysicsBackend makes for each game.
  *
  * A static body never moves, and a dynamic body falls, collides and comes to rest, pushed by forces, impulses and
  * velocities, with the mass, centre of mass and inertia tensor that the engine works out for it. Every body is a
  * ChBodyAuxRef whose reference frame is the body's origin and whose centre of mass is where the engine says, so that a
- * body turns about its centre of mass and is read back at its origin. Its boxes and balls collide, each with the
- * friction and restitution of its collider, and two that meet take the smaller of each.
+ * body turns about its centre of mass and is read back at its origin. Its boxes, balls, capsules and meshes collide,
+ * each with the friction and restitution of its collider, and two that meet take the smaller of each.
  *
- * What this scene does not do yet, which D-126 adds: a kinematic body is a static one that is put at its target at
- * the start of the next step, and so pushes what it meets only as far as Chrono pushes apart bodies that have sunk
- * into each other; a capsule or a mesh collides with nothing, which the scene warns of once for each kind in a game; a
- * trigger is left out; a step reports no contact; and a ray meets nothing.
+ * A kinematic body is a million times as heavy as the engine works out, so that nothing that it meets moves it, and is
+ * tied to a fixed ground body by Chrono's imposed-motion link, which moves it evenly to its target over the sub-steps
+ * of a step, so that it pushes what is in its way and carries what rests on it by friction. Contacts between two bodies
+ * of which neither is dynamic are dropped, so a kinematic body goes through static and kinematic ones.
+ *
+ * A capsule is two balls and a cylinder between them, along the body's Y axis, because Chrono's own algorithm for a
+ * capsule against a box takes the capsule to lie along another axis than every other algorithm does. A mesh is one
+ * triangle shape of Chrono for each of its triangles, whose corners the scene puts into the body's space itself.
+ *
+ * A trigger collides with nothing: every contact of a trigger shape is dropped before Chrono's solver sees it, and
+ * one whose shapes overlap is reported, where one of its two bodies is not static. A step reports every pair of
+ * bodies whose shapes touched at the start of one of its sub-steps, or pushed each other in one, so that a touch within
+ * a step is reported too, each pair once, of solid shapes and of triggers apart. A ray meets every shape, triggers too,
+ * where it is (FShapeRayCast).
  *
  * Chrono checks nothing that it is given, so the scene checks every value before it gives it to Chrono: a value that
- * is not as IPhysicsScene asks, as a place that is not finite, a rotation that is not of unit length or a dynamic body
- * without a mass above zero, is a fatal error, as naming a body that the scene did not make is.
+ * is not as IPhysicsScene asks, as a place that is not finite, a rotation that is not of unit length or a body without
+ * a mass above zero, is a fatal error, as naming a body that the scene did not make is.
  *
  * Create, use and destroy it on one thread.
  */
 class FChronoPhysicsScene : public IPhysicsScene
 {
 public:
+	/** Makes the scene, with its system and the ground body that kinematic bodies are tied to. */
+	FChronoPhysicsScene();
+
+	/** Destroys the scene with its bodies. */
+	~FChronoPhysicsScene() override;
+
+	FChronoPhysicsScene(const FChronoPhysicsScene&) = delete;
+	FChronoPhysicsScene& operator=(const FChronoPhysicsScene&) = delete;
+
 	int64 AddBody(const FPhysicsBodyDescription& Description) override;
 	void RemoveBody(int64 Body) override;
 	void MoveBody(int64 Body, const FVector& Location, const FQuat& Rotation) override;
@@ -57,6 +85,12 @@ public:
 	std::optional<FPhysicsRayHit> RayCast(
 		const FVector& Start, const FVector3f& Direction, double MaxDistance) const override;
 
+	/**
+	 * How far apart two solid shapes may be at the start of a sub-step and still touch, in metres (D-126): Chrono
+	 * finds contacts up to its envelope apart, and one that far apart has not touched yet.
+	 */
+	static constexpr double TouchDistance = 1.0e-3;
+
 private:
 	/** A body of the scene. */
 	struct FBody
@@ -68,14 +102,35 @@ private:
 		std::shared_ptr<chrono::ChBodyAuxRef> ChronoBody;
 
 		/**
-		 * The accumulator of Chrono's body that holds the forces of the next step, which is emptied after each step.
-		 * Only a dynamic body has one.
+		 * The accumulator of Chrono's body that holds the forces of the next step of a dynamic body, which is emptied
+		 * after each step. Another body has none.
 		 */
 		uint32 ForceAccumulator = 0;
 
-		/** Where a kinematic body is to be from the next step on, if it was given a target since the last. */
+		/** The shapes of the body, in its space, which rays are cast against. */
+		std::vector<FPhysicsShape> Shapes;
+
+		/** Chrono's shapes that are the body's triggers, which collide with nothing. */
+		std::vector<const chrono::ChCollisionShape*> TriggerShapes;
+
+		/** The link that moves a kinematic body; null for another. */
+		std::shared_ptr<chrono::ChLinkMotionImposed> Link;
+
+		/** Where the link of a kinematic body puts the body's origin, and how fast that moves. */
+		std::shared_ptr<chrono::ChFunctionPositionSetpoint> PositionSetpoint;
+
+		/** How the link of a kinematic body turns the body, and how fast that turns. */
+		std::shared_ptr<chrono::ChFunctionRotationSetpoint> RotationSetpoint;
+
+		/** Where a kinematic body is to be at the start of the next step: its last target, or where it was put. */
+		FTransform Placement;
+
+		/** Where a kinematic body is to be at the end of the next step, if it was given a target since the last. */
 		std::optional<FTransform> Target;
 	};
+
+	/** A pair of bodies, the lower number first, and whether a trigger is one of the shapes that touched. */
+	using FTouchKey = std::tuple<int64, int64, bool>;
 
 	/** Returns a body of the scene, which it is a fatal error not to be. */
 	FBody& FindBody(int64 Body);
@@ -83,24 +138,59 @@ private:
 	/** Returns a body of the scene, which it is a fatal error not to be. */
 	const FBody& FindBody(int64 Body) const;
 
+	/** Returns the number of the body of a contactable of Chrono, or nothing for one that is no body of the scene. */
+	std::optional<int64> FindBodyNumber(const chrono::ChContactable* Contactable) const;
+
 	/**
-	 * Returns whether the scene collides a shape, a box or a ball that is no trigger, and warns once in the scene of
-	 * each kind of shape that collides with nothing.
+	 * Decides about a contact that Chrono's collision system found at the start of a sub-step, before it reaches the
+	 * solver: drops every contact of a trigger, which it notes as a touch of a trigger where the shapes overlap and
+	 * one of the two bodies is not static, and every contact between two bodies of which neither is dynamic.
+	 *
+	 * @return Whether Chrono is to keep the contact.
 	 */
-	bool CanCollide(const FPhysicsShape& Shape);
+	bool AcceptContact(const chrono::ChCollisionInfo& Info);
+
+	/**
+	 * Notes a contact of the contact container after a sub-step as a touch of solid shapes, where its shapes were no
+	 * further apart than TouchDistance at the start of the sub-step or pushed each other in it.
+	 */
+	void NoteContact(const FVector& PointA,
+		const FVector& PointB,
+		const FVector& NormalFromAToB,
+		double Distance,
+		double NormalForce,
+		const chrono::ChContactable* ContactableA,
+		const chrono::ChContactable* ContactableB);
+
+	/**
+	 * Notes a touch of two bodies, unless the pair was noted in this step already, with the point between the two
+	 * points of the contact and the normal from A to B.
+	 */
+	void NoteTouch(int64 BodyA,
+		int64 BodyB,
+		const FVector& PointA,
+		const FVector& PointB,
+		const FVector& NormalFromAToB,
+		bool bInvolvesTrigger);
+
+	/** Gives the link of each kinematic body the place of a sub-step on its way to its target, and its velocity. */
+	void SteerKinematicBodies(double Seconds, int32 SubStepIndex, int32 SubStepCount);
 
 	/** The scene's Chrono system, which holds the Chrono bodies of all its bodies, and is destroyed after them. */
 	FChronoSystem System;
 
+	/** The fixed body without shapes, at the physics origin, that the links of kinematic bodies are tied to. */
+	std::shared_ptr<chrono::ChBody> Ground;
+
 	/** The bodies of the scene, by the numbers that name them, in the order in which they were made. */
 	std::map<int64, FBody> Bodies;
 
+	/** The numbers of the bodies of the scene, by Chrono's bodies as the collision system names them. */
+	std::unordered_map<const chrono::ChContactable*, int64> BodyNumbers;
+
+	/** The touches of the step that is being taken, by pair, each with the first contact noted of it. */
+	std::map<FTouchKey, FPhysicsContact> Touches;
+
 	/** The number that named the body made last, or 0 before the first. */
 	int64 LastBody = 0;
-
-	/** Whether the scene has warned that its capsules collide with nothing. */
-	bool bHasWarnedOfCapsules = false;
-
-	/** Whether the scene has warned that its meshes collide with nothing. */
-	bool bHasWarnedOfMeshes = false;
 };

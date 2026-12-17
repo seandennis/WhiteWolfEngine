@@ -26,6 +26,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
@@ -52,6 +53,20 @@ namespace
 							{0, 1, 2},
 							Error),
 			Error);
+		return Mesh;
+	}
+
+	/** Returns a new mesh with corners at these places and triangles of these indices, all facing +Z. */
+	WStaticMesh* MakeMesh(std::initializer_list<FVector3f> Corners, std::vector<uint32> Indices)
+	{
+		WStaticMesh* const Mesh = NewObject<WStaticMesh>();
+		std::vector<FStaticMeshVertex> Vertices;
+		for (const FVector3f& Corner : Corners)
+		{
+			Vertices.emplace_back(Corner, FVector3f(0.0f, 0.0f, 1.0f));
+		}
+		std::string Error;
+		REQUIRE_MESSAGE(Mesh->SetGeometry(std::move(Vertices), std::move(Indices), Error), Error);
 		return Mesh;
 	}
 }
@@ -315,6 +330,41 @@ TEST_SUITE("WColliderComponent")
 		CHECK(Shape.Indices == Indices);
 	}
 
+	TEST_CASE("A mesh leaves out its triangles that have no area, which name a corner twice or lie in one line")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		WMeshColliderComponent* const Collider = Scene->CreateEntity("Ground")->AddComponent<WMeshColliderComponent>();
+		// The second triangle names a corner twice, the third has its corners along X, and the fifth has two corners of
+		// different indices in one place. The last is a sliver nearly six kilometres long of half a square metre, which
+		// single precision would round to none: 4097 * 4097 - 4096 * 4098 is 1.
+		Collider->Mesh = MakeMesh({FVector3f(0.0f, 0.0f, 0.0f),
+									  FVector3f(1.0f, 0.0f, 0.0f),
+									  FVector3f(0.0f, 1.0f, 0.0f),
+									  FVector3f(2.0f, 0.0f, 0.0f),
+									  FVector3f(0.0f, 0.0f, 1.0f),
+									  FVector3f(0.0f, 1.0f, 0.0f),
+									  FVector3f(4097.0f, 4096.0f, 0.0f),
+									  FVector3f(4098.0f, 4097.0f, 0.0f)},
+			{0, 1, 2, 1, 1, 2, 0, 1, 3, 0, 2, 4, 0, 2, 5, 0, 6, 7});
+		FVector3f Scale(1.0f);
+		std::vector<uint32> Indices;
+		SUBCASE("As it is")
+		{
+			Indices = {0, 1, 2, 0, 2, 4, 0, 6, 7};
+		}
+		SUBCASE("Mirrored")
+		{
+			Scale = FVector3f(1.0f, 1.0f, -1.0f);
+			Indices = {0, 2, 1, 0, 4, 2, 0, 7, 6};
+		}
+
+		const FPhysicsShape Shape = MakeShapeOf(*Collider, Scale);
+
+		CHECK(Shape.Indices == Indices);
+		CHECK(Shape.Vertices.size() == 8);
+	}
+
 	TEST_CASE("A collider makes no shape where a value or the scale is not what it has to be, and says why")
 	{
 		const FScopedSceneTest SceneTest;
@@ -434,6 +484,15 @@ TEST_SUITE("WColliderComponent")
 			Mesh->Mesh = MakeTriangleMesh();
 			Scale = FVector3f(1.0f, 1.0f, 2e38f);
 			ExpectedProblem = "its mesh at the scale of its entity, (1, 1, 2e+38), has a corner that is not finite";
+		}
+		SUBCASE("A mesh whose triangles have no area")
+		{
+			Collider = Mesh;
+			Mesh->Mesh = MakeMesh(
+				{FVector3f(0.0f), FVector3f(1.0f, 1.0f, 1.0f), FVector3f(2.0f, 2.0f, 2.0f)}, {0, 1, 2, 2, 0, 2});
+			ExpectedProblem =
+				"no triangle of its mesh has an area: each names a corner twice or has its corners in one "
+				"line";
 		}
 
 		std::string Problem;

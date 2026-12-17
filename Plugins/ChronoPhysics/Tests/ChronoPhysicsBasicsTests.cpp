@@ -50,294 +50,6 @@
 
 namespace
 {
-	/** The length of a frame of the games of the tests. */
-	constexpr double FrameSeconds = 1.0 / 60.0;
-
-	/** The length of a sub-step of Chrono's system. */
-	constexpr double SubStepSeconds = 1.0 / FChronoSystem::SubStepsPerSecond;
-
-	/** How many sub-steps a frame takes. */
-	constexpr int32 SubStepsPerFrame = 4;
-
-	/** Gravity, in m/s^2, down the world's Y axis. */
-	constexpr double Gravity = 9.81;
-
-	/** The height of the top of the floors of the tests. */
-	constexpr double FloorTop = 0.0;
-
-	/** The radius of the balls of the tests, in metres. */
-	constexpr float BallRadius = 0.5f;
-
-	/**
-	 * Returns how fast a body moves up after sub-steps in which nothing but gravity pushes it: Chrono's linearized
-	 * implicit Euler adds a sub-step of gravity to the velocity in each.
-	 */
-	double FallVelocity(double StartVelocity, int32 SubStepCount)
-	{
-		return StartVelocity - Gravity * SubStepSeconds * SubStepCount;
-	}
-
-	/**
-	 * Returns how far a body moves up in sub-steps in which nothing but gravity pushes it: each sub-step moves it by
-	 * the velocity at its end, so by the sum of the velocities after the first, the second and so on.
-	 */
-	double FallDistance(double StartVelocity, int32 SubStepCount)
-	{
-		const double Count = static_cast<double>(SubStepCount);
-		return SubStepSeconds * (Count * StartVelocity - Gravity * SubStepSeconds * Count * (Count + 1.0) / 2.0);
-	}
-
-	/** Returns a rotation by an angle in degrees about an axis, which need not be of unit length. */
-	FQuat Turn(float Degrees, const FVector3f& Axis)
-	{
-		return glm::angleAxis(glm::radians(Degrees), glm::normalize(Axis));
-	}
-
-	/** Checks that a number is within a tolerance of what was expected, and says both where it is not. */
-	void CheckNear(double Actual, double Expected, double Tolerance)
-	{
-		INFO("Actual ", Actual, ", expected ", Expected, ", tolerance ", Tolerance);
-		CHECK(std::abs(Actual - Expected) <= Tolerance);
-	}
-
-	/** Checks that a vector is within a tolerance of what was expected along each axis. */
-	void CheckNear(const FVector& Actual, const FVector& Expected, double Tolerance)
-	{
-		CheckNear(Actual.x, Expected.x, Tolerance);
-		CheckNear(Actual.y, Expected.y, Tolerance);
-		CheckNear(Actual.z, Expected.z, Tolerance);
-	}
-
-	/** Returns how many of the messages are warnings or errors. */
-	int32 CountProblems(const std::vector<FLogMessage>& Messages)
-	{
-		return static_cast<int32>(std::ranges::count_if(Messages,
-			[](const FLogMessage& Message)
-			{ return Message.Verbosity == ELogVerbosity::Warning || Message.Verbosity == ELogVerbosity::Error; }));
-	}
-
-	/** Returns how many of the messages are warnings with a text in them. */
-	int32 CountWarnings(const std::vector<FLogMessage>& Messages, std::string_view Part)
-	{
-		return static_cast<int32>(std::ranges::count_if(Messages,
-			[Part](const FLogMessage& Message)
-			{ return Message.Verbosity == ELogVerbosity::Warning && Message.Text.find(Part) != std::string::npos; }));
-	}
-
-	/** Returns whether the last message that a capture recorded is a fatal error with a text in it. */
-	bool IsLastFatalError(const FScopedLogCapture& LogCapture, std::string_view Part)
-	{
-		const std::vector<FLogMessage> Messages = LogCapture.GetMessages();
-		return !Messages.empty() && Messages.back().Verbosity == ELogVerbosity::Fatal &&
-			Messages.back().Text.find(Part) != std::string::npos;
-	}
-
-	/**
-	 * The ChronoPhysics plugin as the only active plugin, for as long as it lives, with the plugin manager pointed at
-	 * the plugins beside the engine's library; the plugins and the directory of before are put back when it goes.
-	 */
-	class FActiveChronoPhysics
-	{
-	public:
-		FActiveChronoPhysics()
-			: Plugins(FPluginManager::GetDefaultDirectory())
-		{
-			std::string Error;
-			REQUIRE(FPluginManager::Activate({"ChronoPhysics"}, Error));
-		}
-
-		/** Returns a new physics scene of the plugin's backend, as a game makes it. */
-		std::unique_ptr<IPhysicsScene> CreateScene() const
-		{
-			WClass* const Class = FPhysicsBackends::FindActive();
-			REQUIRE(Class != nullptr);
-			const WPhysicsBackend* const Backend = Cast<WPhysicsBackend>(NewObject(Class));
-			REQUIRE(Backend != nullptr);
-			std::unique_ptr<IPhysicsScene> Scene = Backend->CreateScene();
-			REQUIRE(Scene != nullptr);
-			return Scene;
-		}
-
-	private:
-		const FScopedTestPlugins Plugins;
-	};
-
-	/**
-	 * A game of a scene with the physics of the ChronoPhysics plugin: the plugin made active, the log captured and a
-	 * scene kept in the root set, whose game ends and which is destroyed when it goes.
-	 */
-	class FChronoGame
-	{
-	public:
-		FChronoGame()
-			: Scene(NewObject<WScene>())
-		{
-			Scene->AddToRoot();
-		}
-
-		~FChronoGame()
-		{
-			if (Scene->IsPlaying())
-			{
-				Scene->EndPlay();
-			}
-			// Destroying the scene takes it out of the root set.
-			Scene->Destroy();
-		}
-
-		FChronoGame(const FChronoGame&) = delete;
-		FChronoGame& operator=(const FChronoGame&) = delete;
-
-		/** Returns the scene of the game. */
-		WScene& GetScene() const
-		{
-			return *Scene;
-		}
-
-		/** Returns the messages that were logged since the game was made. */
-		std::vector<FLogMessage> GetMessages() const
-		{
-			return LogCapture.GetMessages();
-		}
-
-		/** Creates an entity at a place, turned by a rotation, with a rigid body of a motion and a mass. */
-		WRigidBodyComponent* AddBody(const FVector& Location,
-			EBodyMotion Motion,
-			float Mass = 1.0f,
-			const FQuat& Rotation = FQuat(1.0f, 0.0f, 0.0f, 0.0f)) const
-		{
-			WEntity* const Entity = Scene->CreateEntity("Body", nullptr);
-			REQUIRE(Entity != nullptr);
-			FTransform Transform = Entity->GetRelativeTransform();
-			Transform.Location = Location;
-			Transform.Rotation = Rotation;
-			Entity->SetRelativeTransform(Transform);
-			WRigidBodyComponent* const RigidBody = Entity->AddComponent<WRigidBodyComponent>();
-			REQUIRE(RigidBody != nullptr);
-			RigidBody->Motion = Motion;
-			RigidBody->Mass = Mass;
-			return RigidBody;
-		}
-
-		/** Adds a ball collider of a radius to the entity of a rigid body. */
-		static WSphereColliderComponent* AddBall(const WRigidBodyComponent& RigidBody, float Radius)
-		{
-			WSphereColliderComponent* const Collider = RigidBody.GetOwner()->AddComponent<WSphereColliderComponent>();
-			REQUIRE(Collider != nullptr);
-			Collider->Radius = Radius;
-			return Collider;
-		}
-
-		/** Adds a box collider of half extents to the entity of a rigid body. */
-		static WBoxColliderComponent* AddBox(const WRigidBodyComponent& RigidBody, const FVector3f& HalfExtents)
-		{
-			WBoxColliderComponent* const Collider = RigidBody.GetOwner()->AddComponent<WBoxColliderComponent>();
-			REQUIRE(Collider != nullptr);
-			Collider->HalfExtents = HalfExtents;
-			return Collider;
-		}
-
-		/** Adds a static box of 10 by 1 by 10 metres whose top is at FloorTop, and returns its collider. */
-		WBoxColliderComponent* AddFloor() const
-		{
-			const WRigidBodyComponent* const Floor = AddBody(FVector(0.0, FloorTop - 0.5, 0.0), EBodyMotion::Static);
-			return AddBox(*Floor, FVector3f(5.0f, 0.5f, 5.0f));
-		}
-
-		/** Begins the game, in frames of FrameSeconds, with the backend of the active plugin. */
-		void BeginPlay() const
-		{
-			FPlayServices Services;
-			Services.PhysicsBackend = FPhysicsBackends::FindActive();
-			REQUIRE(Services.PhysicsBackend != nullptr);
-			Scene->BeginPlay(FrameSeconds, Services);
-		}
-
-		/** Plays frames of the game. */
-		void StepFrames(int32 FrameCount) const
-		{
-			for (int32 Frame = 0; Frame < FrameCount; ++Frame)
-			{
-				Scene->StepFrame();
-			}
-		}
-
-	private:
-		const FScopedLogCapture LogCapture;
-		const FActiveChronoPhysics Physics;
-		WScene* Scene;
-	};
-
-	/** Returns where an entity is in the world. */
-	FVector GetLocation(const WRigidBodyComponent& RigidBody)
-	{
-		return RigidBody.GetOwner()->GetWorldTransform().Location;
-	}
-
-	/** Returns how an entity is turned in the world. */
-	FQuat GetRotation(const WRigidBodyComponent& RigidBody)
-	{
-		return RigidBody.GetOwner()->GetWorldTransform().Rotation;
-	}
-
-	/** Returns the shape that a collider gives its body at the scale of 1. */
-	FPhysicsShape MakeShape(const WColliderComponent& Collider)
-	{
-		std::string Problem;
-		const std::optional<FPhysicsShape> Shape = Collider.MakeShape(FVector3f(1.0f), Problem);
-		REQUIRE(Shape.has_value());
-		return *Shape;
-	}
-
-	/** Returns a box of half extents for a physics scene, with a friction of 0.5 and no restitution. */
-	FPhysicsShape MakeBoxShape(const FVector3f& HalfExtents)
-	{
-		FPhysicsShape Shape;
-		Shape.Kind = EPhysicsShapeKind::Box;
-		Shape.HalfExtents = HalfExtents;
-		Shape.Friction = 0.5f;
-		return Shape;
-	}
-
-	/** Returns a ball of a radius for a physics scene, with a friction of 0.5 and no restitution. */
-	FPhysicsShape MakeBallShape(float Radius)
-	{
-		FPhysicsShape Shape;
-		Shape.Kind = EPhysicsShapeKind::Sphere;
-		Shape.Radius = Radius;
-		Shape.Friction = 0.5f;
-		return Shape;
-	}
-
-	/** Returns the description of a body of a motion at a place, of a kilogram spread over its shapes. */
-	FPhysicsBodyDescription MakeBody(
-		EBodyMotion Motion, const FVector& Location, const std::vector<FPhysicsShape>& Shapes)
-	{
-		FPhysicsBodyDescription Description;
-		Description.Motion = Motion;
-		Description.Location = Location;
-		Description.MassProperties = FPhysicsMassProperties::Compute(1.0f, Shapes);
-		Description.Shapes = Shapes;
-		return Description;
-	}
-
-	/** Adds a static box of 10 by 1 by 10 metres whose top is at FloorTop to a physics scene. */
-	int64 AddFloor(IPhysicsScene& Scene)
-	{
-		return Scene.AddBody(MakeBody(
-			EBodyMotion::Static, FVector(0.0, FloorTop - 0.5, 0.0), {MakeBoxShape(FVector3f(5.0f, 0.5f, 5.0f))}));
-	}
-
-	/** Steps a physics scene for a number of frames. */
-	void StepFrames(IPhysicsScene& Scene, int32 FrameCount)
-	{
-		std::vector<FPhysicsContact> Contacts;
-		for (int32 Frame = 0; Frame < FrameCount; ++Frame)
-		{
-			Scene.Step(FrameSeconds, Contacts);
-		}
-	}
-
 	/**
 	 * Plays a game in which three balls and two boxes, turned this way and that, fall onto a floor and onto each other,
 	 * and returns the places and rotations of the five, frame by frame, as the numbers that they are made of.
@@ -895,35 +607,6 @@ TEST_SUITE("FChronoPhysicsScene")
 		CHECK(CountProblems(Game.GetMessages()) == 0);
 	}
 
-	TEST_CASE("A kinematic body is at its last target from the next step on, at rest, and what lands on it rests there")
-	{
-		const FScopedChronoPhysicsTest PhysicsTest;
-		const FScopedLogCapture LogCapture;
-		const FActiveChronoPhysics Physics;
-		const std::unique_ptr<IPhysicsScene> Scene = Physics.CreateScene();
-		const int64 Platform = Scene->AddBody(
-			MakeBody(EBodyMotion::Kinematic, FVector(0.0, -20.0, 0.0), {MakeBoxShape(FVector3f(2.0f, 0.5f, 2.0f))}));
-		const int64 Ball =
-			Scene->AddBody(MakeBody(EBodyMotion::Dynamic, FVector(0.0, 1.0, 0.0), {MakeBallShape(BallRadius)}));
-
-		Scene->SetKinematicTarget(Platform, FVector(5.0, 5.0, 5.0), Turn(90.0f, FVector3f(0.0f, 1.0f, 0.0f)));
-		const FQuat Rotation = Turn(30.0f, FVector3f(0.0f, 1.0f, 0.0f));
-		Scene->SetKinematicTarget(Platform, FVector(0.0, -0.5, 0.0), Rotation);
-		CHECK(Scene->GetBodyState(Platform).Location == FVector(0.0, -20.0, 0.0));
-		StepFrames(*Scene, 1);
-		FPhysicsBodyState State = Scene->GetBodyState(Platform);
-		CHECK(State.Location == FVector(0.0, -0.5, 0.0));
-		CheckNear(std::abs(glm::dot(State.Rotation, Rotation)), 1.0, 1.0e-7);
-		CHECK(State.LinearVelocity == FVector3f(0.0f));
-		CHECK(State.AngularVelocity == FVector3f(0.0f));
-
-		// Without a new target it stays.
-		StepFrames(*Scene, 120);
-		State = Scene->GetBodyState(Platform);
-		CHECK(State.Location == FVector(0.0, -0.5, 0.0));
-		CheckNear(Scene->GetBodyState(Ball).Location, FVector(0.0, 0.5, 0.0), 1.0e-3);
-	}
-
 	TEST_CASE("A kinematic body that is moved after it reached its target stays where it was moved")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;
@@ -978,72 +661,6 @@ TEST_SUITE("FChronoPhysicsScene")
 		}
 		CheckNear(
 			Scene->GetBodyState(Dynamic).Location, FVector(10.0, FallDistance(0.0, SubStepsPerFrame), 0.0), 1.0e-9);
-	}
-
-	TEST_CASE("Capsules and meshes collide with nothing yet, which a scene warns of once for each kind")
-	{
-		const FScopedChronoPhysicsTest PhysicsTest;
-		const FScopedLogCapture LogCapture;
-		const FActiveChronoPhysics Physics;
-		const std::unique_ptr<IPhysicsScene> Scene = Physics.CreateScene();
-		FPhysicsShape Capsule;
-		Capsule.Kind = EPhysicsShapeKind::Capsule;
-		Capsule.Radius = 0.5f;
-		Capsule.Height = 1.0f;
-		FPhysicsShape Mesh;
-		Mesh.Kind = EPhysicsShapeKind::Mesh;
-		Mesh.Vertices = {FVector3f(-5.0f, 0.0f, -5.0f), FVector3f(-5.0f, 0.0f, 5.0f), FVector3f(5.0f, 0.0f, 0.0f)};
-		Mesh.Indices = {0, 1, 2};
-
-		Scene->AddBody(MakeBody(EBodyMotion::Static, FVector(0.0, -0.5, 0.0), {Mesh}));
-		Scene->AddBody(MakeBody(EBodyMotion::Static, FVector(0.0, -2.0, 0.0), {Mesh, Mesh}));
-		const int64 Falling = Scene->AddBody(MakeBody(EBodyMotion::Dynamic, FVector(0.0, 2.0, 0.0), {Capsule}));
-		Scene->AddBody(MakeBody(EBodyMotion::Dynamic, FVector(0.0, 9.0, 0.0), {Capsule, MakeBallShape(0.5f)}));
-		const int64 Floor = AddFloor(*Scene);
-		CHECK(Floor == 5);
-		StepFrames(*Scene, 60);
-
-		const std::vector<FLogMessage> Messages = LogCapture.GetMessages();
-		CHECK(CountWarnings(Messages, "capsule") == 1);
-		CHECK(CountWarnings(Messages, "mesh") == 1);
-		CHECK(CountProblems(Messages) == 2);
-		// The capsule fell through the meshes and the box as through air.
-		CheckNear(Scene->GetBodyState(Falling).Location.y, 2.0 + FallDistance(0.0, 60 * SubStepsPerFrame), 1.0e-9);
-	}
-
-	TEST_CASE("A trigger collides with nothing")
-	{
-		const FScopedChronoPhysicsTest PhysicsTest;
-		const FScopedLogCapture LogCapture;
-		const FActiveChronoPhysics Physics;
-		const std::unique_ptr<IPhysicsScene> Scene = Physics.CreateScene();
-		FPhysicsShape Trigger = MakeBoxShape(FVector3f(5.0f, 0.5f, 5.0f));
-		Trigger.bIsTrigger = true;
-		Scene->AddBody(MakeBody(EBodyMotion::Static, FVector(0.0, -0.5, 0.0), {Trigger}));
-		const int64 Ball =
-			Scene->AddBody(MakeBody(EBodyMotion::Dynamic, FVector(0.0, 1.0, 0.0), {MakeBallShape(BallRadius)}));
-
-		StepFrames(*Scene, 60);
-
-		CheckNear(Scene->GetBodyState(Ball).Location.y, 1.0 + FallDistance(0.0, 60 * SubStepsPerFrame), 1.0e-9);
-		CHECK(CountProblems(LogCapture.GetMessages()) == 0);
-	}
-
-	TEST_CASE("A step reports no contacts and a ray meets nothing")
-	{
-		const FScopedChronoPhysicsTest PhysicsTest;
-		const FScopedLogCapture LogCapture;
-		const FActiveChronoPhysics Physics;
-		const std::unique_ptr<IPhysicsScene> Scene = Physics.CreateScene();
-		AddFloor(*Scene);
-		Scene->AddBody(
-			MakeBody(EBodyMotion::Dynamic, FVector(0.0, FloorTop + BallRadius, 0.0), {MakeBallShape(BallRadius)}));
-
-		std::vector<FPhysicsContact> Contacts(3);
-		Scene->Step(FrameSeconds, Contacts);
-
-		CHECK(Contacts.empty());
-		CHECK_FALSE(Scene->RayCast(FVector(0.0, 5.0, 0.0), FVector3f(0.0f, -1.0f, 0.0f), 10.0).has_value());
 	}
 
 	TEST_CASE("Naming a body that a scene does not have is a fatal error")
@@ -1102,8 +719,19 @@ TEST_SUITE("FChronoPhysicsScene")
 		constexpr double Infinity = std::numeric_limits<double>::infinity();
 		constexpr float NotANumberFloat = std::numeric_limits<float>::quiet_NaN();
 		constexpr float InfinityFloat = std::numeric_limits<float>::infinity();
-		const FPhysicsBodyDescription Valid = MakeBody(
-			EBodyMotion::Dynamic, FVector(0.0, 1.0, 0.0), {MakeBoxShape(FVector3f(0.5f)), MakeBallShape(0.5f)});
+		FPhysicsShape Capsule = MakeBallShape(0.5f);
+		Capsule.Kind = EPhysicsShapeKind::Capsule;
+		Capsule.Height = 1.0f;
+		const FPhysicsBodyDescription Valid = MakeBody(EBodyMotion::Dynamic,
+			FVector(0.0, 1.0, 0.0),
+			{MakeBoxShape(FVector3f(0.5f)), MakeBallShape(0.5f), Capsule});
+		FPhysicsShape Mesh;
+		Mesh.Kind = EPhysicsShapeKind::Mesh;
+		Mesh.Vertices = {FVector3f(0.0f), FVector3f(1.0f, 0.0f, 0.0f), FVector3f(0.0f, 0.0f, 1.0f)};
+		Mesh.Indices = {0, 1, 2};
+		FPhysicsBodyDescription ValidStatic = Valid;
+		ValidStatic.Motion = EBodyMotion::Static;
+		ValidStatic.Shapes.push_back(Mesh);
 
 		struct FBadDescription
 		{
@@ -1112,16 +740,23 @@ TEST_SUITE("FChronoPhysicsScene")
 			std::string_view Error;
 		};
 		std::vector<FBadDescription> BadDescriptions;
+		const auto AddBadTo = [&](const FPhysicsBodyDescription& Base,
+								  std::string_view Name,
+								  std::string_view Error,
+								  const std::function<void(FPhysicsBodyDescription&)>& Change)
+		{
+			FPhysicsBodyDescription Description = Base;
+			Change(Description);
+			BadDescriptions.push_back({Name, Description, Error});
+		};
 		const auto AddBad = [&](std::string_view Name,
 								std::string_view Error,
 								const std::function<void(FPhysicsBodyDescription&)>& Change)
 		{
-			FPhysicsBodyDescription Description = Valid;
-			Change(Description);
-			BadDescriptions.push_back({Name, Description, Error});
+			AddBadTo(Valid, Name, Error, Change);
 		};
 		constexpr std::string_view PlacementError = "A physics body cannot be put at";
-		constexpr std::string_view MassError = "A dynamic physics body needs a mass";
+		constexpr std::string_view MassError = "A dynamic or kinematic physics body needs a mass";
 		constexpr std::string_view MeshError = "A dynamic physics body cannot have a mesh";
 		constexpr std::string_view ShapeError = "A physics shape needs sizes";
 		AddBad("location not a number",
@@ -1141,6 +776,14 @@ TEST_SUITE("FChronoPhysicsScene")
 			PlacementError,
 			[&](FPhysicsBodyDescription& Bad) { Bad.Rotation = FQuat(1.0f, NotANumberFloat, 0.0f, 0.0f); });
 		AddBad("mass of 0", MassError, [](FPhysicsBodyDescription& Bad) { Bad.MassProperties.Mass = 0.0; });
+		// A kinematic body has a mass in Chrono too, which its link drives (D-126).
+		AddBad("kinematic of mass 0",
+			MassError,
+			[](FPhysicsBodyDescription& Bad)
+			{
+				Bad.Motion = EBodyMotion::Kinematic;
+				Bad.MassProperties.Mass = 0.0;
+			});
 		AddBad("mass below 0", MassError, [](FPhysicsBodyDescription& Bad) { Bad.MassProperties.Mass = -1.0; });
 		AddBad("mass not a number",
 			MassError,
@@ -1191,6 +834,45 @@ TEST_SUITE("FChronoPhysicsScene")
 		AddBad("restitution not a number",
 			ShapeError,
 			[&](FPhysicsBodyDescription& Bad) { Bad.Shapes[1].Restitution = NotANumberFloat; });
+		AddBad(
+			"capsule of a radius of 0", ShapeError, [](FPhysicsBodyDescription& Bad) { Bad.Shapes[2].Radius = 0.0f; });
+		AddBad("capsule of no height", ShapeError, [](FPhysicsBodyDescription& Bad) { Bad.Shapes[2].Height = 0.0f; });
+		AddBad("capsule of a height not a number",
+			ShapeError,
+			[&](FPhysicsBodyDescription& Bad) { Bad.Shapes[2].Height = NotANumberFloat; });
+		AddBadTo(ValidStatic,
+			"mesh without triangles",
+			ShapeError,
+			[](FPhysicsBodyDescription& Bad) { Bad.Shapes[3].Indices.clear(); });
+		AddBadTo(ValidStatic,
+			"mesh with part of a triangle",
+			ShapeError,
+			[](FPhysicsBodyDescription& Bad) { Bad.Shapes[3].Indices.push_back(0); });
+		AddBadTo(ValidStatic,
+			"mesh with an index past its corners",
+			ShapeError,
+			[](FPhysicsBodyDescription& Bad) { Bad.Shapes[3].Indices[1] = 3; });
+		// Chrono would point before the first corner for each of these (D-126).
+		AddBadTo(ValidStatic,
+			"mesh with a triangle whose first two corners are one",
+			ShapeError,
+			[](FPhysicsBodyDescription& Bad) { Bad.Shapes[3].Indices = {0, 0, 2}; });
+		AddBadTo(ValidStatic,
+			"mesh with a triangle whose last two corners are one",
+			ShapeError,
+			[](FPhysicsBodyDescription& Bad) { Bad.Shapes[3].Indices = {0, 1, 1}; });
+		AddBadTo(ValidStatic,
+			"mesh with a triangle whose first and last corners are one",
+			ShapeError,
+			[](FPhysicsBodyDescription& Bad) { Bad.Shapes[3].Indices = {2, 1, 2}; });
+		AddBadTo(ValidStatic,
+			"mesh with a corner not a number",
+			ShapeError,
+			[&](FPhysicsBodyDescription& Bad) { Bad.Shapes[3].Vertices[2].z = NotANumberFloat; });
+		AddBadTo(ValidStatic,
+			"mesh with a corner infinite",
+			ShapeError,
+			[&](FPhysicsBodyDescription& Bad) { Bad.Shapes[3].Vertices[0].x = -InfinityFloat; });
 
 		for (const FBadDescription& Bad : BadDescriptions)
 		{
@@ -1200,7 +882,8 @@ TEST_SUITE("FChronoPhysicsScene")
 		}
 
 		// What is at the bounds is taken: no friction, a restitution of 0 or 1, a rotation that rounding has taken a
-		// little from unit length, and a static or kinematic body, whose mass is not looked at, without one.
+		// little from unit length, a static body, whose mass is not looked at, without one, and a static body with a
+		// mesh beside its other shapes.
 		FPhysicsBodyDescription AtBounds = Valid;
 		AtBounds.Rotation = FQuat(1.00005f, 0.0f, 0.0f, 0.0f);
 		AtBounds.Shapes[0].Friction = 0.0f;
@@ -1210,15 +893,11 @@ TEST_SUITE("FChronoPhysicsScene")
 		CHECK(AtBoundsBody == 1);
 		// Chrono is given the rotation of unit length.
 		CHECK(Scene->GetBodyState(AtBoundsBody).Rotation == FQuat(1.0f, 0.0f, 0.0f, 0.0f));
-		for (const EBodyMotion Motion : {EBodyMotion::Static, EBodyMotion::Kinematic})
-		{
-			FPhysicsBodyDescription Massless = Valid;
-			Massless.Motion = Motion;
-			Massless.MassProperties = FPhysicsMassProperties();
-			Massless.MassProperties.Mass = 0.0;
-			Scene->AddBody(Massless);
-		}
-		CHECK(Scene->AddBody(Valid) == 4);
+		FPhysicsBodyDescription Massless = ValidStatic;
+		Massless.MassProperties = FPhysicsMassProperties();
+		Massless.MassProperties.Mass = 0.0;
+		CHECK(Scene->AddBody(Massless) == 2);
+		CHECK(Scene->AddBody(Valid) == 3);
 	}
 
 	TEST_CASE("Moving, steering or pushing a body with what is not finite or a rotation not of unit length is fatal")

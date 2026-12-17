@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include <functional>
 #include <memory>
 
 namespace chrono
@@ -47,6 +48,12 @@ public:
 	CHRONOPHYSICS_API const chrono::ChSystemNSC& GetSystem() const;
 
 	/**
+	 * What is done before or after a sub-step of a step: given the index of the sub-step, from 0, and how many
+	 * sub-steps the step has.
+	 */
+	using FSubStepFunction = std::function<void(int32 SubStepIndex, int32 SubStepCount)>;
+
+	/**
 	 * Advances the system by a length of time, in ceil(Seconds * SubStepsPerSecond) sub-steps of equal length.
 	 *
 	 * Chrono adds the length of each sub-step to its time, so its time drifts from the sum of what was stepped by the
@@ -58,6 +65,19 @@ public:
 	 * @param Seconds How long to advance the system for.
 	 */
 	CHRONOPHYSICS_API void Step(double Seconds);
+
+	/**
+	 * Advances the system as Step(Seconds) does, and calls a function before each sub-step and another after it, so
+	 * that whoever steers bodies or reads contacts does so at every sub-step: Chrono finds the contacts of a sub-step
+	 * at its start, from where the bodies are then, and solves them in it, so after a sub-step its contact container
+	 * holds them with their forces. Neither function is called where Seconds is a fatal error.
+	 *
+	 * @param Seconds How long to advance the system for.
+	 * @param BeforeSubStep Called before each sub-step; nothing is called where it is empty.
+	 * @param AfterSubStep Called after each sub-step; nothing is called where it is empty.
+	 */
+	CHRONOPHYSICS_API void Step(
+		double Seconds, const FSubStepFunction& BeforeSubStep, const FSubStepFunction& AfterSubStep);
 
 private:
 	std::unique_ptr<chrono::ChSystemNSC> System;
