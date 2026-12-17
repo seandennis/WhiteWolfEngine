@@ -21,6 +21,9 @@ if(TARGET EditorTests)
     # headers without dependencies.
     target_include_directories(EditorTests PRIVATE "${PROJECT_SOURCE_DIR}/Engine/Tests")
 
+    # The engine's test plugins, which the tests load by their paths (D-116).
+    add_dependencies(EditorTests TestPluginBase TestPluginDependent)
+
     # Pictures of the user interface are compared with reference images kept beside the tests. A
     # picture that does not match is written to the build directory, never into the repository.
     set_source_files_properties(Tests/Ui/EditorUiTests.cpp PROPERTIES

@@ -8,6 +8,7 @@
 #include "Reflection/ObjectReferenceVisitor.h"
 
 #include <cstddef>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -52,13 +53,52 @@ public:
 		return ClassClass;
 	}
 
+	/**
+	 * Registers a class, and records the file of the module that defines its StaticClass if the description gives
+	 * that function. See WClass::RegisterNativeClass.
+	 */
 	WClass* RegisterNativeClass(const FNativeClassDescription& Description);
+
+	/**
+	 * Returns the registered class with the given name, or null if there is none. Unlike WClass::FindByName, it also
+	 * finds the classes of plugins that are not active, so that no two classes can have one name.
+	 */
 	WClass* FindClass(std::string_view Name) const;
 
-	/** Returns the registered classes, in registration order: a class always comes after its base class. */
+	/**
+	 * Returns the registered classes, in registration order: a class always comes after its base class. Unlike
+	 * WClass::GetAllClasses, it also lists the classes of plugins that are not active.
+	 */
 	const std::vector<WClass*>& GetClasses() const
 	{
 		return Classes;
+	}
+
+	/**
+	 * Returns the files of the libraries and programs that registered classes, each once, in the order their first
+	 * class was registered. A class's ModuleIndex is the place of its module in this list.
+	 */
+	const std::vector<std::filesystem::path>& GetModuleFiles() const
+	{
+		return ModuleFiles;
+	}
+
+	/** Returns the place in GetModuleFiles of the module that registered a class, or -1 if it is not known. */
+	static int32 GetModuleIndex(const WClass& Class)
+	{
+		return Class.ModuleIndex;
+	}
+
+	/** Gives a class the name of the plugin whose library registered it; see WClass::GetPluginName. */
+	static void SetPluginName(WClass& Class, const std::string& PluginName)
+	{
+		Class.PluginName = PluginName;
+	}
+
+	/** Leaves a class out of WClass::FindByName and WClass::GetAllClasses, or puts it back in. */
+	static void SetHidden(WClass& Class, bool bIsHidden)
+	{
+		Class.bIsHidden = bIsHidden;
 	}
 
 	/** Creates an instance of Class, which must not be null or abstract. */
@@ -141,6 +181,12 @@ private:
 	/** Fills in a class object from its description, registers its members and adds it to the registry. */
 	void InitializeClass(WClass* Class, const FNativeClassDescription& Description, WClass* SuperClass);
 
+	/**
+	 * Returns the place in ModuleFiles of the module whose code or data holds an address, adding the module's file
+	 * if it is not there yet, or -1 if the address is in no module.
+	 */
+	int32 FindOrAddModuleFile(const void* Address);
+
 	/** Runs the object's destructor, frees its memory and releases its slot. */
 	void DestroyObjectNow(WObject* Object);
 
@@ -186,6 +232,9 @@ private:
 	/** Registered classes, in registration order: a class always comes after its base class. */
 	std::vector<WClass*> Classes;
 	std::unordered_map<std::string, WClass*> ClassesByName;
+
+	/** The files of the modules that registered classes; see GetModuleFiles. */
+	std::vector<std::filesystem::path> ModuleFiles;
 	WClass* ObjectClass = nullptr;
 	WClass* ClassClass = nullptr;
 

@@ -33,6 +33,13 @@ struct FNativeClassDescription
 
 	/** Adds the class's reflected members to the class object. May be null. */
 	void (*RegisterMembers)(WClass& Class) = nullptr;
+
+	/**
+	 * Returns the class itself: the class's own StaticClass function, which WW_IMPLEMENT_CLASS defines in the module
+	 * that registers the class, so that its address says which library or program that is (D-116). Null for a class
+	 * that is described by hand and comes from no module, which then belongs to no plugin.
+	 */
+	WClass* (*GetStaticClass)() = nullptr;
 };
 
 /**
@@ -58,13 +65,16 @@ public:
 	 */
 	static WClass* RegisterNativeClass(const FNativeClassDescription& Description);
 
-	/** Returns the registered class with the given name, or null if there is none. */
+	/**
+	 * Returns the registered class with the given name, or null if there is none or it is a class of a plugin that
+	 * is not active (D-116).
+	 */
 	static WClass* FindByName(std::string_view ClassName);
 
 	/**
 	 * Returns every registered class, of every module that is loaded, in the order they were registered: a class
 	 * always comes after its base class. This is how to find the classes that derive from one, such as the
-	 * components there are, without naming them.
+	 * components there are, without naming them. The classes of plugins that are not active are left out (D-116).
 	 */
 	static std::vector<WClass*> GetAllClasses();
 
@@ -72,6 +82,20 @@ public:
 	const std::string& GetName() const
 	{
 		return Name;
+	}
+
+	/**
+	 * Returns the name of the plugin whose library registered this class, or an empty string for a class of the
+	 * engine, of a program or of a library that is no plugin. A class of a plugin that is not active is not found by
+	 * name and not listed, and objects of it go on working as before (D-116).
+	 *
+	 * A class is given its plugin when the plugin manager reads its directory or activates plugins, and before
+	 * FindByName or GetAllClasses looks for a class: until then, the class of a library that the system loaded without
+	 * the manager has none.
+	 */
+	const std::string& GetPluginName() const
+	{
+		return PluginName;
 	}
 
 	/** Returns the direct base class, or null for WObject's class. */
@@ -140,4 +164,16 @@ private:
 	std::vector<const FProperty*> ReferenceProperties;
 	std::vector<std::unique_ptr<FFunction>> OwnFunctions;
 	bool bIsRegistering = false;
+
+	/**
+	 * Where the file of the module that registered the class is in the object system's list of them
+	 * (FObjectSystem::GetModuleFiles), or below zero for a class that comes from no module.
+	 */
+	int32 ModuleIndex = -1;
+
+	/** The plugin whose library is that module, which the plugin manager sets, through the object system. */
+	std::string PluginName;
+
+	/** Whether the class is left out of FindByName and GetAllClasses: its plugin is not active. */
+	bool bIsHidden = false;
 };

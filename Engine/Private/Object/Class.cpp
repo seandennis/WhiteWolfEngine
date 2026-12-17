@@ -1,8 +1,10 @@
 #include "Object/Class.h"
 
 #include "Object/ObjectSystem.h"
+#include "Plugins/PluginManager.h"
 
 #include <utility>
+#include <vector>
 
 WClass::WClass() = default;
 
@@ -18,12 +20,24 @@ WClass* WClass::RegisterNativeClass(const FNativeClassDescription& Description)
 
 WClass* WClass::FindByName(std::string_view ClassName)
 {
-	return FObjectSystem::Get().FindClass(ClassName);
+	// A library that the system loaded without the plugin manager may have registered classes of a plugin since.
+	FPluginManager::UpdateNewClasses();
+	WClass* const Class = FObjectSystem::Get().FindClass(ClassName);
+	return Class != nullptr && !Class->bIsHidden ? Class : nullptr;
 }
 
 std::vector<WClass*> WClass::GetAllClasses()
 {
-	return FObjectSystem::Get().GetClasses();
+	FPluginManager::UpdateNewClasses();
+	std::vector<WClass*> Classes;
+	for (WClass* const Class : FObjectSystem::Get().GetClasses())
+	{
+		if (!Class->bIsHidden)
+		{
+			Classes.push_back(Class);
+		}
+	}
+	return Classes;
 }
 
 bool WClass::IsChildOf(const WClass* Other) const

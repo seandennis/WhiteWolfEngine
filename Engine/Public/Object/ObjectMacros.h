@@ -8,7 +8,8 @@
 #include <type_traits>
 
 /**
- * Builds the registration data for a class written in C++.
+ * Builds the registration data for a class written in C++. WW_IMPLEMENT_CLASS calls it in the module that defines
+ * the class's StaticClass, whose address then says which library or program registered the class.
  *
  * A class that can be default-constructed gets a construct function; an abstract class does not, which is what
  * makes NewObject refuse to create it.
@@ -21,6 +22,7 @@ FNativeClassDescription MakeNativeClassDescription(const char* Name, void (*Regi
 	Description.Size = sizeof(ClassType);
 	Description.Alignment = alignof(ClassType);
 	Description.GetSuperClass = &ClassType::Super::StaticClass;
+	Description.GetStaticClass = &ClassType::StaticClass;
 	Description.RegisterMembers = RegisterMembers;
 	if constexpr (!std::is_abstract_v<ClassType>)
 	{

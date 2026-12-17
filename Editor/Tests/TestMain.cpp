@@ -10,6 +10,8 @@
 #include "Logging/ConsoleLogSink.h"
 #include "Logging/Log.h"
 #include "Object/GarbageCollector.h"
+#include "Plugins/PluginManager.h"
+#include "TestSupport/ScopedTestPlugins.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -20,6 +22,9 @@ int main(int ArgumentCount, char** Arguments)
 	// A test run is unattended: a crash must end it, not open a dialog and wait.
 	FProcessDiagnostics::DisableErrorDialogs();
 	FProcessDiagnostics::EnableMemoryLeakReport();
+
+	// The tests see the plugins that are built for them, and no other, whichever plugins the build has (D-116).
+	FPluginManager::SetDirectory(FScopedTestPlugins::GetTestPluginDirectory());
 
 	doctest::Context Context(ArgumentCount, Arguments);
 	const int TestResult = Context.run();

@@ -1,10 +1,12 @@
 #include "Editor.h"
 #include "Object/Class.h"
 #include "Object/ObjectGlobals.h"
+#include "Plugins/PluginManager.h"
 #include "Scene/Component.h"
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
 #include "TestEditorObjects.h"
+#include "TestSupport/ScopedTestPlugins.h"
 
 #include <doctest/doctest.h>
 
@@ -191,5 +193,39 @@ TEST_SUITE("Component commands")
 					  .HasSucceeded());
 		}
 		CHECK(Entity->GetComponents().size() == Names.size());
+	}
+
+	TEST_CASE("The component class of a plugin is listed and can be added only while its plugin is active")
+	{
+		const FScopedEditorTest EditorTest;
+		const FScopedTestPlugins Plugins;
+		FEditor Editor;
+		const WEntity* const Entity = Editor.GetScene().CreateEntity("Player");
+		REQUIRE(Entity != nullptr);
+		const std::string AddArguments =
+			std::format(R"({{"Entity": {}, "Class": "WTestPluginComponent"}})", Entity->GetId());
+		const auto IsListed = [&Editor]()
+		{
+			const FCommandResult Result = Editor.ExecuteCommand("Component.ListClasses", FJsonValue());
+			REQUIRE(Result.HasSucceeded());
+			const FJsonValue::FArray& Classes = Result.GetValue().FindMember("Classes")->GetElements();
+			return std::ranges::any_of(
+				Classes, [](const FJsonValue& Class) { return Class.GetString() == "WTestPluginComponent"; });
+		};
+		std::string Error;
+		REQUIRE_MESSAGE(FPluginManager::Activate({"TestPluginBase"}, Error), Error);
+
+		CHECK(IsListed());
+		CHECK(Editor.ExecuteCommand("Component.Add", ParseTestJson(AddArguments)).HasSucceeded());
+
+		REQUIRE_MESSAGE(FPluginManager::Activate({}, Error), Error);
+
+		CHECK_FALSE(IsListed());
+		const FCommandResult Refused = Editor.ExecuteCommand("Component.Add", ParseTestJson(AddArguments));
+		CHECK_FALSE(Refused.HasSucceeded());
+		CHECK(Refused.GetError() == "There is no class \"WTestPluginComponent\".");
+		// What was added while the plugin was active stays.
+		REQUIRE(Entity->GetComponents().size() == 1);
+		CHECK(Entity->GetComponents()[0]->GetClass()->GetName() == "WTestPluginComponent");
 	}
 }

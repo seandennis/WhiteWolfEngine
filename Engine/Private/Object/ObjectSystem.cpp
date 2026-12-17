@@ -1,11 +1,13 @@
 #include "Object/ObjectSystem.h"
 
 #include "Object/ObjectPtr.h"
+#include "Platform/NativeLibrary.h"
 
 #include <algorithm>
 #include <chrono>
 #include <limits>
 #include <new>
+#include <optional>
 #include <ranges>
 #include <utility>
 
@@ -220,6 +222,13 @@ WClass* FObjectSystem::RegisterNativeClass(const FNativeClassDescription& Descri
 
 	WClass* const Class = ConstructClassObject();
 	InitializeClass(Class, Description, SuperClass);
+
+	// The class's own StaticClass is defined in the module that registers it, which may be a plugin's library. The
+	// base class's function would name the module of the base class (D-116).
+	if (Description.GetStaticClass != nullptr)
+	{
+		Class->ModuleIndex = FindOrAddModuleFile(reinterpret_cast<const void*>(Description.GetStaticClass));
+	}
 	return Class;
 }
 
@@ -526,6 +535,22 @@ void FObjectSystem::InitializeClass(WClass* Class, const FNativeClassDescription
 
 	// Classes written in C++ exist for as long as their module is loaded.
 	AddToRoot(Class);
+}
+
+int32 FObjectSystem::FindOrAddModuleFile(const void* Address)
+{
+	const std::optional<std::filesystem::path> ModuleFile = FNativeLibrary::FindModuleOfAddress(Address);
+	if (!ModuleFile.has_value())
+	{
+		return -1;
+	}
+	const auto Iterator = std::ranges::find(ModuleFiles, *ModuleFile);
+	if (Iterator != ModuleFiles.end())
+	{
+		return static_cast<int32>(Iterator - ModuleFiles.begin());
+	}
+	ModuleFiles.push_back(*ModuleFile);
+	return static_cast<int32>(ModuleFiles.size() - 1);
 }
 
 void FObjectSystem::DestroyObjectNow(WObject* Object)

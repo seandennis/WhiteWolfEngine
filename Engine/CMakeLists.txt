@@ -33,6 +33,23 @@ if(TARGET EngineTests)
         COMPILE_DEFINITIONS
             "WW_REFERENCE_IMAGE_DIRECTORY=\"${CMAKE_CURRENT_SOURCE_DIR}/Tests/Rendering/ReferenceImages\";WW_TEST_OUTPUT_DIRECTORY=\"${CMAKE_BINARY_DIR}/TestOutput\"")
 
+    # The plugins and libraries that the tests load by their paths, which nothing links. Building
+    # the tests builds them (D-116).
+    add_subdirectory(TestPlugins)
+    add_subdirectory(TestLibraries)
+    add_dependencies(EngineTests TestPluginBase TestPluginDependent TestLibrary TestLibraryDependency)
+
+    # Proves that the classes of a plugin's library that the system loads without the plugin
+    # manager are hidden. The test needs a process that has loaded no test plugin's library yet, so
+    # it is skipped in the run of all tests and runs here by itself. A run in which no test case
+    # matched the name fails, as does a leak.
+    add_test(NAME EngineTests.HidesClassesLoadedWithoutTheManager
+        COMMAND EngineTests
+            "--test-case=The classes of a plugin's library loaded without the manager are hidden once classes are looked for"
+            --no-skip)
+    set_tests_properties(EngineTests.HidesClassesLoadedWithoutTheManager PROPERTIES
+        FAIL_REGULAR_EXPRESSION "Detected memory leaks!;test cases: *0 [|]")
+
     # Proves that leak detection is switched on, by leaking on purpose and requiring the report.
     # Registered only where a leak can be detected: MSVC Debug builds (the debug heap of the C
     # runtime) and GCC or Clang builds with AddressSanitizer (LeakSanitizer).

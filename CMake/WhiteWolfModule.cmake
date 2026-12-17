@@ -119,6 +119,233 @@ function(ww_add_module name)
         "${CMAKE_CURRENT_SOURCE_DIR}/Private")
 endfunction()
 
+# ww_get_binary_directory(<variable>)
+#
+# Sets <variable> to the directory that executables and libraries are built into, which the
+# top-level CMakeLists.txt makes one for all of them: Binaries/<Config>/ with a generator of several
+# configurations, where the value is a generator expression, and Binaries/ otherwise. It names the
+# directory without naming a target, so that a target that a library depends on can write there.
+function(ww_get_binary_directory variable)
+    get_property(is_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+    if(is_multi_config)
+        set(${variable} "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>" PARENT_SCOPE)
+    else()
+        set(${variable} "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}" PARENT_SCOPE)
+    endif()
+endfunction()
+
+# ww_add_plugin(<name>
+#     [TEST]
+#     [PUBLIC_DEPENDENCIES <target>...]
+#     [PRIVATE_DEPENDENCIES <target>...])
+#
+# Declares a plugin (docs/DECISIONS.md, D-116): a module (see ww_add_module) built from the
+# directory that calls this function, which holds the plugin's descriptor, <name>.wwplugin, beside
+# Public/ and Private/. The descriptor is read here, by the rules by which the engine reads it
+# (FPluginDescriptor), so that a plugin of the build is never left out when it is loaded: its "Name"
+# must be <name>, and every plugin that it names among its "Dependencies" must be a plugin of this
+# build, declared before it. The plugin is linked to each of them, and the configuration fails at
+# its end if the plugin links to any other plugin (ww_check_plugin_links), so that the plugins it
+# declares and those it links are the same. Editing the descriptor configures the build again.
+# The build copies the descriptor into Plugins/ beside the binaries, where FPluginManager looks for
+# it, and the plugin's library is built beside the binaries, where the system finds what it needs.
+# The plugin's own tests, <name>Tests, are built from its Tests/ directory.
+#
+# TEST declares a plugin that exists only for the engine's tests: its descriptor goes to
+# TestPlugins/ instead, and it has no tests of its own. A plugin of either kind depends only on
+# plugins of its own kind, whose descriptors are in the same directory.
+function(ww_add_plugin name)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "TEST" "" "PUBLIC_DEPENDENCIES;PRIVATE_DEPENDENCIES")
+    if(arg_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "ww_add_plugin(${name}): unknown arguments: ${arg_UNPARSED_ARGUMENTS}")
+    endif()
+
+    # The name is that of the library and the descriptor (FPluginDescriptor::IsValidName).
+    if(NOT name MATCHES "^[A-Za-z][A-Za-z0-9]*$")
+        message(FATAL_ERROR
+            "ww_add_plugin(${name}): a plugin's name is made of ASCII letters and digits, and begins with a letter")
+    endif()
+    string(TOUPPER "${name}" capital_name)
+    if(capital_name MATCHES "^WHITEWOLF")
+        message(FATAL_ERROR
+            "ww_add_plugin(${name}): a plugin's name cannot begin with WhiteWolf, as the names of the engine's own "
+            "libraries do")
+    endif()
+    if(capital_name MATCHES "^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$")
+        message(FATAL_ERROR
+            "ww_add_plugin(${name}): ${name} is the name of a device to Windows, which keeps no file under it")
+    endif()
+
+    set(descriptor "${CMAKE_CURRENT_SOURCE_DIR}/${name}.wwplugin")
+    if(NOT EXISTS "${descriptor}")
+        message(FATAL_ERROR "ww_add_plugin(${name}): the plugin's descriptor ${descriptor} is missing")
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${descriptor}")
+    file(READ "${descriptor}" descriptor_text)
+
+    string(JSON format ERROR_VARIABLE json_error GET "${descriptor_text}" Format)
+    if(json_error OR NOT format STREQUAL "WhiteWolfPlugin")
+        message(FATAL_ERROR
+            "ww_add_plugin(${name}): ${descriptor} is not a plugin's descriptor: \"Format\" must be \"WhiteWolfPlugin\"")
+    endif()
+    # The format version that this build reads, FPluginDescriptor::FormatVersion.
+    string(JSON format_version ERROR_VARIABLE json_error GET "${descriptor_text}" Version)
+    if(json_error OR NOT format_version STREQUAL "1")
+        message(FATAL_ERROR "ww_add_plugin(${name}): the \"Version\" of ${descriptor} must be 1")
+    endif()
+    string(JSON descriptor_name ERROR_VARIABLE json_error GET "${descriptor_text}" Name)
+    if(json_error OR NOT descriptor_name STREQUAL name)
+        message(FATAL_ERROR "ww_add_plugin(${name}): the \"Name\" of ${descriptor} must be \"${name}\"")
+    endif()
+
+    # Three whole numbers without signs or leading zeros, each of which fits 32 bits with a sign
+    # (FVersion::Parse). Their digits are compared as text, which is right for numbers of as many.
+    string(JSON plugin_version ERROR_VARIABLE json_error GET "${descriptor_text}" PluginVersion)
+    set(version_problem OFF)
+    if(json_error OR NOT plugin_version MATCHES "^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$")
+        set(version_problem ON)
+    else()
+        string(REPLACE "." ";" version_parts "${plugin_version}")
+        foreach(version_part IN LISTS version_parts)
+            string(LENGTH "${version_part}" part_length)
+            if(part_length GREATER 10 OR (part_length EQUAL 10 AND version_part STRGREATER "2147483647"))
+                set(version_problem ON)
+            endif()
+        endforeach()
+    endif()
+    if(version_problem)
+        message(FATAL_ERROR
+            "ww_add_plugin(${name}): the \"PluginVersion\" of ${descriptor} must be a version such as \"1.0.0\"")
+    endif()
+
+    string(JSON description_type ERROR_VARIABLE json_error TYPE "${descriptor_text}" Description)
+    if(NOT json_error AND NOT description_type STREQUAL "STRING")
+        message(FATAL_ERROR "ww_add_plugin(${name}): the \"Description\" of ${descriptor} must be a string")
+    endif()
+
+    # The engine reads a descriptor with a key that it does not know, with a warning at every start.
+    set(known_keys Format Version Name PluginVersion Description Dependencies)
+    string(JSON key_count LENGTH "${descriptor_text}")
+    math(EXPR last_key_index "${key_count} - 1")
+    foreach(key_index RANGE ${last_key_index})
+        string(JSON key MEMBER "${descriptor_text}" ${key_index})
+        if(NOT key IN_LIST known_keys)
+            message(FATAL_ERROR "ww_add_plugin(${name}): ${descriptor} has the unknown key \"${key}\"")
+        endif()
+    endforeach()
+
+    string(JSON dependencies_type ERROR_VARIABLE json_error TYPE "${descriptor_text}" Dependencies)
+    if(json_error OR NOT dependencies_type STREQUAL "ARRAY")
+        message(FATAL_ERROR "ww_add_plugin(${name}): the \"Dependencies\" of ${descriptor} must be an array")
+    endif()
+
+    set(plugin_dependencies "")
+    string(JSON dependency_count LENGTH "${descriptor_text}" Dependencies)
+    if(dependency_count GREATER 0)
+        math(EXPR last_index "${dependency_count} - 1")
+        foreach(index RANGE ${last_index})
+            string(JSON dependency_type TYPE "${descriptor_text}" Dependencies ${index})
+            string(JSON dependency GET "${descriptor_text}" Dependencies ${index})
+            if(NOT dependency_type STREQUAL "STRING")
+                message(FATAL_ERROR
+                    "ww_add_plugin(${name}): each of the \"Dependencies\" of ${descriptor} must be the name of a plugin")
+            endif()
+            if(dependency STREQUAL name)
+                message(FATAL_ERROR "ww_add_plugin(${name}): ${name} depends on itself")
+            endif()
+            if(dependency IN_LIST plugin_dependencies)
+                message(FATAL_ERROR "ww_add_plugin(${name}): ${descriptor} names the dependency ${dependency} twice")
+            endif()
+            set(dependency_descriptor "")
+            set(dependency_is_test "")
+            if(TARGET "${dependency}")
+                get_target_property(dependency_descriptor "${dependency}" WW_PLUGIN_DESCRIPTOR)
+                get_target_property(dependency_is_test "${dependency}" WW_PLUGIN_IS_TEST)
+            endif()
+            if(NOT TARGET "${dependency}" OR NOT dependency_descriptor)
+                message(FATAL_ERROR
+                    "ww_add_plugin(${name}): ${name} depends on ${dependency}, which is not a plugin of this build: "
+                    "build ${dependency} too, and declare it before ${name}")
+            endif()
+            if(NOT dependency_is_test STREQUAL "${arg_TEST}")
+                message(FATAL_ERROR
+                    "ww_add_plugin(${name}): ${name} depends on ${dependency}, and only one of them is a plugin for the "
+                    "tests: their descriptors would be in different directories")
+            endif()
+            list(APPEND plugin_dependencies "${dependency}")
+        endforeach()
+    endif()
+
+    ww_add_module(${name}
+        PUBLIC_DEPENDENCIES Engine ${plugin_dependencies} ${arg_PUBLIC_DEPENDENCIES}
+        PRIVATE_DEPENDENCIES ${arg_PRIVATE_DEPENDENCIES})
+    if(arg_TEST)
+        set(descriptor_directory_name "TestPlugins")
+        set(folder "Tests/TestPlugins")
+    else()
+        set(descriptor_directory_name "Plugins")
+        set(folder "Plugins")
+    endif()
+    set_target_properties(${name} PROPERTIES
+        WW_PLUGIN_DESCRIPTOR "${descriptor}"
+        WW_PLUGIN_IS_TEST "${arg_TEST}"
+        WW_PLUGIN_DEPENDENCIES "${plugin_dependencies}"
+        FOLDER "${folder}")
+    # What the plugin links is known only once every directory has been read, as its own
+    # CMakeLists.txt may link more after this call. A deferred call reads its arguments when it is
+    # made, so the name is written into the call now.
+    cmake_language(EVAL CODE
+        "cmake_language(DEFER DIRECTORY [==[${CMAKE_SOURCE_DIR}]==] CALL ww_check_plugin_links ${name})")
+
+    # A target of its own copies the descriptor whenever it has changed, also when the library is
+    # not built again. The copy cannot follow the library's link, which a changed descriptor does
+    # not cause.
+    ww_get_binary_directory(binary_directory)
+    set(descriptor_directory "${binary_directory}/${descriptor_directory_name}")
+    add_custom_target(${name}Descriptor
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${descriptor_directory}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${descriptor}" "${descriptor_directory}/${name}.wwplugin"
+        COMMENT "Copying the descriptor of the plugin ${name}"
+        VERBATIM
+        SOURCES "${descriptor}")
+    set_target_properties(${name}Descriptor PROPERTIES FOLDER "${folder}")
+    add_dependencies(${name} ${name}Descriptor)
+
+    if(NOT arg_TEST)
+        ww_add_module_tests(${name})
+    endif()
+endfunction()
+
+# ww_check_plugin_links(<name>)
+#
+# Fails the configuration if the plugin <name> links directly to a plugin that its descriptor
+# does not name among its "Dependencies". The plugin manager activates a plugin together with the
+# plugins that its descriptor names, and the system would load the library of any other that it
+# links, whose classes would then be those of a plugin that is not active (D-116). ww_add_plugin
+# calls it at the end of the configuration.
+function(ww_check_plugin_links name)
+    get_target_property(declared ${name} WW_PLUGIN_DEPENDENCIES)
+    get_target_property(descriptor ${name} WW_PLUGIN_DESCRIPTOR)
+    set(linked "")
+    foreach(property IN ITEMS LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
+        get_target_property(libraries ${name} ${property})
+        if(libraries)
+            list(APPEND linked ${libraries})
+        endif()
+    endforeach()
+    foreach(library IN LISTS linked)
+        if(NOT TARGET "${library}")
+            continue()
+        endif()
+        get_target_property(library_descriptor "${library}" WW_PLUGIN_DESCRIPTOR)
+        if(library_descriptor AND NOT library IN_LIST declared)
+            message(FATAL_ERROR
+                "ww_add_plugin(${name}): ${name} links to the plugin ${library}, which ${descriptor} does not name "
+                "among its \"Dependencies\": name it there, or do not link to it")
+        endif()
+    endforeach()
+endfunction()
+
 # ww_add_test_executable(<target> [DEPENDENCIES <target>...])
 #
 # Declares <target>, a doctest executable built from every source file under Tests/, and
