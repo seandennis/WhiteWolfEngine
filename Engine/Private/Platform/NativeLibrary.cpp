@@ -4,12 +4,15 @@
 #include "Core/Utf8.h"
 
 #include <format>
+#include <string>
 #include <string_view>
 #include <system_error>
 
 #if defined(_WIN32)
 #include <windows.h>
 
+#include <cstddef>
+#include <utility>
 #include <vector>
 #else
 #include <dlfcn.h>
@@ -23,10 +26,28 @@ namespace
 
 #if defined(_WIN32)
 	/**
-	 * Returns what Windows says of one of its error codes, without the full stop and the line break that it ends
-	 * with. The text is asked for as UTF-16, because the narrow text would be in the code page of the machine.
+	 * Returns a message of the system with a text in the place of its first insert, "%1", as in "%1 is not a valid
+	 * Win32 application". A message is asked for without its inserts, because which inserts it has is not known, and
+	 * the system leaves them as they are. Only the first is filled in: it is the file that a message about loading a
+	 * library names.
 	 */
-	std::string DescribeSystemError(DWORD Error)
+	std::string FillFirstInsert(std::string Message, std::string_view Text)
+	{
+		std::size_t At = Message.find("%1");
+		while (At != std::string::npos)
+		{
+			Message.replace(At, 2, Text);
+			At = Message.find("%1", At + Text.size());
+		}
+		return Message;
+	}
+
+	/**
+	 * Returns what Windows says of one of its error codes, without the full stop and the line break that it ends
+	 * with, and with the name of what the error is about in the place of the insert that names it. The text is asked
+	 * for as UTF-16, because the narrow text would be in the code page of the machine.
+	 */
+	std::string DescribeSystemError(DWORD Error, std::string_view Subject)
 	{
 		LPWSTR Buffer = nullptr;
 		const DWORD Length =
@@ -47,7 +68,7 @@ namespace
 
 		const std::size_t End = Message.find_last_not_of(". \t\r\n");
 		Message.erase(End == std::string::npos ? 0 : End + 1);
-		return Message.empty() ? std::format("error {}", Error) : Message;
+		return Message.empty() ? std::format("error {}", Error) : FillFirstInsert(std::move(Message), Subject);
 	}
 #endif
 }
@@ -77,8 +98,10 @@ bool FNativeLibrary::Load(const std::filesystem::path& Path, std::string& OutErr
 	}
 	if (Module == nullptr)
 	{
-		OutError = std::format(
-			"cannot load the library '{}': {}", FFileHelper::PathToUtf8(NormalPath), DescribeSystemError(Error));
+		// The system's reason names the library by its file's name, as the sentence names it already by its path.
+		OutError = std::format("cannot load the library '{}': {}",
+			FFileHelper::PathToUtf8(NormalPath),
+			DescribeSystemError(Error, FFileHelper::PathToUtf8(NormalPath.filename())));
 		return false;
 	}
 #else

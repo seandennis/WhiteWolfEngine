@@ -102,6 +102,25 @@ TEST_SUITE("FNativeLibrary")
 		CHECK_FALSE(FNativeLibrary::IsLoaded(Relative));
 	}
 
+	TEST_CASE("Loading a file that is no library fails with the system's reason, which names the file")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path File = GetTestLibraryFile(Directory.GetPath(), "Text");
+		std::string Error;
+		REQUIRE_MESSAGE(FFileHelper::SaveStringToFile("This is no library.\n", File, Error), Error);
+
+		CHECK_FALSE(FNativeLibrary::Load(File, Error));
+
+		// The system's reason is in the language of the machine. Windows writes the file of its message as an insert,
+		// which the sentence must not show as it is.
+		const std::string Beginning = std::format("cannot load the library '{}': ", FFileHelper::PathToUtf8(File));
+		REQUIRE(Error.starts_with(Beginning));
+		const std::string Reason = Error.substr(Beginning.size());
+		CHECK(Reason.find(FFileHelper::PathToUtf8(File.filename())) != std::string::npos);
+		CHECK(Reason.find("%1") == std::string::npos);
+		CHECK_FALSE(FNativeLibrary::IsLoaded(File));
+	}
+
 	TEST_CASE("A library finds what it needs beside itself, also through letters of other languages, and not elsewhere")
 	{
 		const std::filesystem::path TestLibraries =
