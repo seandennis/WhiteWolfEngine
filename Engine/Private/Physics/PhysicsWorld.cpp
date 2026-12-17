@@ -19,11 +19,14 @@
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
 
+#include <glm/gtc/quaternion.hpp>
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstddef>
 #include <format>
+#include <optional>
 #include <tuple>
 #include <utility>
 
@@ -35,11 +38,32 @@ namespace
 		return std::isfinite(Vector.x) && std::isfinite(Vector.y) && std::isfinite(Vector.z);
 	}
 
-	/** Returns true if every component of a rotation is a finite number. */
-	bool IsFinite(const FQuat& Rotation)
+	/**
+	 * How far the length of a rotation may be from 1 for it to be given to a physics scene exactly as it is: further
+	 * than rounding takes a rotation of unit length in single precision, some 1e-7, so that a rotation that the engine
+	 * made of unit length reaches the scene to the bit, and far nearer than a plugin may take for a mistake (D-125).
+	 */
+	constexpr double UnitLengthTolerance = 1.0e-6;
+
+	/**
+	 * Returns a rotation of unit length, as a physics scene takes it, or nothing for one that has no length that can
+	 * be made one. The length is taken in double precision, in which every rotation of finite components, not all of
+	 * them zero, has one, as D-077 takes it: in single precision the squares of large components would add up to more
+	 * than a float holds, and those of tiny ones to zero.
+	 */
+	std::optional<FQuat> MakeUnitRotation(const FQuat& Rotation)
 	{
-		return std::isfinite(Rotation.w) && std::isfinite(Rotation.x) && std::isfinite(Rotation.y) &&
-			std::isfinite(Rotation.z);
+		const glm::dquat InDouble(Rotation);
+		const double Length = glm::length(InDouble);
+		if (!(std::isfinite(Length) && Length > 0.0))
+		{
+			return std::nullopt;
+		}
+		if (std::abs(Length - 1.0) <= UnitLengthTolerance)
+		{
+			return Rotation;
+		}
+		return FQuat(InDouble / Length);
 	}
 
 	/** Returns true if two vectors are the same to the bit, also where they are not numbers. */
@@ -218,7 +242,8 @@ void FPhysicsWorld::MakeBody(const WRigidBodyComponent& RigidBody)
 {
 	const WEntity* const Entity = RigidBody.GetOwner();
 	const FTransform World = Entity->GetWorldTransform();
-	if (!IsPlaced(RigidBody, World))
+	const std::optional<FQuat> Rotation = FindPlacedRotation(RigidBody, World);
+	if (!Rotation.has_value())
 	{
 		return;
 	}
@@ -265,7 +290,7 @@ void FPhysicsWorld::MakeBody(const WRigidBodyComponent& RigidBody)
 	FPhysicsBodyDescription Description;
 	Description.Motion = RigidBody.Motion;
 	Description.Location = World.Location - *Origin;
-	Description.Rotation = World.Rotation;
+	Description.Rotation = *Rotation;
 	Description.MassProperties = FPhysicsMassProperties::Compute(Mass, Shapes);
 	Description.Shapes = std::move(Shapes);
 
@@ -337,9 +362,14 @@ void FPhysicsWorld::MoveMovedBodies(const std::vector<WRigidBodyComponent*>& Rig
 		// entity back again after a move.
 		const FTransform World = RigidBody->GetOwner()->GetWorldTransform();
 		const bool bWasMoved = World.Location != Body->ReadBack.Location || World.Rotation != Body->ReadBack.Rotation;
-		if (bWasMoved && IsPlaced(*RigidBody, World))
+		if (!bWasMoved)
 		{
-			PhysicsScene->MoveBody(Body->Number, World.Location - *Origin, World.Rotation);
+			continue;
+		}
+		const std::optional<FQuat> Rotation = FindPlacedRotation(*RigidBody, World);
+		if (Rotation.has_value())
+		{
+			PhysicsScene->MoveBody(Body->Number, World.Location - *Origin, *Rotation);
 		}
 	}
 }
@@ -354,9 +384,10 @@ void FPhysicsWorld::SetKinematicTargets(const std::vector<WRigidBodyComponent*>&
 			continue;
 		}
 		const FTransform World = RigidBody->GetOwner()->GetWorldTransform();
-		if (IsPlaced(*RigidBody, World))
+		const std::optional<FQuat> Rotation = FindPlacedRotation(*RigidBody, World);
+		if (Rotation.has_value())
 		{
-			PhysicsScene->SetKinematicTarget(Body->Number, World.Location - *Origin, World.Rotation);
+			PhysicsScene->SetKinematicTarget(Body->Number, World.Location - *Origin, *Rotation);
 		}
 	}
 }
@@ -617,19 +648,23 @@ FPhysicsWorld::FBodyInputs FPhysicsWorld::ReadInputs(const WRigidBodyComponent& 
 	return Inputs;
 }
 
-bool FPhysicsWorld::IsPlaced(const WRigidBodyComponent& RigidBody, const FTransform& World)
+std::optional<FQuat> FPhysicsWorld::FindPlacedRotation(const WRigidBodyComponent& RigidBody, const FTransform& World)
 {
-	if (IsFinite(World.Location) && IsFinite(World.Rotation))
+	if (IsFinite(World.Location))
 	{
-		return true;
+		const std::optional<FQuat> Rotation = MakeUnitRotation(World.Rotation);
+		if (Rotation.has_value())
+		{
+			return Rotation;
+		}
 	}
 	if (UnplacedRigidBodies.insert(RigidBody.GetId()).second)
 	{
 		Warn(RigidBody,
-			"its entity is not at a finite place in the world, and no body is made, moved or steered for it until it "
-			"is");
+			"its entity is not at a finite place in the world, or is turned by a rotation without a length, and no "
+			"body is made, moved or steered for it until it is placed");
 	}
-	return false;
+	return std::nullopt;
 }
 
 void FPhysicsWorld::Warn(const WComponent& Component, std::string_view Text)

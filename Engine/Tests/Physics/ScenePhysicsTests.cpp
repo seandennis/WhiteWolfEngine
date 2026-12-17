@@ -211,6 +211,11 @@ namespace
 	/** The words of the warning about a body whose inputs changed, after what changed. */
 	constexpr std::string_view ChangedWords =
 		" changed after its body was made, and the body stays as it was made for the rest of the game";
+
+	/** The words of the warning about a body whose entity is not at a finite place or has a rotation of no length. */
+	const std::string UnplacedWords =
+		"its entity is not at a finite place in the world, or is turned by a rotation without a length, and no body is "
+		"made, moved or steered for it until it is placed";
 }
 
 TEST_SUITE("WScene physics")
@@ -418,11 +423,82 @@ TEST_SUITE("WScene physics")
 		CHECK(FindCalls({"MoveBody", "SetKinematicTarget"}) == FCalls{"SetKinematicTarget 2 (1, 0, 0) (1, 0, 0, 0)"});
 		// The physics still places the dynamic body, and so puts its entity back where the body is.
 		CHECK(Crate->GetWorldLocation() == FVector(1.0, 0.0, 0.0));
-		const std::string Words =
-			"its entity is not at a finite place in the world, and no body is made, moved or steered "
-			"for it until it is";
-		CHECK(
-			GetPhysicsWarnings(Test.Capture) == FCalls{MakeWarning(*CrateBody, Words), MakeWarning(*LiftBody, Words)});
+		CHECK(GetPhysicsWarnings(Test.Capture) ==
+			FCalls{MakeWarning(*CrateBody, UnplacedWords), MakeWarning(*LiftBody, UnplacedWords)});
+	}
+
+	TEST_CASE("The rotations that a physics scene is given are made of unit length, and the entity's own are compared")
+	{
+		const FPhysicsTest Test;
+		// Entities at the root keep the rotations that they are given: these are 2^100, 5 and 1.00001 long, the first
+		// so long that its square is more than single precision holds, the last further from unit length than rounding
+		// takes a rotation.
+		WEntity* const Wall = CreateEntityAt(*Test.Scene.Get(), "Wall", FVector(0.0));
+		TurnAndSize(*Wall, FQuat(0.0f, 0.0f, std::ldexp(1.0f, 100), 0.0f), FVector3f(1.0f));
+		AddRigidBody(*Wall, EBodyMotion::Static);
+		WEntity* const Crate = CreateEntityAt(*Test.Scene.Get(), "Crate", FVector(1.0, 0.0, 0.0));
+		TurnAndSize(*Crate, FQuat(3.0f, 4.0f, 0.0f, 0.0f), FVector3f(1.0f));
+		AddRigidBody(*Crate, EBodyMotion::Dynamic);
+		WEntity* const Lift = CreateEntityAt(*Test.Scene.Get(), "Lift", FVector(2.0, 0.0, 0.0));
+		TurnAndSize(*Lift, FQuat(0.0f, 0.0f, 0.0f, -1.00001f), FVector3f(1.0f));
+		AddRigidBody(*Lift, EBodyMotion::Kinematic);
+
+		Test.BeginPlay();
+		Test.StepFrames(1);
+		CHECK(GetMadeBody(1).Rotation == FQuat(0.0f, 0.0f, 1.0f, 0.0f));
+		CHECK(GetMadeBody(2).Rotation == FQuat(0.6f, 0.8f, 0.0f, 0.0f));
+		CHECK(GetMadeBody(3).Rotation == FQuat(0.0f, 0.0f, 0.0f, -1.0f));
+		// The physics writes the crate's rotation of unit length to its entity, which is no move: what is compared is
+		// what the entity gave back. A rotation half a unit long that is given to it after is one.
+		CHECK(Crate->GetRelativeTransform().Rotation == FQuat(0.6f, 0.8f, 0.0f, 0.0f));
+		Test.StepFrames(1);
+		TurnAndSize(*Crate, FQuat(0.0f, 0.0f, 0.0f, 0.5f), FVector3f(1.0f));
+		Test.StepFrames(1);
+
+		CHECK(FindCalls({"MoveBody", "SetKinematicTarget", "Step"}) ==
+			FCalls{"SetKinematicTarget 3 (2, 0, 0) (0, 0, 0, -1)",
+				"Step 0.25",
+				"SetKinematicTarget 3 (2, 0, 0) (0, 0, 0, -1)",
+				"Step 0.25",
+				"MoveBody 2 (1, 0, 0) (0, 0, 0, 1)",
+				"SetKinematicTarget 3 (2, 0, 0) (0, 0, 0, -1)",
+				"Step 0.25"});
+		CHECK(Lift->GetRelativeTransform().Rotation == FQuat(0.0f, 0.0f, 0.0f, -1.00001f));
+		CHECK(GetPhysicsWarnings(Test.Capture).empty());
+	}
+
+	TEST_CASE("A body whose entity is turned by a rotation without a length is neither made, moved nor steered")
+	{
+		const FPhysicsTest Test;
+		const FQuat NoRotation(0.0f, 0.0f, 0.0f, 0.0f);
+		WEntity* const Crate = CreateEntityAt(*Test.Scene.Get(), "Crate", FVector(0.0));
+		TurnAndSize(*Crate, NoRotation, FVector3f(1.0f));
+		const WRigidBodyComponent* const CrateBody = AddRigidBody(*Crate, EBodyMotion::Dynamic);
+		WEntity* const Ball = CreateEntityAt(*Test.Scene.Get(), "Ball", FVector(1.0, 0.0, 0.0));
+		const WRigidBodyComponent* const BallBody = AddRigidBody(*Ball, EBodyMotion::Dynamic);
+		WEntity* const Lift = CreateEntityAt(*Test.Scene.Get(), "Lift", FVector(2.0, 0.0, 0.0));
+		const WRigidBodyComponent* const LiftBody = AddRigidBody(*Lift, EBodyMotion::Kinematic);
+
+		// The ball's body is the first that is made, at the physics origin.
+		Test.BeginPlay();
+		Test.StepFrames(1);
+		CHECK(FindCalls({"AddBody"}) == FCalls{"AddBody 1", "AddBody 2"});
+		TurnAndSize(*Ball, NoRotation, FVector3f(1.0f));
+		TurnAndSize(*Lift, NoRotation, FVector3f(1.0f));
+		// A rotation so short that its square is zero in single precision has a length all the same.
+		TurnAndSize(*Crate, FQuat(std::ldexp(1.0f, -100), 0.0f, 0.0f, 0.0f), FVector3f(1.0f));
+		Test.StepFrames(2);
+
+		CHECK(FindCalls({"AddBody", "MoveBody", "SetKinematicTarget"}) ==
+			FCalls{"AddBody 1", "AddBody 2", "SetKinematicTarget 2 (1, 0, 0) (1, 0, 0, 0)", "AddBody 3"});
+		CHECK(GetMadeBody(3).Rotation == FQuat(1.0f, 0.0f, 0.0f, 0.0f));
+		CHECK(GetMadeBody(3).Location == FVector(-1.0, 0.0, 0.0));
+		// The physics still turns the ball, and so gives its entity back the rotation of its body.
+		CHECK(Ball->GetRelativeTransform().Rotation == FQuat(1.0f, 0.0f, 0.0f, 0.0f));
+		CHECK(GetPhysicsWarnings(Test.Capture) ==
+			FCalls{MakeWarning(*CrateBody, UnplacedWords),
+				MakeWarning(*BallBody, UnplacedWords),
+				MakeWarning(*LiftBody, UnplacedWords)});
 	}
 
 	TEST_CASE("A force given in Tick reaches the step of its frame and lasts one step, and an impulse is given once")
@@ -804,10 +880,7 @@ TEST_SUITE("WScene physics")
 
 		CHECK(FindCalls({"AddBody"}) == FCalls{"AddBody 1"});
 		CHECK(GetMadeBody(1).Location == FVector(0.0));
-		CHECK(GetPhysicsWarnings(Test.Capture) ==
-			FCalls{MakeWarning(*Body,
-				"its entity is not at a finite place in the world, and no body is made, moved or steered for it until "
-				"it is")});
+		CHECK(GetPhysicsWarnings(Test.Capture) == FCalls{MakeWarning(*Body, UnplacedWords)});
 	}
 
 	TEST_CASE("A push or a velocity that is not finite is refused with a warning, and the body is given nothing")
@@ -834,6 +907,33 @@ TEST_SUITE("WScene physics")
 				MakeWarning(*Body, "SetLinearVelocity was given (0, 0, nan), which is not finite, and does nothing"),
 				MakeWarning(
 					*Body, "SetAngularVelocity was given (-inf, 0, 0), which is not finite, and does nothing")});
+	}
+
+	TEST_CASE("A push that makes the pushes of a step add up to what is not finite is refused, and the sum is kept")
+	{
+		const FPhysicsTest Test;
+		WRigidBodyComponent* const Body =
+			AddRigidBody(*CreateEntityAt(*Test.Scene.Get(), "Crate", FVector(0.0)), EBodyMotion::Dynamic);
+		// Each is finite, and two of them are more than single precision holds.
+		const float Huge = 3.0e38f;
+
+		Test.BeginPlay();
+		Body->AddForce(FVector3f(Huge, 0.0f, 0.0f));
+		Body->AddForce(FVector3f(Huge, 0.0f, 0.0f));
+		Body->AddForce(FVector3f(0.0f, 1.0f, 0.0f));
+		Body->AddImpulse(FVector3f(0.0f, 0.0f, -Huge));
+		Body->AddImpulse(FVector3f(0.0f, 0.0f, -Huge));
+		Test.StepFrames(1);
+
+		CHECK(
+			FindCalls({"AddForce", "AddImpulse"}) == FCalls{"AddImpulse 1 (0, 0, -3e+38)", "AddForce 1 (3e+38, 1, 0)"});
+		CHECK(GetPhysicsWarnings(Test.Capture) ==
+			FCalls{MakeWarning(*Body,
+					   "AddForce was given (3e+38, 0, 0), which makes the force of the next step (inf, 0, 0), which is "
+					   "not finite, and does nothing"),
+				MakeWarning(*Body,
+					"AddImpulse was given (0, 0, -3e+38), which makes the impulse of the next step (0, 0, -inf), which "
+					"is not finite, and does nothing")});
 	}
 
 	TEST_CASE("The physics origin is the place of the first body in the order of the scene, rounded to whole metres")

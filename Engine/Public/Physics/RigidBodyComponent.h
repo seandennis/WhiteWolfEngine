@@ -45,7 +45,8 @@ public:
 	 * Pushes the body at its centre of mass during the next step of the physics, and only during that step: a force
 	 * that lasts is given in every frame. Forces given before one step add up. Only a dynamic body is moved by it.
 	 *
-	 * @param Force The force along the world's axes, in newtons. One that is not finite is refused with a warning.
+	 * @param Force The force along the world's axes, in newtons. One that is not finite, or that makes the forces of
+	 * the next step add up to what is not finite, is refused with a warning.
 	 */
 	WFUNCTION(BlueprintCallable, Category = "Physics")
 	void AddForce(const FVector3f& Force);
@@ -54,8 +55,8 @@ public:
 	 * Gives the body a blow at its centre of mass in the next step of the physics, which changes its velocity by the
 	 * impulse divided by its mass. Impulses given before one step add up. Only a dynamic body is moved by it.
 	 *
-	 * @param Impulse The impulse along the world's axes, in newton seconds. One that is not finite is refused with a
-	 * warning.
+	 * @param Impulse The impulse along the world's axes, in newton seconds. One that is not finite, or that makes the
+	 * impulses of the next step add up to what is not finite, is refused with a warning.
 	 */
 	WFUNCTION(BlueprintCallable, Category = "Physics")
 	void AddImpulse(const FVector3f& Impulse);
@@ -111,6 +112,18 @@ private:
 	 * @param FunctionName The function, for the warning.
 	 */
 	bool IsUsable(const char* FunctionName, const FVector3f& Vector) const;
+
+	/**
+	 * Adds a force or an impulse to the sum of those given before the next step, if it is finite and the sum stays
+	 * finite, and warns that the function does nothing with it otherwise: a physics plugin takes what is not finite
+	 * for a mistake of the code that gave it.
+	 *
+	 * @param FunctionName The function, for the warning.
+	 * @param What What the sum is, as the warning names it: "force" or "impulse".
+	 * @param Push What the function was given.
+	 * @param InOutSum The sum that it is added to.
+	 */
+	void AddPush(const char* FunctionName, const char* What, const FVector3f& Push, FVector3f& InOutSum);
 
 	/** The forces given since the last step of the physics, added up. */
 	FVector3f PendingForce = FVector3f(0.0f);

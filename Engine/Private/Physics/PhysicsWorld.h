@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Math/Quat.h"
 #include "Math/Transform.h"
 #include "Math/Vector.h"
 #include "Object/WeakObjectPtr.h"
@@ -61,7 +62,13 @@ struct FPhysicsContact;
  * does nothing; a collider on an entity without a rigid body does nothing; a collider that makes no shape
  * (WColliderComponent::MakeShape), or that makes a mesh for a dynamic body, is left out of the body; a mass that is
  * not finite and above zero is taken as a kilogram; and no body is made, moved or steered for an entity that is not
- * at a finite place.
+ * at a finite place or whose rotation has no length.
+ *
+ * A physics scene is given every rotation of unit length (IPhysicsScene): the world rotation of an entity below a
+ * parent is of unit length already, but that of an entity at the root is what it was given, which a script that turns
+ * it by multiplying small turns lets drift. One that is further from unit length than rounding takes a rotation is
+ * made of unit length in double precision, and one that is not is given as it is, to the bit. What is compared with
+ * what was read back is the entity's own rotation.
  */
 class FPhysicsWorld
 {
@@ -248,9 +255,9 @@ private:
 	void MakeBodies(const std::vector<WRigidBodyComponent*>& RigidBodies);
 
 	/**
-	 * Makes the body of a rigid body, unless its entity is not at a finite place. A number that the physics scene gave
-	 * a body of the game before, also one that has been taken out since, is a fatal error: the scene broke its
-	 * contract.
+	 * Makes the body of a rigid body, unless its entity is not placed (FindPlacedRotation). A number that the physics
+	 * scene gave a body of the game before, also one that has been taken out since, is a fatal error: the scene broke
+	 * its contract.
 	 */
 	void MakeBody(const WRigidBodyComponent& RigidBody);
 
@@ -317,10 +324,11 @@ private:
 	static FBodyInputs ReadInputs(const WRigidBodyComponent& RigidBody, const FVector3f& Scale);
 
 	/**
-	 * Returns true if a world transform of the entity of a rigid body is at a finite place, and warns once in a game
-	 * for the rigid body otherwise.
+	 * Returns the rotation that a world transform of the entity of a rigid body gives its body, made of unit length,
+	 * if the transform is at a finite place and its rotation has a length that can be made one, that is, it is
+	 * finite and not zero. Otherwise returns nothing, and warns once in a game for the rigid body.
 	 */
-	bool IsPlaced(const WRigidBodyComponent& RigidBody, const FTransform& World);
+	std::optional<FQuat> FindPlacedRotation(const WRigidBodyComponent& RigidBody, const FTransform& World);
 
 	/** Logs a warning about a component to LogPhysics, after DescribeComponent's words for it. */
 	static void Warn(const WComponent& Component, std::string_view Text);
@@ -355,7 +363,7 @@ private:
 	/** The colliders that were warned about as on an entity without a rigid body. */
 	std::unordered_set<int64> LoneColliders;
 
-	/** The rigid bodies that were warned about as on an entity that is not at a finite place. */
+	/** The rigid bodies that were warned about as on an entity that is not placed (FindPlacedRotation). */
 	std::unordered_set<int64> UnplacedRigidBodies;
 
 	/** True once a game without a backend has warned that its rigid bodies do not move. */

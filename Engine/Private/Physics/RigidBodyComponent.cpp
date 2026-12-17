@@ -6,20 +6,23 @@
 
 #include <cmath>
 
+namespace
+{
+	/** Returns true if every component of a vector is a finite number. */
+	bool IsFinite(const FVector3f& Vector)
+	{
+		return std::isfinite(Vector.x) && std::isfinite(Vector.y) && std::isfinite(Vector.z);
+	}
+}
+
 void WRigidBodyComponent::AddForce(const FVector3f& Force)
 {
-	if (IsUsable("AddForce", Force))
-	{
-		PendingForce += Force;
-	}
+	AddPush("AddForce", "force", Force, PendingForce);
 }
 
 void WRigidBodyComponent::AddImpulse(const FVector3f& Impulse)
 {
-	if (IsUsable("AddImpulse", Impulse))
-	{
-		PendingImpulse += Impulse;
-	}
+	AddPush("AddImpulse", "impulse", Impulse, PendingImpulse);
 }
 
 void WRigidBodyComponent::SetLinearVelocity(const FVector3f& Velocity)
@@ -69,9 +72,37 @@ void WRigidBodyComponent::EndPlay(EEndPlayReason Reason)
 	Super::EndPlay(Reason);
 }
 
+void WRigidBodyComponent::AddPush(
+	const char* FunctionName, const char* What, const FVector3f& Push, FVector3f& InOutSum)
+{
+	if (!IsUsable(FunctionName, Push))
+	{
+		return;
+	}
+	const FVector3f Sum = InOutSum + Push;
+	if (IsFinite(Sum))
+	{
+		InOutSum = Sum;
+		return;
+	}
+	WW_LOG(LogPhysics,
+		Warning,
+		"{}: {} was given ({}, {}, {}), which makes the {} of the next step ({}, {}, {}), which is not "
+		"finite, and does nothing.",
+		FPhysicsWorld::DescribeComponent(*this),
+		FunctionName,
+		Push.x,
+		Push.y,
+		Push.z,
+		What,
+		Sum.x,
+		Sum.y,
+		Sum.z);
+}
+
 bool WRigidBodyComponent::IsUsable(const char* FunctionName, const FVector3f& Vector) const
 {
-	if (std::isfinite(Vector.x) && std::isfinite(Vector.y) && std::isfinite(Vector.z))
+	if (IsFinite(Vector))
 	{
 		return true;
 	}
