@@ -2,6 +2,9 @@
 
 #include "CoreMinimal.h"
 
+#include "Audio/AudioListenerComponent.h"
+#include "Audio/AudioSourceComponent.h"
+#include "Audio/Sound.h"
 #include "Math/Color.h"
 #include "Math/LinearColor.h"
 #include "Object/ObjectGlobals.h"
@@ -34,6 +37,8 @@
 #include <numbers>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 // The renderer's test scene: a small set that uses everything the renderer can do, drawn in tests and compared
 // with a reference image. A floor with a checkerboard texture carries three spheres (red plastic, gold, rough
@@ -46,6 +51,9 @@
 // collider of its plane, the painted box a kinematic one with a box collider, and the red plastic sphere and the
 // grooved box are dynamic ones with a sphere and a capsule collider. A game that the tests play in it is given the
 // tests' recording physics, which leaves every body where it was put, so that the picture stays the same.
+//
+// It holds the audio components too, which draw nothing either (D-129): the glowing sphere hums a tone that loops,
+// and the scene is heard from where the camera sees it, by an audio listener on an entity of its own.
 //
 // Everything is placed relative to an origin, at offsets that are multiples of an eighth of a metre. Double
 // precision represents those exactly even ten billion kilometres from the world origin, so the scene is the same
@@ -145,6 +153,24 @@ inline FHdrImage MakeTestSceneSky()
 		}
 	}
 	return Image;
+}
+
+/** A tone of a thousand hertz at a quarter of full scale: ten of its waves, a hundredth of a second that loops evenly.
+ */
+inline WSound* MakeTestSceneTone()
+{
+	constexpr int32 SampleRate = 48000;
+	constexpr int32 WaveLength = SampleRate / 1000;
+	std::vector<float> Samples;
+	for (int32 Frame = 0; Frame < 10 * WaveLength; ++Frame)
+	{
+		const float Phase = static_cast<float>(Frame % WaveLength) / static_cast<float>(WaveLength);
+		Samples.push_back(0.25f * std::sin(2.0f * std::numbers::pi_v<float> * Phase));
+	}
+	WSound* const Sound = NewObject<WSound>();
+	std::string Error;
+	REQUIRE(Sound->SetSamples(1, SampleRate, std::move(Samples), Error));
+	return Sound;
 }
 
 /** Adds an entity that shows a mesh with a new material, and returns the material for the caller to fill in. */
@@ -270,6 +296,18 @@ inline void BuildRendererTestScene(WScene& Scene, const FVector& Origin)
 	std::string Error;
 	REQUIRE(Environment->SetImage(MakeTestSceneSky(), Error));
 	SkyLight->Environment = Environment;
+
+	// The glowing sphere hums, and the scene is heard from where the camera sees it (MakeRendererTestSceneView).
+	WEntity* const Bulb = Scene.FindEntityByName("Bulb");
+	REQUIRE(Bulb != nullptr);
+	WAudioSourceComponent* const Hum = Bulb->AddComponent<WAudioSourceComponent>();
+	REQUIRE(Hum != nullptr);
+	Hum->Sound = MakeTestSceneTone();
+	Hum->bLoop = true;
+	WEntity* const Ears = Scene.CreateEntity("Ears");
+	REQUIRE(Ears != nullptr);
+	Ears->SetRelativeTransform(MakeTransform(Origin + FVector(0.0, 1.75, 4.5), Turn(-18.0f, AxisX)));
+	REQUIRE(Ears->AddComponent<WAudioListenerComponent>() != nullptr);
 }
 
 /** Returns the view the pictures of the test scene are taken from: in front of it, looking slightly down. */

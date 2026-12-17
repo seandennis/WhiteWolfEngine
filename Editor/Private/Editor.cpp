@@ -1,6 +1,8 @@
 #include "Editor.h"
 
 #include "Assets/AssetManager.h"
+#include "Audio/AudioAdvance.h"
+#include "Audio/AudioEngine.h"
 #include "Commands/AssetCommands.h"
 #include "Commands/CommandEffect.h"
 #include "Commands/CommandWhilePlaying.h"
@@ -134,7 +136,8 @@ namespace
 }
 
 FEditor::FEditor()
-	: LogSink(std::make_shared<FMemoryLogSink>())
+	: Audio(FAudioEngine::CreateOffline(EAudioAdvance::ByGameFrames))
+	, LogSink(std::make_shared<FMemoryLogSink>())
 {
 	// Before anything else, so that whatever the editor does is in its log.
 	FLog::AddSink(LogSink);
@@ -189,6 +192,26 @@ FEditor::~FEditor()
 void FEditor::ClearLog()
 {
 	LogSink->Clear();
+}
+
+FAudioEngine& FEditor::GetAudio() const
+{
+	return *Audio;
+}
+
+void FEditor::OpenAudioDevice(EAudioDeviceBackends Backends)
+{
+	WW_CHECKF(!IsPlaying(), "The editor cannot open a sound device while a game plays in its audio engine");
+
+	std::string Error;
+	std::unique_ptr<FAudioEngine> WithDevice = FAudioEngine::CreateWithDevice(Backends, Error);
+	if (WithDevice == nullptr)
+	{
+		// The engine without a device stays, so that a game plays as it would with one, and is only not heard.
+		WW_LOG(LogEditor, Warning, "Games are not heard: {}.", Error);
+		return;
+	}
+	Audio = std::move(WithDevice);
 }
 
 FCommandResult FEditor::ExecuteCommand(std::string_view Name, const FJsonValue& Arguments)
@@ -296,6 +319,7 @@ void FEditor::StartPlay()
 	// The physics comes from the active plugins, and a game without such a plugin plays without it.
 	FPlayServices Services;
 	Services.PhysicsBackend = FPhysicsBackends::FindActive();
+	Services.Audio = Audio.get();
 	PlaySession = std::make_unique<FPlaySession>(*Copy, WScene::DefaultFrameSeconds, Services);
 	WW_LOG(LogEditor, Log, "The game began, in a copy of the scene \"{}\".", Copy->GetName());
 }

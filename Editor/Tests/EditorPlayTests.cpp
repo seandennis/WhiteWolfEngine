@@ -1,6 +1,8 @@
 #include "Editor.h"
 
 #include "Assets/AssetManager.h"
+#include "Audio/AudioDeviceBackends.h"
+#include "Audio/AudioEngine.h"
 #include "Commands/CommandResult.h"
 #include "Commands/TestAssetCommands.h"
 #include "Core/FileHelper.h"
@@ -765,6 +767,83 @@ TEST_SUITE("FEditor play")
 		// The backend of TestPluginBase keeps every body where it was put, and so its entity stays there too.
 		CHECK(GetLocation(Editor, CrateId) == FVector(1.25, 2.5, -3.0));
 		CHECK(GetProblems(Capture).empty());
+		Editor.StopPlay();
+	}
+
+	TEST_CASE("A game that the editor plays is mixed in its audio engine, a frame of samples for each frame it plays")
+	{
+		FAssetCommandTest Test;
+		const FScopedLogCapture Capture;
+		// A tenth of a second at half of full scale, in one channel.
+		REQUIRE(Test.Import(Test.WriteSound("Hum.wav", 1, 48000, std::vector<int16>(4800, 16384))).HasSucceeded());
+		const int64 EarsId = ExecuteForId(Test.Editor, "Entity.Create", R"({"Name": "Ears"})");
+		Execute(Test.Editor,
+			"Component.Add",
+			std::format(R"({{"Entity": {}, "Class": "WAudioListenerComponent"}})", EarsId));
+		const int64 BellId = ExecuteForId(Test.Editor, "Entity.Create", R"({"Name": "Bell"})");
+		const int64 SourceId = ExecuteForId(
+			Test.Editor, "Component.Add", std::format(R"({{"Entity": {}, "Class": "WAudioSourceComponent"}})", BellId));
+		Execute(Test.Editor,
+			"Object.SetProperty",
+			std::format(R"({{"Object": {}, "Property": "Sound", "Value": "Hum.wav"}})", SourceId));
+		Execute(Test.Editor,
+			"Object.SetProperty",
+			std::format(R"({{"Object": {}, "Property": "bLoop", "Value": true}})", SourceId));
+		const FAudioEngine& Audio = Test.Editor.GetAudio();
+		CHECK_FALSE(Audio.HasDevice());
+		CHECK(Audio.IsAdvancedByGameFrames());
+
+		Execute(Test.Editor, "Play.Start");
+		CHECK(Audio.GetMixedSampleCount() == 0);
+		Execute(Test.Editor, "Play.Step");
+		CHECK(Audio.GetMixedSampleCount() == 800);
+		// A paused game is mixed by the frames that are played in it, as one that is not.
+		Execute(Test.Editor, "Play.Pause");
+		CHECK_FALSE(Audio.IsPaused());
+		Execute(Test.Editor, "Play.Step", R"({"Frames": 9})");
+
+		// The sound of a tenth of a second loops, heard at the listener whole in both ears.
+		CHECK(Audio.GetMixedSampleCount() == 8000);
+		CHECK(Audio.GetRecentMix().size() == 1600);
+		CHECK(std::ranges::all_of(Audio.GetRecentMix(), [](float Sample) { return Sample == 0.5f; }));
+		CHECK(Audio.GetSoundCount() == 1);
+		Execute(Test.Editor, "Play.Stop");
+		CHECK(Audio.GetSoundCount() == 0);
+		CHECK(GetProblems(Capture).empty());
+	}
+
+	TEST_CASE("An editor that cannot open a sound device warns once, and goes on mixing its games by their frames")
+	{
+		const FScopedEditorTest EditorTest;
+		const FScopedLogCapture Capture;
+		FEditor Editor;
+		const FAudioEngine* const Offline = &Editor.GetAudio();
+
+		// No way to a device is tried, so that no test opens one of the machine's.
+		Editor.OpenAudioDevice(EAudioDeviceBackends::None);
+
+		CHECK(&Editor.GetAudio() == Offline);
+		CHECK_FALSE(Editor.GetAudio().HasDevice());
+		CHECK(GetProblems(Capture) ==
+			std::vector<std::string>{"LogEditor: Games are not heard: no sound device could be opened (No backend)."});
+		Editor.StartPlay();
+		Editor.StepPlay(2);
+		CHECK(Editor.GetAudio().GetMixedSampleCount() == 1600);
+		Editor.StopPlay();
+	}
+
+	TEST_CASE("Opening a sound device while a game plays in the editor is a fatal error")
+	{
+		const FScopedEditorTest EditorTest;
+		const FScopedLogCapture Capture;
+		FEditor Editor;
+		const FAudioEngine* const Offline = &Editor.GetAudio();
+		Editor.StartPlay();
+
+		CHECK_THROWS_AS(Editor.OpenAudioDevice(EAudioDeviceBackends::None), FFatalErrorException);
+
+		CHECK(Editor.IsPlaying());
+		CHECK(&Editor.GetAudio() == Offline);
 		Editor.StopPlay();
 	}
 }

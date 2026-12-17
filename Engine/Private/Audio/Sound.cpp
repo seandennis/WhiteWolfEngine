@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <format>
 #include <iterator>
+#include <memory>
 #include <utility>
 
 bool WSound::SetSamples(int32 InChannelCount, int32 InSampleRate, std::vector<float> InSamples, std::string& OutError)
@@ -45,11 +46,12 @@ bool WSound::SetSamples(int32 InChannelCount, int32 InSampleRate, std::vector<fl
 		return false;
 	}
 
+	// A vector that grew a piece at a time, as the decoder's does, has room set aside for more than it holds.
+	InSamples.shrink_to_fit();
 	ChannelCount = InChannelCount;
 	SampleRate = InSampleRate;
-	Samples = std::move(InSamples);
-	// A vector that grew a piece at a time, as the decoder's does, has room set aside for more than it holds.
-	Samples.shrink_to_fit();
+	// A new block, and never the old one changed: a sound that plays may still read the samples that it was given.
+	Samples = std::make_shared<const std::vector<float>>(std::move(InSamples));
 	return true;
 }
 
@@ -65,10 +67,23 @@ int32 WSound::GetSampleRate() const
 
 int32 WSound::GetFrameCount() const
 {
-	return ChannelCount > 0 ? static_cast<int32>(Samples.size() / static_cast<std::size_t>(ChannelCount)) : 0;
+	if (Samples == nullptr)
+	{
+		return 0;
+	}
+	return static_cast<int32>(Samples->size() / static_cast<std::size_t>(ChannelCount));
 }
 
 std::span<const float> WSound::GetSamples() const
+{
+	if (Samples == nullptr)
+	{
+		return {};
+	}
+	return *Samples;
+}
+
+std::shared_ptr<const std::vector<float>> WSound::GetSharedSamples() const
 {
 	return Samples;
 }

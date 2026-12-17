@@ -1,6 +1,7 @@
 #include "EditorApplication.h"
 
 #include "Agent/AgentServer.h"
+#include "Audio/AudioDeviceBackends.h"
 #include "Core/FileHelper.h"
 #include "Core/Utf8.h"
 #include "Editor.h"
@@ -141,6 +142,9 @@ namespace
 					// opened and how its panels were laid out. It is told where before its window is made, which
 					// is laid out as it was left. A screenshot is the same whoever takes it.
 					Editor.SetSettingsFile(FEditorSettings::GetUserFile());
+					// And hears the games that it plays. A screenshot plays none, and an agent's session hears
+					// nothing, so that neither depends on the sound of the machine.
+					Editor.OpenAudioDevice(EAudioDeviceBackends::System);
 				}
 
 				// On the desktop the editor takes the whole screen, as a program to work in does. A screenshot has

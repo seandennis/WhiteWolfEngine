@@ -1,5 +1,8 @@
 #include "Scene/PlaySession.h"
 
+#include "Audio/AudioAdvance.h"
+#include "Audio/AudioEngine.h"
+#include "Audio/TestAudio.h"
 #include "Object/GarbageCollector.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/WeakObjectPtr.h"
@@ -248,6 +251,81 @@ TEST_SUITE("FPlaySession")
 		Session.Step(2);
 		CHECK(FTestPhysicsRecord::Get().FindCalls({"Step"}).size() == 3);
 		CHECK(Session.IsPaused());
+	}
+
+	TEST_CASE("A paused session mixes nothing, and the frames that Step plays meanwhile are mixed and heard in step")
+	{
+		const FAudioTest Test;
+		const std::vector<float> Ramp = MakeTestRamp(4000);
+		WScene* const Scene = NewObject<WScene>();
+		AddTestListener(*Scene);
+		AddTestSource(*Scene, MakeTestSound(Ramp));
+		FPlaySession Session(*Scene, TestAudioFrameSeconds, Test.MakeServices());
+		Session.Step(1);
+		CHECK(Test.GetLeft() == std::vector<float>(Ramp.begin(), Ramp.begin() + 800));
+
+		// The engine is one that the frames of the game advance, and no frame passes while the game waits.
+		Session.Pause();
+		CHECK_FALSE(Test.Engine->IsPaused());
+		CHECK(Session.Advance(1.0) == 0);
+		CHECK(Test.Engine->GetMixedSampleCount() == TestAudioFrameSamples);
+		Session.Step(1);
+		CHECK(Test.GetLeft() == std::vector<float>(Ramp.begin() + 800, Ramp.begin() + 1600));
+
+		Session.Resume();
+		Session.Step(1);
+		CHECK(Test.GetLeft() == std::vector<float>(Ramp.begin() + 1600, Ramp.begin() + 2400));
+		CHECK(Test.Engine->GetMixedSampleCount() == 3 * TestAudioFrameSamples);
+	}
+
+	TEST_CASE("A paused session pauses an audio engine that its frames do not advance, which goes on where it was")
+	{
+		// An engine that the test advances stands for one with a device, which time advances.
+		const FAudioTest Test(EAudioAdvance::ByOwner);
+		const std::vector<float> Ramp = MakeTestRamp(4000);
+		WScene* const Scene = NewObject<WScene>();
+		AddTestListener(*Scene);
+		AddTestSource(*Scene, MakeTestSound(Ramp));
+		FPlaySession Session(*Scene, TestAudioFrameSeconds, Test.MakeServices());
+		Session.Step(1);
+		Test.Engine->AdvanceOffline(TestAudioFrameSamples);
+		CHECK(Test.GetLeft() == std::vector<float>(Ramp.begin(), Ramp.begin() + 800));
+
+		Session.Pause();
+		CHECK(Test.Engine->IsPaused());
+		Test.Engine->AdvanceOffline(TestAudioFrameSamples);
+		CHECK(Test.Engine->GetRecentMix().empty());
+		Session.Step(1);
+		Test.Engine->AdvanceOffline(TestAudioFrameSamples);
+		CHECK(Test.Engine->GetRecentMix().empty());
+		CHECK(Test.Engine->GetMixedSampleCount() == TestAudioFrameSamples);
+
+		// What is heard goes on where it was, behind the game by the frame that Step played.
+		Session.Resume();
+		CHECK_FALSE(Test.Engine->IsPaused());
+		Test.Engine->AdvanceOffline(TestAudioFrameSamples);
+		CHECK(Test.GetLeft() == std::vector<float>(Ramp.begin() + 800, Ramp.begin() + 1600));
+	}
+
+	TEST_CASE("A session resumes only an audio engine that it paused itself, also as it ends")
+	{
+		const FAudioTest Test(EAudioAdvance::ByOwner);
+		{
+			FPlaySession Session(*NewObject<WScene>(), TestAudioFrameSeconds, Test.MakeServices());
+			Session.Pause();
+			CHECK(Test.Engine->IsPaused());
+		}
+		CHECK_FALSE(Test.Engine->IsPaused());
+
+		Test.Engine->Pause();
+		{
+			FPlaySession Session(*NewObject<WScene>(), TestAudioFrameSeconds, Test.MakeServices());
+			Session.Pause();
+			Session.Resume();
+			CHECK(Test.Engine->IsPaused());
+			Session.Pause();
+		}
+		CHECK(Test.Engine->IsPaused());
 	}
 
 	TEST_CASE("Playing fewer than one frame is a fatal error")

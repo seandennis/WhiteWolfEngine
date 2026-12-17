@@ -178,6 +178,8 @@ TEST_SUITE("Component commands")
 		CHECK(IsListed("WSphereColliderComponent"));
 		CHECK(IsListed("WCapsuleColliderComponent"));
 		CHECK(IsListed("WMeshColliderComponent"));
+		CHECK(IsListed("WAudioSourceComponent"));
+		CHECK(IsListed("WAudioListenerComponent"));
 		CHECK(IsListed("WEditorTestComponent"));
 		CHECK(IsListed("WEditorTestDerivedComponent"));
 		// Nothing that an entity cannot be given.

@@ -1,9 +1,12 @@
 #include "Scene/PlaySession.h"
 
+#include "Audio/AudioEngine.h"
+
 #include <cmath>
 
 FPlaySession::FPlaySession(WScene& InScene, double FrameSeconds, const FPlayServices& Services)
 	: Scene(&InScene)
+	, Audio(Services.Audio)
 {
 	// The scene checks what it is asked to play. It is rooted only once its game has begun, so that a game that cannot
 	// begin leaves nothing in the root set.
@@ -18,6 +21,8 @@ FPlaySession::~FPlaySession()
 	{
 		PlayedScene->Destroy();
 	}
+	// After the game, whose sounds are gone, so that a device that goes on plays nothing of them.
+	ResumeAudio();
 }
 
 WScene& FPlaySession::GetScene() const
@@ -30,6 +35,14 @@ WScene& FPlaySession::GetScene() const
 void FPlaySession::Pause()
 {
 	bIsPaused = true;
+	// An engine that the frames of the game advance mixes the frames that Step plays meanwhile, and nothing else, so
+	// that what is heard keeps step with the game. One that something else advances, as time does a device, is paused,
+	// so that it plays nothing while the game waits. An engine that something else paused is left to it.
+	if (Audio != nullptr && !Audio->IsAdvancedByGameFrames() && !Audio->IsPaused())
+	{
+		Audio->Pause();
+		bHasPausedAudio = true;
+	}
 }
 
 void FPlaySession::Resume()
@@ -39,6 +52,7 @@ void FPlaySession::Resume()
 		// The part of a frame that was due when the game was paused is not owed to it afterwards.
 		bIsPaused = false;
 		PendingFrames = 0.0;
+		ResumeAudio();
 	}
 }
 
@@ -79,4 +93,13 @@ int32 FPlaySession::Advance(double ElapsedSeconds)
 		Step(FrameCount);
 	}
 	return FrameCount;
+}
+
+void FPlaySession::ResumeAudio()
+{
+	if (bHasPausedAudio)
+	{
+		bHasPausedAudio = false;
+		Audio->Resume();
+	}
 }

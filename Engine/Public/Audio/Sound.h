@@ -5,6 +5,7 @@
 #include "Assets/Asset.h"
 #include "Object/ObjectMacros.h"
 
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -62,8 +63,15 @@ public:
 	/** Returns the samples, the channels of a frame one after the other. Empty for a sound without samples. */
 	std::span<const float> GetSamples() const;
 
+	/**
+	 * Returns the samples as a block that is never changed and lives for as long as anyone holds it, also after the
+	 * sound is given other samples or is destroyed: what plays the sound reads them from there while the main thread
+	 * goes on (D-129). Null for a sound without samples.
+	 */
+	std::shared_ptr<const std::vector<float>> GetSharedSamples() const;
+
 private:
 	int32 ChannelCount = 0;
 	int32 SampleRate = 0;
-	std::vector<float> Samples;
+	std::shared_ptr<const std::vector<float>> Samples;
 };

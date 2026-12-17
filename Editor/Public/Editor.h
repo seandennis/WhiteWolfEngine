@@ -4,6 +4,7 @@
 
 #include "Assets/AssetPictures.h"
 #include "Assets/EditedAssets.h"
+#include "Audio/AudioDeviceBackends.h"
 #include "Commands/CommandRegistry.h"
 #include "Commands/CommandResult.h"
 #include "EditorGraphics.h"
@@ -25,6 +26,7 @@
 #include <string_view>
 #include <vector>
 
+class FAudioEngine;
 class FJsonValue;
 class FPlaySession;
 class WScene;
@@ -65,7 +67,9 @@ extern EDITOR_API FLogCategory LogEditor;
  * The editor plays the game in a copy of the scene being edited (StartPlay). While a game exists, the copy is the
  * scene that is shown and that commands act on; the scene being edited waits, untouched, and is the editor's scene
  * again, the same object, when the game stops. What a game changes is no step of the history, and goes with the
- * copy.
+ * copy. The sounds of a game are played in the editor's audio engine (GetAudio), which has no sound device and mixes
+ * the samples of each frame that the game plays, unless the editor is told to open one (OpenAudioDevice), as the
+ * editor in its window is.
  *
  * Create and destroy an editor on the main thread.
  */
@@ -144,10 +148,11 @@ public:
 	 * Begins a game in a copy of the scene being edited, made from what the history keeps of it: what a saved file
 	 * of the scene would hold, with the same identifiers. Every component of the copy begins play. The game's physics
 	 * comes from the backend of the active plugins (FPhysicsBackends::FindActive), and without one the game plays
-	 * without physics. From now until the game stops, GetScene is the copy, a change to it is no step of the
-	 * history, and Undo and Redo do nothing. A change made without a command before the game is a step first, and an
-	 * open step is ended. Identifiers of entities that are gone are dropped from what is selected, which carries into
-	 * the game.
+	 * without physics; its sounds are played in the editor's audio engine (GetAudio), which pausing the game pauses
+	 * where it has a device (FPlaySession::Pause). From now until the game stops, GetScene is the copy, a change to it
+	 * is no step of the history, and Undo and Redo do nothing. A change made without a command before the game is a
+	 * step first, and an open step is ended. Identifiers of entities that are gone are dropped from what is selected,
+	 * which carries into the game.
 	 *
 	 * A fatal error while a game exists.
 	 */
@@ -155,7 +160,8 @@ public:
 
 	/**
 	 * Pauses the game: real time no longer passes for it (AdvancePlay), and it goes on only a frame at a time
-	 * (StepPlay). A fatal error while no game exists.
+	 * (StepPlay). An audio engine with a device falls silent until the game is resumed, and the frames played meanwhile
+	 * are not heard; one without mixes them. A fatal error while no game exists.
 	 */
 	EDITOR_API void PausePlay();
 
@@ -519,6 +525,25 @@ public:
 	}
 
 	/**
+	 * Returns the audio engine that the games of the editor play their sounds in (D-129): one without a device, which
+	 * the frames of the game mix (EAudioAdvance::ByGameFrames), until OpenAudioDevice gives the editor one with a
+	 * device. Do not keep the reference beyond a call of OpenAudioDevice, which can replace the engine.
+	 */
+	EDITOR_API FAudioEngine& GetAudio() const;
+
+	/**
+	 * Opens a sound device, through which the games of the editor are heard from then on: the editor's audio engine is
+	 * replaced by one with the device. Where none can be opened, the editor keeps the engine that it has and warns
+	 * once, to LogEditor, that its games are not heard. Only the editor in its window on the desktop opens one: a test,
+	 * an agent's session and a screenshot do not, so that they are the same on every machine and make no sound.
+	 *
+	 * A fatal error while a game exists, whose sounds play in the engine that it was given.
+	 *
+	 * @param Backends The ways to a device that may be tried.
+	 */
+	EDITOR_API void OpenAudioDevice(EAudioDeviceBackends Backends);
+
+	/**
 	 * Returns the file that a path given to a command means: a relative path is relative to the content directory
 	 * of the project, if one is open, so that a scene can be named as "Scenes/Level1.json". Any other path is
 	 * returned as it is.
@@ -580,6 +605,12 @@ private:
 	 * root set, which is what keeps it alive; this is how to find it.
 	 */
 	TWeakObjectPtr<WScene> Scene;
+
+	/**
+	 * The audio engine that the games play their sounds in; see GetAudio. Before the game, so that it outlives the game
+	 * when the editor is destroyed.
+	 */
+	std::unique_ptr<FAudioEngine> Audio;
 
 	/** The game that plays in a copy of the scene being edited; null while there is none. */
 	std::unique_ptr<FPlaySession> PlaySession;

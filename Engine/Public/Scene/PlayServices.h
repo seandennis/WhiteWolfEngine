@@ -2,14 +2,15 @@
 
 #include "CoreMinimal.h"
 
+class FAudioEngine;
 class WClass;
 
 /**
  * What a game is given from outside the scene that plays it (D-122), which WScene::BeginPlay and FPlaySession take.
  * It is a structure, so that what else a game comes to be given joins it without a change to either.
  *
- * The editor gives the game that it plays the physics backend of the active plugins (FPhysicsBackends::FindActive),
- * and a test gives a game a backend of its own.
+ * The editor gives the game that it plays the physics backend of the active plugins (FPhysicsBackends::FindActive) and
+ * its audio engine (D-129), and a test gives a game a backend and an engine of its own.
  */
 struct FPlayServices
 {
@@ -19,4 +20,12 @@ struct FPlayServices
 	 * not a physics backend, or is abstract, is a fatal error when the game begins.
 	 */
 	WClass* PhysicsBackend = nullptr;
+
+	/**
+	 * The audio engine that the sounds of the game are played in (WAudioSourceComponent), or null for a game that is
+	 * not heard, whose sounds play all the same without a sample being mixed. It must outlive the game. An engine that
+	 * the frames of a game advance (EAudioAdvance::ByGameFrames) and that another game plays with already is a fatal
+	 * error when the game begins.
+	 */
+	FAudioEngine* Audio = nullptr;
 };

@@ -18,6 +18,7 @@
 #include <unordered_map>
 #include <vector>
 
+class FAudioWorld;
 class FPhysicsWorld;
 class WPhysicsBackend;
 class WRigidBodyComponent;
@@ -44,8 +45,9 @@ extern ENGINE_API FLogCategory LogScene;
  * the components of an entity in the order they were added. They end play (WComponent::EndPlay) when they leave the
  * game or it ends. After the ticks of a frame, the physics of the game steps, moves the entities of its dynamic
  * rigid bodies (WRigidBodyComponent, D-122), and tells the components of entities whose bodies began or stopped
- * touching (WComponent::OnCollisionBegin and the others, D-123). Nothing in a frame reads a clock, so the same scene
- * played for the same number of frames comes out the same.
+ * touching (WComponent::OnCollisionBegin and the others, D-123); last, the sounds of its audio sources play through
+ * the frame, as its audio listener hears them (WAudioSourceComponent, D-129). Nothing in a frame reads a clock, so the
+ * same scene played for the same number of frames comes out the same.
  */
 WCLASS()
 class ENGINE_API WScene : public WObject
@@ -59,7 +61,7 @@ public:
 	/** Makes a scene without entities, which does not play. Scenes are made with NewObject. */
 	WScene();
 
-	/** Frees the physics world of a game, if BeginDestroy has not, and touches no other object. */
+	/** Frees the physics and the audio of a game, if BeginDestroy has not, and touches no other object. */
 	~WScene() override;
 
 	WFUNCTION(BlueprintPure, Category = "Scene")
@@ -130,11 +132,13 @@ public:
 	 * The game is given what it needs from outside the scene (FPlayServices). With a physics backend, the scene makes
 	 * an object of its class and the physics scene of the game from it before the first component begins; without
 	 * one, the game has no physics, and warns once, when its first rigid body takes part, that rigid bodies do not
-	 * move.
+	 * move. With an audio engine, the sounds of the game are played in it; without one, or with frames longer than a
+	 * second, they play without being heard.
 	 *
 	 * A fatal error if the scene plays already or has been destroyed, if FrameSeconds is not a number of seconds
-	 * above zero, if the physics backend is not a class of physics backend, is abstract or makes no physics scene, or
-	 * if it is called from inside a component's BeginPlay, Tick or EndPlay, or a collision or trigger callback.
+	 * above zero, if the physics backend is not a class of physics backend, is abstract or makes no physics scene, if
+	 * the audio engine is one that the frames of a game advance and another game plays with it, or if it is called
+	 * from inside a component's BeginPlay, Tick or EndPlay, or a collision or trigger callback.
 	 *
 	 * @param FrameSeconds The game time that a frame stands for.
 	 * @param Services What the game is given from outside the scene.
@@ -145,9 +149,10 @@ public:
 	 * Plays one frame. First the components that were attached since the last frame begin play, now that whoever
 	 * attached them has set them up; then every component whose class ticks (WComponent::bCanEverTick) ticks; then
 	 * the physics of the game steps through the frame, and writes where its dynamic rigid bodies are to their
-	 * entities, so that what ticks in the next frame finds them there (D-122); and last the components of the entities
-	 * whose bodies began or stopped touching in the step are told (D-123). A component attached during the frame begins
-	 * at the start of the next one. A component destroyed during the frame ends play at once and does not tick.
+	 * entities, so that what ticks in the next frame finds them there (D-122), and the components of the entities whose
+	 * bodies began or stopped touching in the step are told (D-123); and last the sounds of the game play through the
+	 * frame (D-129). A component attached during the frame begins at the start of the next one. A component destroyed
+	 * during the frame ends play at once and does not tick.
 	 *
 	 * A fatal error if the scene does not play, or if it is called from inside a component's BeginPlay, Tick or
 	 * EndPlay, or a collision or trigger callback.
@@ -159,9 +164,9 @@ public:
 	 * of the scene as it is now, the last component of the last entity first. That is the reverse of the order in
 	 * which they began, unless the game attached components or moved entities. A component that was attached since
 	 * the last frame has not begun, and is not told. Then the physics scene of the game is destroyed, which ends no
-	 * collision and leaves no trigger: the components have ended play. The frame count is kept until the scene begins
-	 * play again, which it can. Destroying a scene that plays ends its game first. Does nothing if the scene does not
-	 * play.
+	 * collision and leaves no trigger: the components have ended play, and their sounds with it. The frame count is
+	 * kept until the scene begins play again, which it can. Destroying a scene that plays ends its game first. Does
+	 * nothing if the scene does not play.
 	 *
 	 * A fatal error if it is called from inside a component's BeginPlay, Tick or EndPlay, or a collision or trigger
 	 * callback.
@@ -221,19 +226,23 @@ protected:
 	void OnDestroyed() override;
 
 	/**
-	 * Destroys the physics scene of a game that was still going on when the scene was collected without being
-	 * destroyed. No component is told: they are being collected with the scene.
+	 * Destroys the physics scene and lets go of the sounds of a game that was still going on when the scene was
+	 * collected without being destroyed. No component is told: they are being collected with the scene.
 	 */
 	void BeginDestroy() override;
 
 private:
 	friend class FPhysicsWorld;
 	friend class FSceneSerializer;
+	friend class WAudioSourceComponent;
 	friend class WEntity;
 	friend class WRigidBodyComponent;
 
 	/** Takes the body of a rigid body out of the physics of the game, if the game has physics and the body exists. */
 	void RemovePhysicsBody(const WRigidBodyComponent& RigidBody);
+
+	/** Returns the audio of the game, from BeginPlay until EndPlay has ended the play of every component, or null. */
+	FAudioWorld* GetAudioWorld() const;
 
 	/** Has a component begin play, counting the call in PlayCallDepth. */
 	void BeginComponentPlay(WComponent& Component);
@@ -315,4 +324,7 @@ private:
 
 	/** The physics of the game, from BeginPlay until EndPlay. */
 	std::unique_ptr<FPhysicsWorld> PhysicsWorld;
+
+	/** The sound of the game, from BeginPlay until EndPlay. */
+	std::unique_ptr<FAudioWorld> AudioWorld;
 };

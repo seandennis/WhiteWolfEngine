@@ -1,3 +1,6 @@
+#include "Audio/AudioAdvance.h"
+#include "Audio/AudioEngine.h"
+#include "Audio/TestAudio.h"
 #include "Core/FileHelper.h"
 #include "Physics/BodyMotion.h"
 #include "Physics/PhysicsBodyDescription.h"
@@ -17,6 +20,7 @@
 
 #include <doctest/doctest.h>
 
+#include <memory>
 #include <ostream>
 #include <string>
 #include <vector>
@@ -85,12 +89,15 @@ TEST_SUITE("Renderer test scene")
 
 	TEST_CASE("The test scene is drawn as its reference image shows it after it has played for a second")
 	{
-		// Before the scene, so that the record is emptied after the scene, and its game with it, are gone.
+		// Before the scene, so that the record is emptied, and the audio engine destroyed, after the scene and its game
+		// are gone.
 		const FScopedPhysicsRecord PhysicsRecord;
+		const std::unique_ptr<FAudioEngine> Audio = FAudioEngine::CreateOffline(EAudioAdvance::ByGameFrames);
 		FSceneRenderTest Test(ESceneViewMode::Lit);
 		BuildRendererTestScene(*Test.Scene.Get(), FVector(0.0));
 		FPlayServices Services;
 		Services.PhysicsBackend = WTestPhysicsBackend::StaticClass();
+		Services.Audio = Audio.get();
 		Test.Scene->BeginPlay(WScene::DefaultFrameSeconds, Services);
 		for (int32 Frame = 0; Frame < 60; ++Frame)
 		{
@@ -99,7 +106,13 @@ TEST_SUITE("Renderer test scene")
 
 		const FImage Image =
 			Test.Render(MakeRendererTestSceneView(FVector(0.0)), RendererTestSceneWidth, RendererTestSceneHeight);
+		// The hum of the glowing sphere is heard in both ears in the last frame, a second into the game.
+		CHECK(Audio->GetMixedSampleCount() == FAudioEngine::SampleRate);
+		CHECK(Audio->GetSoundCount() == 1);
+		CHECK(CountHeardTestSamples(GetTestChannel(Audio->GetRecentMix(), 0)) > 0);
+		CHECK(CountHeardTestSamples(GetTestChannel(Audio->GetRecentMix(), 1)) > 0);
 		Test.Scene->EndPlay();
+		CHECK(Audio->GetSoundCount() == 0);
 
 		CHECK(Test.Scene->GetPlayedSeconds() == 1.0);
 		CheckAgainstReference(Image, "RendererTestScene", "AfterPlay");
@@ -122,6 +135,7 @@ TEST_SUITE("Renderer test scene")
 		CHECK(BodyMotions == RigidBodyMotions);
 		CHECK(FTestPhysicsRecord::Get().FindCalls({"Step"}).size() == 60);
 		CHECK(GetPhysicsWarnings(Test.Capture).empty());
+		CHECK(GetAudioWarnings(Test.Capture).empty());
 	}
 
 	TEST_CASE("The reference image would not match the test scene without its sky light, shadows or ambient occlusion")

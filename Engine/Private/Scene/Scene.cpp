@@ -1,5 +1,6 @@
 #include "Scene/Scene.h"
 
+#include "Audio/AudioWorld.h"
 #include "Object/Class.h"
 #include "Object/GarbageCollector.h"
 #include "Physics/PhysicsBackend.h"
@@ -101,7 +102,8 @@ namespace
 	};
 }
 
-// Here, where the physics world is a whole type, which the scene's unique pointer to it needs to be made and freed.
+// Here, where the physics and audio worlds are whole types, which the scene's unique pointers to them need to be made
+// and freed.
 WScene::WScene() = default;
 
 WScene::~WScene() = default;
@@ -238,6 +240,10 @@ void WScene::BeginPlay(double FrameSeconds, const FPlayServices& Services)
 		Name,
 		BackendClass != nullptr ? BackendClass->GetName() : std::string());
 
+	// The audio is made first, as it checks the engine that it is given, so that a game that cannot begin leaves
+	// nothing made. Like the physics, it is there before the first component begins, which can play a sound.
+	std::unique_ptr<FAudioWorld> NewAudioWorld = std::make_unique<FAudioWorld>(Services.Audio, *this, FrameSeconds);
+
 	// The physics is there before the first component begins, so that what a component gives its rigid body in
 	// BeginPlay is kept for a body.
 	std::unique_ptr<IPhysicsScene> PhysicsScene;
@@ -250,6 +256,7 @@ void WScene::BeginPlay(double FrameSeconds, const FPlayServices& Services)
 		PhysicsBackend = Backend;
 	}
 	PhysicsWorld = std::make_unique<FPhysicsWorld>(std::move(PhysicsScene));
+	AudioWorld = std::move(NewAudioWorld);
 
 	bIsPlaying = true;
 	PlayFrameSeconds = FrameSeconds;
@@ -302,6 +309,10 @@ void WScene::StepFrame()
 	// step, and what ticks in the next frame finds the bodies where the step put them. The step ends by telling
 	// components of what began and stopped touching in it.
 	PhysicsWorld->Step(*this, PlayFrameSeconds);
+
+	// Last, so that a sound that anything in the frame played, also in a collision callback, begins with the frame,
+	// and is heard where the physics has put its entity.
+	AudioWorld->Step(*this);
 }
 
 void WScene::EndPlay()
@@ -326,9 +337,11 @@ void WScene::EndPlay()
 		}
 	}
 
-	// After the components, whose rigid bodies have taken their bodies out of it as they ended.
+	// After the components, whose rigid bodies have taken their bodies out of it as they ended, and whose audio
+	// sources have let go of their sounds.
 	PhysicsWorld.reset();
 	PhysicsBackend = nullptr;
+	AudioWorld.reset();
 }
 
 bool WScene::IsPlaying() const
@@ -427,8 +440,10 @@ void WScene::OnDestroyed()
 void WScene::BeginDestroy()
 {
 	// A scene that is collected while it plays, without having been destroyed, still has the physics scene of its
-	// game, which holds what a plugin's library made. Its components are being collected with it, and are not told.
+	// game, which holds what a plugin's library made, and the sounds that the game plays in its audio engine. Its
+	// components are being collected with it, and are not told.
 	PhysicsWorld.reset();
+	AudioWorld.reset();
 
 	Super::BeginDestroy();
 }
@@ -439,6 +454,11 @@ void WScene::RemovePhysicsBody(const WRigidBodyComponent& RigidBody)
 	{
 		PhysicsWorld->RemoveBody(RigidBody);
 	}
+}
+
+FAudioWorld* WScene::GetAudioWorld() const
+{
+	return AudioWorld.get();
 }
 
 void WScene::BeginComponentPlay(WComponent& Component)
