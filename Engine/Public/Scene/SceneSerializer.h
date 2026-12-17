@@ -40,11 +40,18 @@ class WScene;
  * (FAssetPath); loading the scene loads the assets it refers to. A reference to anything else cannot be saved and
  * is written as null, with a warning in the log.
  *
+ * A component of a class of a plugin also names the plugin, after its class (D-117):
+ *
+ *     { "Id": 5, "Class": "WWheelComponent", "Plugin": "ChronoVehicle", "Properties": { "Radius": 0.4 } }
+ *
  * Loading separates what makes a file unusable from what does not. A file whose structure is wrong (not a scene,
  * a newer format version, a duplicate or missing "Id", a parent that does not exist or is its own descendant) is
  * refused as a whole. A problem with a single value (an unknown property, a value of the wrong type, a reference
- * to an object that is not there) is reported as a warning, and that property keeps its default. A component
- * whose class is not available is kept as a WMissingComponent, so that its data survives the next save.
+ * to an object that is not there) is reported as a warning, and that property keeps its default; a "Plugin" that is
+ * not the name of a plugin is reported too, and done without. A class is found by its name alone, whatever plugin
+ * the file names for it. A component whose class is not available is kept as a WMissingComponent, with the plugin
+ * that the file names, so that its data survives the next save; the warning says whether that plugin is not in this
+ * build, is not enabled, or is enabled and has no such class.
  *
  * Some of a scene's entities are written as a document of entities, to be put into a scene again, the same one or
  * another, which is what copying and pasting them is (SaveEntitiesToJson, LoadEntitiesFromJson):
@@ -149,8 +156,9 @@ public:
 	/**
 	 * Creates the entities of a document of entities in a scene, with their components: copies, each with a new
 	 * identifier of the scene. Their properties are read as those of a scene file are, and a component whose class is
-	 * not available is kept as a WMissingComponent, with the data that the document has for it as it is. Components
-	 * are told that they are attached (OnAttached) only after every property of every copy has been set.
+	 * not available is kept as a WMissingComponent, with the data and the plugin that the document has for it as they
+	 * are. Components are told that they are attached (OnAttached) only after every property of every copy has been
+	 * set.
 	 *
 	 * A reference to an entity or component of the document becomes one to its copy. The document can also refer to
 	 * what it does not hold: an entity whose parent was not written with it names that parent, and a property may

@@ -30,6 +30,7 @@
 #include <cfloat>
 #include <cstdint>
 #include <format>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -328,12 +329,16 @@ void FDetailsPanel::DrawComponent(FUiFrame& Frame, const WComponent& Component)
 	ImGui::PushID(reinterpret_cast<const void*>(static_cast<std::intptr_t>(ComponentId)));
 	if (DrawComponentHeading(Frame, Component, Label))
 	{
-		if (Cast<WMissingComponent>(&Component) != nullptr)
+		if (const WMissingComponent* const Missing = Cast<WMissingComponent>(&Component))
 		{
+			// Says which plugin the component misses, and whether this build has it, as the plugins are now.
+			const std::string Line = std::format("The class of this component {}. What the component holds is kept "
+												 "and saved as it was.",
+				WMissingComponent::DescribeUnavailableClass(Missing->GetMissingPluginName()));
 			ImGui::PushTextWrapPos(0.0f);
-			ImGui::TextDisabled("The class of this component is not in this build of the editor. What it holds is "
-								"kept and saved as it was.");
+			ImGui::TextDisabled("%s", Line.c_str());
 			ImGui::PopTextWrapPos();
+			Frame.Items.NameLastItem(std::format("Details/{}/Missing", ComponentId));
 		}
 
 		for (const std::string_view Category : Shown.Categories)

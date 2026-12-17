@@ -4,10 +4,12 @@
 #include "Editor.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/WeakObjectPtr.h"
+#include "Plugins/PluginManager.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
 #include "TestEditorObjects.h"
 #include "TestSupport/ScopedTempDirectory.h"
+#include "TestSupport/ScopedTestPlugins.h"
 #include "TestSupport/TestDirectoryListing.h"
 
 #include <doctest/doctest.h>
@@ -447,5 +449,49 @@ TEST_SUITE("Scene commands")
 		const FJsonValue* const Components = Entities->GetElements()[0].FindMember("Components");
 		REQUIRE(Components != nullptr);
 		CHECK(WriteTestJson(*Components) == R"([{"Id":2,"Class":"WPluginRigidBodyComponent","Missing":true}])");
+	}
+
+	TEST_CASE("Scene.GetHierarchy names the plugin of a component, whether its class is found or missing")
+	{
+		const FScopedEditorTest EditorTest;
+		const FScopedTestPlugins Plugins;
+		std::string Error;
+		REQUIRE_MESSAGE(FPluginManager::Activate({"TestPluginBase"}, Error), Error);
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path Path = Directory.GetPath() / "Level.json";
+		WriteSceneFile(Path,
+			R"({
+				"Format": "WhiteWolfScene",
+				"Version": 1,
+				"NextId": 5,
+				"Entities": [
+					{
+						"Id": 1,
+						"Properties": { "Name": "Crate" },
+						"Components": [ { "Id": 2, "Class": "WTestPluginComponent", "Plugin": "TestPluginBase" } ]
+					},
+					{
+						"Id": 3,
+						"Properties": { "Name": "Car" },
+						"Components": [ { "Id": 4, "Class": "WWheelComponent", "Plugin": "ChronoVehicle" } ]
+					}
+				]
+			})");
+		FEditor Editor;
+		REQUIRE(Editor.ExecuteCommand("Scene.Open", MakePathArguments(Path)).HasSucceeded());
+
+		const FCommandResult Result = Editor.ExecuteCommand("Scene.GetHierarchy", FJsonValue());
+
+		REQUIRE(Result.HasSucceeded());
+		const FJsonValue* const Entities = Result.GetValue().FindMember("Entities");
+		REQUIRE(Entities != nullptr);
+		REQUIRE(Entities->GetElements().size() == 2);
+		const FJsonValue* const Found = Entities->GetElements()[0].FindMember("Components");
+		REQUIRE(Found != nullptr);
+		CHECK(WriteTestJson(*Found) == R"([{"Id":2,"Class":"WTestPluginComponent","Plugin":"TestPluginBase"}])");
+		const FJsonValue* const Missing = Entities->GetElements()[1].FindMember("Components");
+		REQUIRE(Missing != nullptr);
+		CHECK(WriteTestJson(*Missing) ==
+			R"([{"Id":4,"Class":"WWheelComponent","Plugin":"ChronoVehicle","Missing":true}])");
 	}
 }

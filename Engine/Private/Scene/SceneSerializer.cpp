@@ -9,6 +9,7 @@
 #include "Math/Transform.h"
 #include "Object/Class.h"
 #include "Object/ObjectGlobals.h"
+#include "Plugins/PluginDescriptor.h"
 #include "Reflection/ObjectProperties.h"
 #include "Reflection/Property.h"
 #include "Reflection/PropertyJsonContext.h"
@@ -182,12 +183,23 @@ private:
 		if (Missing != nullptr && !Missing->MissingClassName.empty())
 		{
 			Json.SetMember("Class", Missing->MissingClassName);
+			if (!Missing->MissingPluginName.empty())
+			{
+				Json.SetMember("Plugin", Missing->MissingPluginName);
+			}
 			Json.SetMember("Properties", Missing->SavedProperties);
 			return Json;
 		}
 
-		const std::string& ClassName = Component.GetClass()->GetName();
+		// The class of a plugin is written with the plugin's name, so that where the plugin is not enabled or not
+		// built, what the scene misses can be named (D-117).
+		const WClass& Class = *Component.GetClass();
+		const std::string& ClassName = Class.GetName();
 		Json.SetMember("Class", ClassName);
+		if (!Class.GetPluginName().empty())
+		{
+			Json.SetMember("Plugin", Class.GetPluginName());
+		}
 		Json.SetMember("Properties",
 			SaveProperties(Component,
 				std::format("component {} ({}) of entity {} '{}'",
@@ -314,6 +326,9 @@ private:
 	{
 		int64 Id = 0;
 		std::string ClassName;
+
+		/** The plugin that the document says the class belongs to, or empty if it names none that can be read. */
+		std::string PluginName;
 
 		/** The component's "Properties" object, or null if it has none. */
 		const FJsonValue* Properties = nullptr;
@@ -674,7 +689,26 @@ private:
 			return false;
 		}
 
-		WarnAboutUnknownKeys(Json, {"Id", "Class", "Properties"}, DescribeInDocument(Description));
+		// The plugin only says what is missing where the class is not found. One that cannot be read is done without,
+		// as in a file that names no plugin, and the class is looked for by its name, as it always is.
+		const FJsonValue* const PluginValue = Json.FindMember("Plugin");
+		if (PluginValue != nullptr)
+		{
+			if (PluginValue->IsString() && FPluginDescriptor::IsValidName(PluginValue->GetString()))
+			{
+				OutRecord.PluginName = PluginValue->GetString();
+			}
+			else
+			{
+				const std::string Found = PluginValue->IsString() ? std::format("\"{}\"", PluginValue->GetString())
+																  : std::string(PluginValue->GetTypeDescription());
+				AddWarning(std::format("{}: \"Plugin\" must be the name of a plugin, not {}; the value was ignored",
+					DescribeInDocument(Description),
+					Found));
+			}
+		}
+
+		WarnAboutUnknownKeys(Json, {"Id", "Class", "Plugin", "Properties"}, DescribeInDocument(Description));
 		return true;
 	}
 
@@ -752,11 +786,13 @@ private:
 		{
 			for (FComponentRecord& ComponentRecord : Record.Components)
 			{
+				// The name alone finds the class: a class that has moved from a plugin into another, or into the
+				// engine, is what the name names now, whatever plugin the document says it was of.
 				WClass* const Class = WClass::FindByName(ComponentRecord.ClassName);
-				std::string_view Problem;
+				std::string Problem;
 				if (Class == nullptr)
 				{
-					Problem = "is not available in this build";
+					Problem = WMissingComponent::DescribeUnavailableClass(ComponentRecord.PluginName);
 				}
 				else if (!Class->IsChildOf(WComponent::StaticClass()))
 				{
@@ -778,6 +814,7 @@ private:
 				WMissingComponent* const Missing = static_cast<WMissingComponent*>(
 					Record.Entity->CreateComponentWithId(WMissingComponent::StaticClass(), ComponentId));
 				Missing->MissingClassName = ComponentRecord.ClassName;
+				Missing->MissingPluginName = ComponentRecord.PluginName;
 				if (ComponentRecord.Properties != nullptr)
 				{
 					Missing->SavedProperties = *ComponentRecord.Properties;
@@ -1012,6 +1049,7 @@ private:
 				{
 					WMissingComponent* const MissingCopy = static_cast<WMissingComponent*>(Copy);
 					MissingCopy->MissingClassName = Missing->MissingClassName;
+					MissingCopy->MissingPluginName = Missing->MissingPluginName;
 					MissingCopy->SavedProperties = Missing->SavedProperties;
 				}
 			}

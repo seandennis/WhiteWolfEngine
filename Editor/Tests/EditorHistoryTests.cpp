@@ -456,7 +456,7 @@ TEST_SUITE("FEditor undo and redo")
 		CHECK(Editor.GetScenePath() == std::filesystem::path("Level.json"));
 	}
 
-	TEST_CASE("A component whose class is missing survives undo and redo with its data")
+	TEST_CASE("A component whose class is missing survives undo and redo with its plugin and its data")
 	{
 		const FScopedEditorTest EditorTest;
 		const FScopedTempDirectory Directory;
@@ -472,7 +472,14 @@ TEST_SUITE("FEditor undo and redo")
 					{
 						"Id": 1,
 						"Properties": { "Name": "Crate" },
-						"Components": [ { "Id": 2, "Class": "WPluginRigidBodyComponent", "Properties": { "Mass": 5 } } ]
+						"Components": [
+							{
+								"Id": 2,
+								"Class": "WPluginRigidBodyComponent",
+								"Plugin": "ChronoPhysics",
+								"Properties": { "Mass": 5 }
+							}
+						]
 					}
 				]
 			})",
@@ -484,6 +491,7 @@ TEST_SUITE("FEditor undo and redo")
 		REQUIRE(Editor.ExecuteCommand("Scene.Open", PathArguments).HasSucceeded());
 		const std::string Before = WriteScene(Editor);
 		REQUIRE(Before.find("Mass") != std::string::npos);
+		REQUIRE(Before.find("ChronoPhysics") != std::string::npos);
 
 		Run(Editor, "Entity.Delete", R"({"Entity": 1})");
 		REQUIRE(Editor.Undo().has_value());

@@ -8,6 +8,7 @@
 #include "Math/Rotator.h"
 #include "Math/Transform.h"
 #include "Object/ObjectGlobals.h"
+#include "Plugins/PluginManager.h"
 #include "Reflection/PropertyValueTraits.h"
 #include "Rendering/Image.h"
 #include "Rendering/ImageFile.h"
@@ -18,6 +19,7 @@
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
 #include "TestSupport/ScopedTempDirectory.h"
+#include "TestSupport/ScopedTestPlugins.h"
 #include "Ui/TestEditorUi.h"
 
 #include <doctest/doctest.h>
@@ -75,6 +77,19 @@ namespace
 	int32 CountInk(const FEditorUiTest& Test, const std::string& ItemName)
 	{
 		constexpr uint8 LeastInk = 150;
+		int32 Count = 0;
+		for (const FColor& Pixel : ReadItem(Test, ItemName))
+		{
+			Count += Pixel.R > LeastInk ? 1 : 0;
+		}
+		return Count;
+	}
+
+	/** Returns how many pixels of an item are lighter than the panel, as dimmed letters are: how much it says. */
+	int32 CountDimmedInk(const FEditorUiTest& Test, const std::string& ItemName)
+	{
+		// Half-way between the grey of the panel and that of dimmed letters.
+		constexpr uint8 LeastInk = 72;
 		int32 Count = 0;
 		for (const FColor& Pixel : ReadItem(Test, ItemName))
 		{
@@ -1098,6 +1113,42 @@ TEST_SUITE("FDetailsPanel")
 
 		CHECK(GetEntity(Test, CrateId).GetComponents().empty());
 		CHECK(GetLastStepName(Test) == "Remove Plugin Rigid Body Component");
+	}
+
+	TEST_CASE("A component whose class is missing has a line that names its plugin, and one whose class is found none")
+	{
+		const FScopedTestPlugins Plugins;
+		FEditorUiTest Test(SurfaceWidth, SurfaceHeight);
+		std::string Error;
+		REQUIRE_MESSAGE(FPluginManager::Activate({"TestPluginBase"}, Error), Error);
+		{
+			// The class of the first component is found, that of the second is of a plugin that this build does not
+			// have, the file names no plugin for that of the third, and that of the fourth is the second's class of
+			// another plugin that this build does not have, with a shorter name.
+			WScene* const Loaded = FSceneSerializer::LoadFromText(
+				R"({"Format": "WhiteWolfScene", "Version": 1, "NextId": 6, "Entities": [
+					{"Id": 1, "Properties": {"Name": "Car"}, "Components": [
+						{"Id": 2, "Class": "WTestPluginComponent", "Plugin": "TestPluginBase"},
+						{"Id": 3, "Class": "WWheelComponent", "Plugin": "ChronoVehicle"},
+						{"Id": 4, "Class": "WGoneComponent"},
+						{"Id": 5, "Class": "WWheelComponent", "Plugin": "V"}]}]})",
+				Error);
+			REQUIRE(Loaded != nullptr);
+			Test.Editor.SetScene(*Loaded, std::filesystem::path());
+		}
+		Test.Editor.SetSelection({1});
+		Test.DrawFrame();
+
+		CHECK(Test.HasItem(Row(2, "Count")));
+		CHECK_FALSE(Test.HasItem(Row(2, "Missing")));
+		REQUIRE(Test.HasItem(Row(3, "Missing")));
+		REQUIRE(Test.HasItem(Row(4, "Missing")));
+		REQUIRE(Test.HasItem(Row(5, "Missing")));
+		// The line that names the plugin, and says that this build does not have it, says more than the line that
+		// names none, and the line of each plugin names its own: the longer name, the more is said.
+		const int32 ChronoVehicleInk = CountDimmedInk(Test, Row(3, "Missing"));
+		CHECK(ChronoVehicleInk > CountDimmedInk(Test, Row(4, "Missing")));
+		CHECK(ChronoVehicleInk > CountDimmedInk(Test, Row(5, "Missing")));
 	}
 
 	TEST_CASE("The heading of a component whose class is missing says all of what the file calls the class")

@@ -32,15 +32,25 @@ namespace
 		{
 			FJsonValue ComponentJson = FJsonValue::MakeObject();
 			ComponentJson.SetMember("Id", Component->GetId());
-			// A component whose class this build does not have is shown as what it was saved as.
+			// A component whose class this build does not have is shown as what it was saved as, with the plugin that
+			// it misses if the scene file names one.
 			if (const WMissingComponent* const Missing = Cast<WMissingComponent>(Component.Get()))
 			{
 				ComponentJson.SetMember("Class", Missing->GetMissingClassName());
+				if (!Missing->GetMissingPluginName().empty())
+				{
+					ComponentJson.SetMember("Plugin", Missing->GetMissingPluginName());
+				}
 				ComponentJson.SetMember("Missing", true);
 			}
 			else
 			{
-				ComponentJson.SetMember("Class", Component->GetClass()->GetName());
+				const WClass& Class = *Component->GetClass();
+				ComponentJson.SetMember("Class", Class.GetName());
+				if (!Class.GetPluginName().empty())
+				{
+					ComponentJson.SetMember("Plugin", Class.GetPluginName());
+				}
 			}
 			ComponentList.AddElement(std::move(ComponentJson));
 		}
@@ -210,8 +220,10 @@ void FSceneCommands::Register(FCommandRegistry& Registry)
 	Registry.Register(
 		{"Scene.GetHierarchy",
 			"Returns the name and file of the scene being edited and the tree of its entities: each with its "
-			"identifier, name, components (identifier and class) and children. While a game plays (\"Playing\"), "
-			"the entities are those of the game's copy of the scene.",
+			"identifier, name, components (identifier and class) and children. A component of a class of a plugin "
+			"names the plugin (\"Plugin\"), and one whose class is not available, as when its plugin is not enabled, "
+			"says so (\"Missing\") and is kept as the scene file has it. While a game plays (\"Playing\"), the "
+			"entities are those of the game's copy of the scene.",
 			{},
 			ECommandEffect::LeavesScene},
 		GetHierarchy);
