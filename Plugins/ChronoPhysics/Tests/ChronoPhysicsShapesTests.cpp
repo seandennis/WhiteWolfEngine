@@ -18,6 +18,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <cmath>
+#include <format>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -335,6 +336,121 @@ TEST_SUITE("FChronoPhysicsScene")
 		CHECK(std::isfinite(Location.y));
 		CHECK(Location.y > FloorTop - 0.5);
 		CHECK(Location.y < FloorTop + BallRadius + 1.0e-3);
+		CHECK(CountProblems(Game.GetMessages()) == 0);
+	}
+
+	TEST_CASE("A crate in one triangle of a mesh stays within a millimetre for 20 s, and a ball and a capsule stay")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		const FChronoGame Game;
+		// Two triangles, whose shared side runs from the corner (-5, 5) to the corner (5, -5).
+		AddPlaneFloor(Game);
+		const FVector CratePlace(2.5, FloorTop + 0.5, 2.5);
+		const WRigidBodyComponent* const Crate = Game.AddBody(CratePlace, EBodyMotion::Dynamic);
+		FChronoGame::AddBox(*Crate, FVector3f(0.5f));
+		const FVector BallPlace(-2.5, FloorTop + BallRadius, -2.5);
+		const WRigidBodyComponent* const Ball = Game.AddBody(BallPlace, EBodyMotion::Dynamic);
+		FChronoGame::AddBall(*Ball, BallRadius);
+		const FVector CapsulePlace(-3.5, FloorTop + CapsuleHeight / 2.0 + CapsuleRadius, 0.5);
+		const WRigidBodyComponent* const Capsule = Game.AddBody(CapsulePlace, EBodyMotion::Dynamic);
+		FChronoGame::AddCapsule(*Capsule, CapsuleRadius, CapsuleHeight);
+
+		Game.BeginPlay();
+		Game.StepFrames(120);
+
+		// The extra points are for a box: given to every pair, they rolled the ball 16 millimetres away in a second and
+		// tipped the capsule by 6 degrees in two. Standing on a half ball, the capsule falls over within 20 seconds on
+		// a mesh all the same, as Bullet's one point under it wanders, so it is looked at only here (D-125).
+		CheckNear(GetLocation(*Ball), BallPlace, 1.0e-3);
+		CheckNear(GetLocation(*Capsule), CapsulePlace, 1.0e-3);
+		CheckNear(GetUpAxis(*Capsule).y, 1.0, 1.0e-6);
+
+		Game.StepFrames(1080);
+
+		// Bullet found one point of a box on a triangle in a step, on which the crate wandered 21 millimetres in these
+		// 20 seconds and turned 9 degrees (D-125).
+		CheckNear(GetLocation(*Crate), CratePlace, 1.0e-3);
+		CheckNear(std::abs(glm::dot(GetRotation(*Crate), FQuat(1.0f, 0.0f, 0.0f, 0.0f))), 1.0, 1.0e-6);
+		CheckNear(GetLocation(*Ball), BallPlace, 1.0e-3);
+		CHECK(CountProblems(Game.GetMessages()) == 0);
+	}
+
+	TEST_CASE("Cubes of 3 and 5 millimetres and of 2 centimetres rest on a static mesh where they are put")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		const FChronoGame Game;
+		AddPlaneFloor(Game);
+		/** A cube to rest on the mesh, and how far it may move sideways in five seconds. */
+		struct FMeshCube
+		{
+			float HalfSize = 0.0f;
+			double Sideways = 0.0;
+		};
+		// A cube of 2 centimetres is held at several points and does not move; the smaller cubes are held at one and
+		// move a few millimetres aside, as on a mesh before the extra points (D-125).
+		const FMeshCube MeshCubes[] = {{0.0015f, 0.01}, {0.0025f, 0.01}, {0.01f, 1.0e-4}};
+		std::vector<std::pair<const WRigidBodyComponent*, FVector>> Cubes;
+		for (const FMeshCube& MeshCube : MeshCubes)
+		{
+			const FVector Place(1.0 + 0.5 * static_cast<double>(Cubes.size()), FloorTop + MeshCube.HalfSize, 3.5);
+			const WRigidBodyComponent* const Cube = Game.AddBody(Place, EBodyMotion::Dynamic);
+			FChronoGame::AddBox(*Cube, FVector3f(MeshCube.HalfSize));
+			Cubes.emplace_back(Cube, Place);
+		}
+
+		Game.BeginPlay();
+		Game.StepFrames(300);
+
+		// Given the extra points too, the small cubes were thrown up and fell through the mesh (D-125).
+		for (std::size_t Index = 0; Index < Cubes.size(); ++Index)
+		{
+			const auto& [Cube, Place] = Cubes[Index];
+			const FVector Location = GetLocation(*Cube);
+			CheckNear(Location.y, Place.y, 5.0e-4);
+			CHECK(glm::length(FVector(Location.x - Place.x, 0.0, Location.z - Place.z)) < MeshCubes[Index].Sideways);
+		}
+		CHECK(CountProblems(Game.GetMessages()) == 0);
+	}
+
+	TEST_CASE("A crate with a knob of a centimetre on its top stays where it was put on a mesh for 10 s, unturned")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		const FChronoGame Game;
+		AddPlaneFloor(Game);
+		const FVector CratePlace(2.5, FloorTop + 0.5, 2.5);
+		const WRigidBodyComponent* const Crate = Game.AddBody(CratePlace, EBodyMotion::Dynamic);
+		FChronoGame::AddBox(*Crate, FVector3f(0.5f));
+		FChronoGame::AddBox(*Crate, FVector3f(0.005f))->Offset = FVector3f(0.0f, 0.505f, 0.0f);
+
+		Game.BeginPlay();
+		Game.StepFrames(600);
+
+		// Held at several points only where every box of a body was of 1.5 centimetres or more, the crate was held at
+		// one for its knob, and wandered 66 millimetres in these 10 seconds and turned 2.4 degrees (D-125).
+		CheckNear(GetLocation(*Crate), CratePlace, 1.0e-3);
+		CheckNear(std::abs(glm::dot(GetRotation(*Crate), FQuat(1.0f, 0.0f, 0.0f, 0.0f))), 1.0, 1.0e-6);
+		CHECK(CountProblems(Game.GetMessages()) == 0);
+	}
+
+	TEST_CASE("A plate a centimetre thick and a cube of a centimetre rest on a static mesh at half their thickness")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		const FChronoGame Game;
+		AddPlaneFloor(Game);
+		constexpr float HalfThickness = 0.005f;
+		const WRigidBodyComponent* const Plate = Game.AddBody(FVector(-2.0, 0.1, 0.0), EBodyMotion::Dynamic);
+		FChronoGame::AddBox(*Plate, FVector3f(0.25f, HalfThickness, 0.25f));
+		const WRigidBodyComponent* const Cube = Game.AddBody(FVector(2.0, 0.1, 0.0), EBodyMotion::Dynamic);
+		FChronoGame::AddBox(*Cube, FVector3f(HalfThickness));
+
+		Game.BeginPlay();
+		Game.StepFrames(300);
+
+		// On the one point that Bullet found of a box on a triangle the plate tipped 43 millimetres into the mesh, and
+		// with a margin of a centimetre it rested 29 millimetres too high and the cube fell through (D-125).
+		CheckNear(GetLocation(*Plate).y, FloorTop + HalfThickness, 1.0e-4);
+		CheckNear(std::abs(glm::dot(GetRotation(*Plate), FQuat(1.0f, 0.0f, 0.0f, 0.0f))), 1.0, 1.0e-6);
+		CheckNear(GetLocation(*Cube).y, FloorTop + HalfThickness, 5.0e-4);
 		CHECK(CountProblems(Game.GetMessages()) == 0);
 	}
 
