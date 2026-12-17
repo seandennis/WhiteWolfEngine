@@ -410,6 +410,18 @@ bool WScene::RayCastPhysics(const FVector& Start,
 	{
 		return false;
 	}
+	if (!PhysicsWorld->CanMeasure(Start))
+	{
+		WW_LOG(LogPhysics,
+			Warning,
+			"Scene '{}': RayCastPhysics was given the start ({}, {}, {}), which is too far from the bodies of the game "
+			"to be measured from them, and meets nothing.",
+			Name,
+			Start.x,
+			Start.y,
+			Start.z);
+		return false;
+	}
 	const std::optional<FPhysicsWorld::FRayHit> Hit =
 		PhysicsWorld->RayCast(Start, FVector3f(DirectionInDouble / Length), MaxDistance);
 	if (!Hit.has_value() || Hit->Entity == nullptr)

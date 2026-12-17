@@ -212,10 +212,13 @@ namespace
 	constexpr std::string_view ChangedWords =
 		" changed after its body was made, and the body stays as it was made for the rest of the game";
 
-	/** The words of the warning about a body whose entity is not at a finite place or has a rotation of no length. */
+	/**
+	 * The words of the warning about a body whose entity is not at a finite place, in the world or measured from the
+	 * physics origin, or has a rotation of no length.
+	 */
 	const std::string UnplacedWords =
-		"its entity is not at a finite place in the world, or is turned by a rotation without a length, and no body is "
-		"made, moved or steered for it until it is placed";
+		"its entity is not at a place that is finite in the world and measured from the physics origin, or is turned "
+		"by a rotation without a length, and no body is made, moved or steered for it until it is placed";
 }
 
 TEST_SUITE("WScene physics")
@@ -423,6 +426,28 @@ TEST_SUITE("WScene physics")
 		CHECK(FindCalls({"MoveBody", "SetKinematicTarget"}) == FCalls{"SetKinematicTarget 2 (1, 0, 0) (1, 0, 0, 0)"});
 		// The physics still places the dynamic body, and so puts its entity back where the body is.
 		CHECK(Crate->GetWorldLocation() == FVector(1.0, 0.0, 0.0));
+		CHECK(GetPhysicsWarnings(Test.Capture) ==
+			FCalls{MakeWarning(*CrateBody, UnplacedWords), MakeWarning(*LiftBody, UnplacedWords)});
+	}
+
+	TEST_CASE("A body moved too far from the physics origin to be measured from it is neither moved nor steered there")
+	{
+		const FPhysicsTest Test;
+		AddRigidBody(*CreateEntityAt(*Test.Scene.Get(), "Anchor", FVector(-1.0e308, 0.0, 0.0)), EBodyMotion::Static);
+		WEntity* const Crate = CreateEntityAt(*Test.Scene.Get(), "Crate", FVector(-1.0e308, 1.0, 0.0));
+		const WRigidBodyComponent* const CrateBody = AddRigidBody(*Crate, EBodyMotion::Dynamic);
+		WEntity* const Lift = CreateEntityAt(*Test.Scene.Get(), "Lift", FVector(-1.0e308, 2.0, 0.0));
+		const WRigidBodyComponent* const LiftBody = AddRigidBody(*Lift, EBodyMotion::Kinematic);
+
+		Test.BeginPlay();
+		Test.StepFrames(1);
+		// Finite places, which measured from the origin at -1e308 metres are further than double precision holds.
+		PutAt(*Crate, FVector(1.0e308, 1.0, 0.0));
+		PutAt(*Lift, FVector(1.0e308, 2.0, 0.0));
+		Test.StepFrames(2);
+
+		CHECK(FindCalls({"MoveBody", "SetKinematicTarget"}) == FCalls{"SetKinematicTarget 3 (0, 2, 0) (1, 0, 0, 0)"});
+		CHECK(Crate->GetWorldLocation() == FVector(-1.0e308, 1.0, 0.0));
 		CHECK(GetPhysicsWarnings(Test.Capture) ==
 			FCalls{MakeWarning(*CrateBody, UnplacedWords), MakeWarning(*LiftBody, UnplacedWords)});
 	}
@@ -881,6 +906,23 @@ TEST_SUITE("WScene physics")
 		CHECK(FindCalls({"AddBody"}) == FCalls{"AddBody 1"});
 		CHECK(GetMadeBody(1).Location == FVector(0.0));
 		CHECK(GetPhysicsWarnings(Test.Capture) == FCalls{MakeWarning(*Body, UnplacedWords)});
+	}
+
+	TEST_CASE("An entity too far from the physics origin to be measured from it gets no body, and is warned about once")
+	{
+		const FPhysicsTest Test;
+		AddRigidBody(*CreateEntityAt(*Test.Scene.Get(), "West", FVector(-1.0e308, 0.0, 0.0)), EBodyMotion::Static);
+		// A finite place, which measured from the origin at -1e308 metres is further than double precision holds.
+		WEntity* const East = CreateEntityAt(*Test.Scene.Get(), "East", FVector(1.0e308, 0.0, 0.0));
+		const WRigidBodyComponent* const EastBody = AddRigidBody(*East, EBodyMotion::Dynamic);
+
+		Test.BeginPlay();
+		Test.StepFrames(2);
+
+		CHECK(FindCalls({"AddBody"}) == FCalls{"AddBody 1"});
+		CHECK(GetMadeBody(1).Location == FVector(0.0));
+		CHECK(East->GetWorldLocation() == FVector(1.0e308, 0.0, 0.0));
+		CHECK(GetPhysicsWarnings(Test.Capture) == FCalls{MakeWarning(*EastBody, UnplacedWords)});
 	}
 
 	TEST_CASE("A push or a velocity that is not finite is refused with a warning, and the body is given nothing")

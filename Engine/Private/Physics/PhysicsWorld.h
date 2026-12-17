@@ -62,7 +62,7 @@ struct FPhysicsContact;
  * does nothing; a collider on an entity without a rigid body does nothing; a collider that makes no shape
  * (WColliderComponent::MakeShape), or that makes a mesh for a dynamic body, is left out of the body; a mass that is
  * not finite and above zero is taken as a kilogram; and no body is made, moved or steered for an entity that is not
- * at a finite place or whose rotation has no length.
+ * at a finite place, or at none that is finite measured from the physics origin, or whose rotation has no length.
  *
  * A physics scene is given every rotation of unit length (IPhysicsScene): the world rotation of an entity below a
  * parent is of unit length already, but that of an entity at the root is what it was given, which a script that turns
@@ -115,10 +115,18 @@ public:
 	void RemoveBody(const WRigidBodyComponent& RigidBody);
 
 	/**
+	 * Returns true if a place in the world, finite, is finite also measured from the physics origin, as every place
+	 * that the physics scene is given has to be, or if the game has made no body yet. Two finite places can be further
+	 * apart than double precision holds, as 1e308 metres is from -1e308.
+	 */
+	bool CanMeasure(const FVector& Place) const;
+
+	/**
 	 * Returns where a ray first meets a body, as the physics scene says, or nothing in a game without a backend or
 	 * before the game has made a body.
 	 *
-	 * @param Start Where the ray begins, in the world, finite.
+	 * @param Start Where the ray begins, in the world, finite, and finite measured from the physics origin
+	 * (CanMeasure): a fatal error otherwise.
 	 * @param Direction Which way the ray goes, of unit length.
 	 * @param MaxDistance How far along the ray to look, finite and above zero.
 	 */
@@ -255,7 +263,7 @@ private:
 	void MakeBodies(const std::vector<WRigidBodyComponent*>& RigidBodies);
 
 	/**
-	 * Makes the body of a rigid body, unless its entity is not placed (FindPlacedRotation). A number that the physics
+	 * Makes the body of a rigid body, unless its entity is not placed (FindPlacement). A number that the physics
 	 * scene gave a body of the game before, also one that has been taken out since, is a fatal error: the scene broke
 	 * its contract.
 	 */
@@ -323,12 +331,24 @@ private:
 	 */
 	static FBodyInputs ReadInputs(const WRigidBodyComponent& RigidBody, const FVector3f& Scale);
 
+	/** Where a body is put in the physics scene (FindPlacement). */
+	struct FPlacement
+	{
+		/** The place of the entity, measured from the physics origin. */
+		FVector Location = FVector(0.0);
+
+		/** The rotation of the entity, of unit length. */
+		FQuat Rotation = FQuat(1.0f, 0.0f, 0.0f, 0.0f);
+	};
+
 	/**
-	 * Returns the rotation that a world transform of the entity of a rigid body gives its body, made of unit length,
-	 * if the transform is at a finite place and its rotation has a length that can be made one, that is, it is
-	 * finite and not zero. Otherwise returns nothing, and warns once in a game for the rigid body.
+	 * Returns where a world transform of the entity of a rigid body puts its body in the physics scene: its place
+	 * measured from the physics origin, if that is finite, and its rotation made of unit length, if it has a length
+	 * that can be made one, that is, it is finite and not zero. Before the game has made a body, the place is measured
+	 * from where the origin would be put for this one. Otherwise returns nothing, and warns once in a game for the
+	 * rigid body.
 	 */
-	std::optional<FQuat> FindPlacedRotation(const WRigidBodyComponent& RigidBody, const FTransform& World);
+	std::optional<FPlacement> FindPlacement(const WRigidBodyComponent& RigidBody, const FTransform& World);
 
 	/** Logs a warning about a component to LogPhysics, after DescribeComponent's words for it. */
 	static void Warn(const WComponent& Component, std::string_view Text);
@@ -363,7 +383,7 @@ private:
 	/** The colliders that were warned about as on an entity without a rigid body. */
 	std::unordered_set<int64> LoneColliders;
 
-	/** The rigid bodies that were warned about as on an entity that is not placed (FindPlacedRotation). */
+	/** The rigid bodies that were warned about as on an entity that is not placed (FindPlacement). */
 	std::unordered_set<int64> UnplacedRigidBodies;
 
 	/** True once a game without a backend has warned that its rigid bodies do not move. */

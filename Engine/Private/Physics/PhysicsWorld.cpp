@@ -39,6 +39,15 @@ namespace
 	}
 
 	/**
+	 * Returns the whole metres nearest to a place: the physics origin that a body there puts, a number that a person
+	 * reads at a glance and from which every location measured keeps the bits that it had.
+	 */
+	FVector RoundToMetres(const FVector& Place)
+	{
+		return FVector(std::round(Place.x), std::round(Place.y), std::round(Place.z));
+	}
+
+	/**
 	 * How far the length of a rotation may be from 1 for it to be given to a physics scene exactly as it is: further
 	 * than rounding takes a rotation of unit length in single precision, some 1e-7, so that a rotation that the engine
 	 * made of unit length reaches the scene to the bit, and far nearer than a plugin may take for a mistake (D-125).
@@ -146,9 +155,19 @@ void FPhysicsWorld::RemoveBody(const WRigidBodyComponent& RigidBody)
 	Bodies.erase(Found);
 }
 
+bool FPhysicsWorld::CanMeasure(const FVector& Place) const
+{
+	return !Origin.has_value() || IsFinite(Place - *Origin);
+}
+
 std::optional<FPhysicsWorld::FRayHit> FPhysicsWorld::RayCast(
 	const FVector& Start, const FVector3f& Direction, double MaxDistance) const
 {
+	WW_CHECKF(CanMeasure(Start),
+		"A ray cannot be cast from ({}, {}, {}), which cannot be measured from the physics origin",
+		Start.x,
+		Start.y,
+		Start.z);
 	// Without an origin the game has made no body, and there is nothing to meet.
 	if (PhysicsScene == nullptr || !Origin.has_value())
 	{
@@ -242,16 +261,14 @@ void FPhysicsWorld::MakeBody(const WRigidBodyComponent& RigidBody)
 {
 	const WEntity* const Entity = RigidBody.GetOwner();
 	const FTransform World = Entity->GetWorldTransform();
-	const std::optional<FQuat> Rotation = FindPlacedRotation(RigidBody, World);
-	if (!Rotation.has_value())
+	const std::optional<FPlacement> Placement = FindPlacement(RigidBody, World);
+	if (!Placement.has_value())
 	{
 		return;
 	}
 	if (!Origin.has_value())
 	{
-		// Whole metres, so that the origin is a number that a person reads at a glance and that every location measured
-		// from it keeps the bits that it had.
-		Origin = FVector(std::round(World.Location.x), std::round(World.Location.y), std::round(World.Location.z));
+		Origin = RoundToMetres(World.Location);
 	}
 
 	float Mass = RigidBody.Mass;
@@ -289,8 +306,8 @@ void FPhysicsWorld::MakeBody(const WRigidBodyComponent& RigidBody)
 
 	FPhysicsBodyDescription Description;
 	Description.Motion = RigidBody.Motion;
-	Description.Location = World.Location - *Origin;
-	Description.Rotation = *Rotation;
+	Description.Location = Placement->Location;
+	Description.Rotation = Placement->Rotation;
 	Description.MassProperties = FPhysicsMassProperties::Compute(Mass, Shapes);
 	Description.Shapes = std::move(Shapes);
 
@@ -366,10 +383,10 @@ void FPhysicsWorld::MoveMovedBodies(const std::vector<WRigidBodyComponent*>& Rig
 		{
 			continue;
 		}
-		const std::optional<FQuat> Rotation = FindPlacedRotation(*RigidBody, World);
-		if (Rotation.has_value())
+		const std::optional<FPlacement> Placement = FindPlacement(*RigidBody, World);
+		if (Placement.has_value())
 		{
-			PhysicsScene->MoveBody(Body->Number, World.Location - *Origin, *Rotation);
+			PhysicsScene->MoveBody(Body->Number, Placement->Location, Placement->Rotation);
 		}
 	}
 }
@@ -384,10 +401,10 @@ void FPhysicsWorld::SetKinematicTargets(const std::vector<WRigidBodyComponent*>&
 			continue;
 		}
 		const FTransform World = RigidBody->GetOwner()->GetWorldTransform();
-		const std::optional<FQuat> Rotation = FindPlacedRotation(*RigidBody, World);
-		if (Rotation.has_value())
+		const std::optional<FPlacement> Placement = FindPlacement(*RigidBody, World);
+		if (Placement.has_value())
 		{
-			PhysicsScene->SetKinematicTarget(Body->Number, World.Location - *Origin, *Rotation);
+			PhysicsScene->SetKinematicTarget(Body->Number, Placement->Location, Placement->Rotation);
 		}
 	}
 }
@@ -648,21 +665,25 @@ FPhysicsWorld::FBodyInputs FPhysicsWorld::ReadInputs(const WRigidBodyComponent& 
 	return Inputs;
 }
 
-std::optional<FQuat> FPhysicsWorld::FindPlacedRotation(const WRigidBodyComponent& RigidBody, const FTransform& World)
+std::optional<FPhysicsWorld::FPlacement> FPhysicsWorld::FindPlacement(
+	const WRigidBodyComponent& RigidBody, const FTransform& World)
 {
-	if (IsFinite(World.Location))
+	// A place that is not finite stays so measured from the origin. One that is finite can still be further from the
+	// origin than double precision holds, and is then as unplaced.
+	const FVector Location = World.Location - (Origin.has_value() ? *Origin : RoundToMetres(World.Location));
+	if (IsFinite(Location))
 	{
 		const std::optional<FQuat> Rotation = MakeUnitRotation(World.Rotation);
 		if (Rotation.has_value())
 		{
-			return Rotation;
+			return FPlacement{Location, *Rotation};
 		}
 	}
 	if (UnplacedRigidBodies.insert(RigidBody.GetId()).second)
 	{
 		Warn(RigidBody,
-			"its entity is not at a finite place in the world, or is turned by a rotation without a length, and no "
-			"body is made, moved or steered for it until it is placed");
+			"its entity is not at a place that is finite in the world and measured from the physics origin, or is "
+			"turned by a rotation without a length, and no body is made, moved or steered for it until it is placed");
 	}
 	return std::nullopt;
 }

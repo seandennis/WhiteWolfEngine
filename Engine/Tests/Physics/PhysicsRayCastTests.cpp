@@ -137,6 +137,26 @@ namespace
 
 TEST_SUITE("WScene RayCastPhysics")
 {
+	TEST_CASE("A start too far from the physics origin to be measured from it meets nothing, and is warned about")
+	{
+		const FRayCastTest Test;
+		CreateBody(*Test.Scene.Get(), "West", FVector(-1.0e308, 0.0, 0.0), EBodyMotion::Static);
+		Test.BeginPlay();
+		Test.Scene->StepFrame();
+		FTestPhysicsRecord& Physics = FTestPhysicsRecord::Get();
+		Physics.RayHit = MakeRayHit(1, FVector(0.0), FVector3f(1.0f, 0.0f, 0.0f), 1.0);
+		Physics.Calls.clear();
+
+		// A finite start, which measured from the origin at -1e308 metres is further than double precision holds.
+		const FRayCastResult Result = Test.Cast(FVector(1.0e308, 0.0, 0.0), FVector3f(-1.0f, 0.0f, 0.0f), 5.0);
+
+		Test.CheckMissed(Result);
+		CHECK(Physics.FindCalls({"RayCast"}).empty());
+		CHECK(GetPhysicsWarnings(Test.Capture) ==
+			std::vector<std::string>{"Scene 'Level': RayCastPhysics was given the start (1e+308, 0, 0), which is too "
+									 "far from the bodies of the game to be measured from them, and meets nothing."});
+	}
+
 	TEST_CASE("RayCastPhysics gives the entity, the place in the world and the normal of what the backend's ray met")
 	{
 		const FRayCastTest Test;
