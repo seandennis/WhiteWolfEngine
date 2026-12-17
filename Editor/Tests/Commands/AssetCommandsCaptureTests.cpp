@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
@@ -457,7 +458,8 @@ TEST_SUITE("Asset commands capture")
 			{
 				CAPTURE(X);
 				CAPTURE(Y);
-				const bool bIsOnLine = std::ranges::find(Rows[X], Y) != Rows[X].end();
+				const std::vector<int32>& Column = Rows[static_cast<std::size_t>(X)];
+				const bool bIsOnLine = std::ranges::find(Column, Y) != Column.end();
 				CHECK(Picture.GetPixel(X, Y) == (bIsOnLine ? Line : Ground));
 			}
 		}

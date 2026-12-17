@@ -242,7 +242,7 @@ private:
 	{
 		for (int32 Bit = BitCount - 1; Bit >= 0; --Bit)
 		{
-			PendingByte = static_cast<uint8>((PendingByte << 1) | ((Value >> Bit) & 1));
+			PendingByte = static_cast<uint8>((static_cast<uint64>(PendingByte) << 1) | ((Value >> Bit) & 1));
 			++PendingBitCount;
 			if (PendingBitCount == 8)
 			{

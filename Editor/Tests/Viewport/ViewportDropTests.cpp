@@ -79,13 +79,6 @@ namespace
 		return Environment;
 	}
 
-	void CheckNear(const FVector& Actual, const FVector& Expected)
-	{
-		CHECK(Actual.x == doctest::Approx(Expected.x));
-		CHECK(Actual.y == doctest::Approx(Expected.y));
-		CHECK(Actual.z == doctest::Approx(Expected.z));
-	}
-
 	void CheckNear(const FVector3f& Actual, const FVector3f& Expected)
 	{
 		CHECK(Actual.x == doctest::Approx(Expected.x));
