@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Assets/AssetManager.h"
+#include "Audio/TestSoundFiles.h"
 #include "Core/FileHelper.h"
 #include "Logging/LogMessage.h"
 #include "Logging/LogVerbosity.h"
@@ -20,6 +21,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 /**
  * A content directory for one test: a temporary directory that asset paths are relative to while this object is
@@ -76,7 +78,7 @@ public:
 		WriteText(File, FTestGltf().BuildWithEmbeddedBuffer(MakeTestSquareBuffer()));
 	}
 
-	/** Writes a file of the given text into the directory. */
+	/** Writes a file of the given text, or of any bytes, into the directory. */
 	void WriteText(const std::string& File, const std::string& Text) const
 	{
 		WriteTestGltfFile(GetPath() / FFileHelper::PathFromUtf8(File), Text);
@@ -90,6 +92,20 @@ public:
 	void WriteMaterial(const std::string& File, const std::string& Properties = "{}") const
 	{
 		WriteText(File, R"({"Format": "WhiteWolfMaterial", "Version": 1, "Properties": )" + Properties + "}");
+	}
+
+	/** Writes a WAV file of 16-bit samples into the directory, the channels of a frame one after the other. */
+	void WriteSound(
+		const std::string& File, int32 ChannelCount, int32 SampleRate, const std::vector<int16>& Samples) const
+	{
+		WriteText(File, MakeTestWav16(ChannelCount, SampleRate, Samples));
+	}
+
+	/** Writes a FLAC file of 16-bit samples into the directory, the channels of a frame one after the other. */
+	void WriteFlacSound(
+		const std::string& File, int32 ChannelCount, int32 SampleRate, const std::vector<int16>& Samples) const
+	{
+		WriteText(File, MakeTestFlac(ChannelCount, SampleRate, Samples));
 	}
 
 private:

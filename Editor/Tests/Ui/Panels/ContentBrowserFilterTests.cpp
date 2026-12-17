@@ -192,12 +192,14 @@ TEST_SUITE("FContentBrowserPanel filters")
 	{
 		FContentBrowserTest Test;
 		Test.WriteOneOfEach();
+		Test.WriteSound("Sounds/Click.wav", 1, 48000, {100, -100});
 		Test.Refresh();
 		const std::vector<FKindLine> Lines = {
 			{"Models", "ContentBrowser/Tile/Models/Crate.gltf"},
 			{"Pictures", "ContentBrowser/Tile/Textures/Wood.png"},
 			{"Environments", "ContentBrowser/Tile/Sky.hdr"},
 			{"Materials", "ContentBrowser/Tile/Brick.wwmaterial"},
+			{"Sounds", "ContentBrowser/Tile/Sounds/Click.wav"},
 			{"Scenes", "ContentBrowser/Tile/Level.wwscene"},
 		};
 

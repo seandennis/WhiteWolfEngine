@@ -18,15 +18,15 @@ struct FUiFrame;
 
 /**
  * The editors of single assets, each a tab of the main window: what a double click on the tile of a picture, an
- * environment, a material or a mesh in a view of the content opens (FUiRequests::AssetToOpen).
+ * environment, a material, a sound or a mesh in a view of the content opens (FUiRequests::AssetToOpen).
  *
  * A tab shows the picture of its asset (FAssetPictures), as large as the tab has room for up to a size, and beside or
  * below it the values that are saved with the asset, as the rows that the Details panel shows of a component
  * (FPropertyEditor). The values of a material that is a file of its own can be changed there, each change a step of
  * the history (Asset.SetProperty), and saved with the tab's button (Asset.Save), which writes the file where changes
  * are not saved or the file is gone and can be pressed whenever no game plays; those of an asset that is part of a
- * model are shown and cannot be changed, and a picture, an environment and a mesh have none. While a game plays,
- * nothing is changed or saved.
+ * model are shown and cannot be changed, and a picture, an environment, a sound and a mesh have none. A sound's
+ * picture is its waveform (D-128). While a game plays, nothing is changed or saved.
  *
  * A new tab is docked where the viewport is, in front of it, and is then the user's to put anywhere a panel can go.
  * An asset has one tab: asked for again, it comes in front. The tab's file stays loaded while the tab is open

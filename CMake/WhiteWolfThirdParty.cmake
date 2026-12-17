@@ -137,6 +137,38 @@ add_library(cgltf STATIC "${cgltf_implementation}")
 target_include_directories(cgltf SYSTEM PUBLIC "${cgltf_SOURCE_DIR}")
 set_target_properties(cgltf PROPERTIES POSITION_INDEPENDENT_CODE ON FOLDER "ThirdParty")
 
+# miniaudio: decodes WAV and FLAC files into the samples of sounds (Unlicense or MIT-0, at the user's choice).
+# Release 0.11.26.
+# A single-header library, built as a library of its own like stb above. Its own CMakeLists.txt is not used: its
+# options are global cache variables, and it looks for libraries of other formats with pkg-config. SOURCE_SUBDIR names
+# a directory that the library does not have, which makes FetchContent download it and add nothing to the build.
+# The definitions leave out what the engine does not use: writing files, MP3, the library's own loading of files and
+# its generators of tones and noise. They change the size of the library's structures, so they are public: every
+# source that includes miniaudio.h must see them, or it and the library would disagree about where a member is.
+# On Windows the library loads what it needs while it runs. Elsewhere it needs threads, the loading of libraries and
+# the mathematical functions, which its own CMakeLists.txt would have linked.
+FetchContent_Declare(miniaudio
+    GIT_REPOSITORY https://github.com/mackron/miniaudio.git
+    GIT_TAG 877ea4a7c2601c7b0f2a44e83dfac42e6470fea6
+    SOURCE_SUBDIR WhiteWolfDownloadOnly
+    SYSTEM)
+FetchContent_MakeAvailable(miniaudio)
+
+set(miniaudio_implementation "${CMAKE_BINARY_DIR}/ThirdParty/MiniaudioImplementation.cpp")
+file(CONFIGURE OUTPUT "${miniaudio_implementation}" CONTENT
+"// Written by CMake/WhiteWolfThirdParty.cmake.
+#define MINIAUDIO_IMPLEMENTATION
+#include <miniaudio.h>
+" @ONLY)
+add_library(miniaudio STATIC "${miniaudio_implementation}")
+target_include_directories(miniaudio SYSTEM PUBLIC "${miniaudio_SOURCE_DIR}")
+target_compile_definitions(miniaudio PUBLIC MA_NO_ENCODING MA_NO_MP3 MA_NO_RESOURCE_MANAGER MA_NO_GENERATION)
+if(NOT WIN32)
+    find_package(Threads REQUIRED)
+    target_link_libraries(miniaudio PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)
+endif()
+set_target_properties(miniaudio PROPERTIES POSITION_INDEPENDENT_CODE ON FOLDER "ThirdParty")
+
 # Dear ImGui: lays out the editor's user interface (MIT). Release v1.93.0-docking, from the
 # library's docking branch, which has the dockable windows the editor is made of.
 # The library comes without a build script. Its sources are compiled here as a library of its own,

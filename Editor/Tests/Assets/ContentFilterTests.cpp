@@ -61,6 +61,7 @@ TEST_SUITE("FContentFilter")
 				 EContentKind::Picture,
 				 EContentKind::Environment,
 				 EContentKind::Material,
+				 EContentKind::Sound,
 				 EContentKind::Scene})
 		{
 			CHECK_FALSE(Filter.HasKind(Kind));

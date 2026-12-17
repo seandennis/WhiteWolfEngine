@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Assets/AssetManager.h"
+#include "Audio/Sound.h"
 #include "Json/JsonReader.h"
 #include "Json/JsonValue.h"
 #include "Json/JsonWriter.h"
@@ -138,6 +139,17 @@ public:
 
 	WPROPERTY(Category = "Links")
 	std::vector<std::string> Tags;
+};
+
+/** A component that refers to a sound, for the tests of the list that a sound is chosen from. */
+WCLASS()
+class WEditorTestSpeakerComponent : public WComponent
+{
+	WW_DECLARE_CLASS(WEditorTestSpeakerComponent, WComponent)
+
+public:
+	WPROPERTY()
+	TObjectPtr<WSound> Sound;
 };
 
 /** A component class that cannot be created. */

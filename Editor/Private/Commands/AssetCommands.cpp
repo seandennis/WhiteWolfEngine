@@ -88,7 +88,7 @@ namespace
 		{
 			return false;
 		}
-		// A file that is one asset, a picture, an environment or a material, is read now, to see that it can be.
+		// A file that is one asset, as a picture, a material or a sound is, is read now, to see that it can be.
 		if (FAssetManager::IsOneAsset(File) && FAssetManager::Load(File, OutError) == nullptr)
 		{
 			return false;
@@ -247,7 +247,8 @@ namespace
 		{
 			return FCommandResult::Failure(std::format(
 				"'{}' is not a kind of file that can be imported: a model is a .gltf or .glb file, a picture "
-				"a .png, .jpg or .jpeg file, an environment a .hdr file, and a material a .wwmaterial file.",
+				"a .png, .jpg or .jpeg file, an environment a .hdr file, a material a .wwmaterial file, and a sound "
+				"a .wav or .flac file.",
 				SourceText));
 		}
 
@@ -815,6 +816,12 @@ namespace
 			OutError = DescribeMaterialNotPlaced(AssetPath);
 			return std::nullopt;
 		}
+		if (FileKind == EContentKind::Sound)
+		{
+			OutError = std::format(
+				"\"{}\" is a sound, which is not placed: it is heard, and there is nothing of it to see.", AssetPath);
+			return std::nullopt;
+		}
 		if (Path.Key.empty() && FileKind == EContentKind::Model)
 		{
 			return FPlaceable{EContentKind::Model, nullptr};
@@ -1019,12 +1026,12 @@ void FAssetCommands::Register(FCommandRegistry& Registry)
 {
 	Registry.Register(
 		{"Asset.Import",
-			"Copies a model (.gltf, .glb), a picture (.png, .jpg, .jpeg), an environment (.hdr) or a material "
-			"(.wwmaterial) into the content directory of the project, with the files a .gltf file keeps its data "
-			"in, and loads it. Replaces no file of the project: a file that a .gltf file keeps its data in and that "
-			"the project has already, byte for byte, is shared with it. Returns the file's name in the project, the "
-			"path and class of every asset in it, and what was left out, such as a texture of a material that the "
-			"project does not have.",
+			"Copies a model (.gltf, .glb), a picture (.png, .jpg, .jpeg), an environment (.hdr), a material "
+			"(.wwmaterial) or a sound (.wav, .flac) into the content directory of the project, with the files a "
+			".gltf file keeps its data in, and loads it. Replaces no file of the project: a file that a .gltf file "
+			"keeps its data in and that the project has already, byte for byte, is shared with it. Returns the file's "
+			"name in the project, the path and class of every asset in it, and what was left out, such as a texture "
+			"of a material that the project does not have.",
 			{FCommandParameter::Required(
 				 "Source", ECommandArgumentType::String, "The file to import, anywhere on this machine."),
 				FCommandParameter::Optional("Folder",
@@ -1036,8 +1043,8 @@ void FAssetCommands::Register(FCommandRegistry& Registry)
 
 	Registry.Register(
 		{"Asset.List",
-			"Returns the asset files of the project, every model, picture, environment and material in its content "
-			"directory, and the files of assets that the engine has built in, such as \"Engine/Shapes\" with a "
+			"Returns the asset files of the project, every model, picture, environment, material and sound in its "
+			"content directory, and the files of assets that the engine has built in, such as \"Engine/Shapes\" with a "
 			"cube, a sphere and a plane. By name, in the order of the names. A file whose name no text can hold is "
 			"left out, and a warning in the log says where it is. Without a project, the built-in ones alone.",
 			{},
@@ -1148,7 +1155,8 @@ void FAssetCommands::Register(FCommandRegistry& Registry)
 			"Object.SetProperty gives that one the environment instead. The entity's origin goes to Location. With "
 			"Normal as well, the entity rests on the surface there instead: it is moved along Normal until the box of "
 			"what it shows touches the surface at Location, with the middle of the box over Location, as a thing put "
-			"down on a floor, against a wall or below a ceiling is. Pictures, materials and scenes are not placed.",
+			"down on a floor, against a wall or below a ceiling is. Pictures, materials, sounds and scenes are not "
+			"placed.",
 			{FCommandParameter::Required("Asset",
 				 ECommandArgumentType::String,
 				 "The asset's path, as Asset.List and Asset.Describe give it: \"Models/Crate.glb\" for a whole model, "
@@ -1174,24 +1182,25 @@ void FAssetCommands::Register(FCommandRegistry& Registry)
 		{"Asset.Capture",
 			"Draws a picture of an asset and returns it as a PNG image, or writes it to Path instead. A picture or an "
 			"environment is shown from its own pixels, flat and with its proportions, made smaller if it is larger "
-			"than "
-			"Size, and an environment with as much of its light as a display shows. A material is shown on a ball, a "
-			"mesh in grey and a whole model as Asset.Place would place it, each lit on a stage of its own and seen "
-			"from "
-			"in front, to the side and above. It shows an asset without putting it into the scene, changes nothing, "
+			"than Size, and an environment with as much of its light as a display shows. A material is shown on a "
+			"ball, a mesh in grey and a whole model as Asset.Place would place it, each lit on a stage of its own and "
+			"seen from in front, to the side and above. A sound is shown as its waveform, Size wide and half as "
+			"high: in each column a line from the lowest to the highest of the samples of the time that the column "
+			"stands for, of all its channels, with 1 at the top edge and -1 at the bottom, so that silence is a "
+			"line across the middle. It shows an asset without putting it into the scene, changes nothing, "
 			"and works while a game plays. Returns the asset and the size of the picture. A material, a mesh or a "
 			"model needs Vulkan 1.3, on a graphics card or in software; the first such picture opens it, which takes a "
 			"moment.",
 			{FCommandParameter::Required("Asset",
 				 ECommandArgumentType::String,
 				 "The asset's path, as Asset.Describe returns it, or the file of a whole model: \"Models/Crate.glb\", "
-				 "\"Models/Crate.glb#Materials/0\", \"Materials/Brick.wwmaterial\", \"Textures/Wood.png\" or "
-				 "\"Engine/Shapes#Cube\"."),
+				 "\"Models/Crate.glb#Materials/0\", \"Materials/Brick.wwmaterial\", \"Textures/Wood.png\", "
+				 "\"Sounds/Click.wav\" or \"Engine/Shapes#Cube\"."),
 				FCommandParameter::Optional("Size",
 					ECommandArgumentType::Integer,
 					"How large the picture is at most either way, in pixels, from 1 to 1024. 256 if left out. A "
 					"material, a mesh and a model are drawn this size, square; a picture and an environment keep their "
-					"proportions and are never enlarged."),
+					"proportions and are never enlarged; a sound is this wide and half as high."),
 				FCommandParameter::Optional(
 					"Path", ECommandArgumentType::String, std::string(FCommandPicture::PathDescription))},
 			ECommandEffect::LeavesScene},

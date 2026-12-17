@@ -27,6 +27,7 @@
 #include <ostream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // The tiles of the Content Browser as what is dragged: with the mouse, through FEditorUi. What letting go of one on
 // the viewport does is for the tests of the viewport (ViewportPanelDropTests.cpp); these are about what is dragged,
@@ -160,6 +161,29 @@ TEST_SUITE("FContentBrowserPanel drags")
 
 		CHECK(Test.Editor.GetScene().GetRootEntities().empty());
 		CHECK_FALSE(Test.Editor.GetHistory().CanUndo());
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A sound dragged over the viewport says in yellow why nothing would be done, and letting go does nothing")
+	{
+		FContentBrowserTest Test;
+		Test.WriteSound("Click.wav", 1, 48000, {100, -100});
+		Test.Refresh();
+		LookFromFront(Test.Editor);
+		AddShape(Test, "Box", FAssetManager::CubeShape, FVector(0.0));
+		Test.DrawFrame();
+		const std::vector<std::string> Steps = Test.Editor.GetHistory().GetUndoStepNames();
+
+		Test.HoldDragBetween(
+			Test.RequireItem("ContentBrowser/Tile/Click.wav").GetCenter(), Test.RequireItem("Viewport").GetCenter());
+		Test.DrawFrame();
+
+		CHECK_FALSE(Test.HasItem("ContentBrowser/Drag/Drop"));
+		CHECK(CountPixels(Test, "ContentBrowser/Drag/Refused", IsYellow) > 20);
+		Test.ReleaseMouseButton();
+		CHECK_FALSE(Test.HasItem("ContentBrowser/Drag"));
+		CHECK(Test.Editor.GetScene().GetRootEntities().size() == 1);
+		CHECK(Test.Editor.GetHistory().GetUndoStepNames() == Steps);
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 

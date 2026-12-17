@@ -82,6 +82,7 @@ namespace
 	constexpr FColor PictureColor(214, 94, 94);
 	constexpr FColor EnvironmentColor(226, 168, 62);
 	constexpr FColor MaterialColor(112, 186, 92);
+	constexpr FColor SoundColor(212, 110, 176);
 	constexpr FColor SceneColor(172, 124, 220);
 }
 
@@ -314,6 +315,8 @@ FColor FUiTheme::GetContentKindColor(const std::optional<EContentKind>& Kind)
 			return EnvironmentColor;
 		case EContentKind::Material:
 			return MaterialColor;
+		case EContentKind::Sound:
+			return SoundColor;
 		case EContentKind::Scene:
 			return SceneColor;
 		default:

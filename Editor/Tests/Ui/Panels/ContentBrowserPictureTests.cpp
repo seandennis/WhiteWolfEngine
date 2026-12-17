@@ -923,6 +923,84 @@ TEST_SUITE("FContentBrowserPanel pictures")
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
+	TEST_CASE("A sound has its waveform as its picture, and a band in a colour that no other kind has")
+	{
+		FContentBrowserTest Test;
+		// Eight tiles: a folder, a model, a material, a scene, a picture, an environment and two sounds; and the mesh
+		// of the model once it is opened.
+		Test.WriteSquare("Models/Crate.gltf");
+		Test.WriteSquare("Crate.gltf");
+		Test.WriteText("Brick.wwmaterial", EmptyMaterialText);
+		Test.WriteText("Level.wwscene", "A scene is not read to be shown");
+		Test.WritePicture("Paint.png");
+		Test.WriteEnvironment("Sky.hdr");
+		Test.WriteLoudSound("Loud.wav");
+		Test.WriteSound("Silence.wav", 2, 48000, std::vector<int16>(2000, 0));
+		Test.Refresh();
+		DrawUntilPicturesAreDrawn(Test);
+		const std::string Loud = "ContentBrowser/Tile/Loud.wav";
+		const std::string Silence = "ContentBrowser/Tile/Silence.wav";
+		REQUIRE(Test.HasItem(Loud + "/Picture"));
+		REQUIRE(Test.HasItem(Silence + "/Picture"));
+
+		// The loud sound fills its waveform, as wide as the tile and half as high, from the highest to the lowest in
+		// every column; the square is filled above and below it in a colour of its own.
+		const FColor LoudMiddle = ReadPictureMiddle(Test, Loud);
+		CHECK(LoudMiddle.R + LoudMiddle.G + LoudMiddle.B > 600);
+		const FUiRectangle Area = Test.RequireItem(Loud + "/Picture");
+		const FImage Picture = Test.ReadPicture();
+		const int32 Middle = static_cast<int32>(Area.GetCenter().y);
+		const int32 Eighth = static_cast<int32>(Area.GetHeight() / 8.0f);
+		CHECK(Picture.GetPixel(static_cast<int32>(Area.Left) + 2, Middle) == LoudMiddle);
+		CHECK(Picture.GetPixel(static_cast<int32>(Area.Right) - 3, Middle) == LoudMiddle);
+		CHECK(Picture.GetPixel(static_cast<int32>(Area.Left) + 2, static_cast<int32>(Area.Top) + Eighth) != LoudMiddle);
+		CHECK(Picture.GetPixel(static_cast<int32>(Area.Left) + 2, static_cast<int32>(Area.Bottom) - 1 - Eighth) !=
+			LoudMiddle);
+		// Silence is a line across the middle, with the ground of the waveform above and below it.
+		const FUiRectangle SilenceArea = Test.RequireItem(Silence + "/Picture");
+		const int32 SilenceX = static_cast<int32>(SilenceArea.GetCenter().x);
+		const int32 SilenceMiddle = static_cast<int32>(SilenceArea.GetCenter().y);
+		const int32 Sixteenth = static_cast<int32>(SilenceArea.GetHeight() / 16.0f);
+		bool bHasLine = false;
+		for (int32 Y = SilenceMiddle - 1; Y <= SilenceMiddle + 1; ++Y)
+		{
+			bHasLine = bHasLine || Picture.GetPixel(SilenceX, Y) == LoudMiddle;
+		}
+		CHECK(bHasLine);
+		const FColor Ground = Picture.GetPixel(SilenceX, SilenceMiddle - Sixteenth);
+		CHECK(Ground != LoudMiddle);
+		CHECK(Picture.GetPixel(SilenceX, SilenceMiddle + Sixteenth) == Ground);
+
+		// The band along the bottom of the square of each tile, found where it is on the sound's.
+		const FUiRectangle LoudTile = Test.RequireItem(Loud);
+		const auto ReadBand = [&](const FImage& Surface, const std::string& Tile)
+		{
+			const FUiRectangle Rectangle = Test.RequireItem(Tile);
+			return Surface.GetPixel(static_cast<int32>(Rectangle.Left + (Area.GetCenter().x - LoudTile.Left)),
+				static_cast<int32>(Rectangle.Top + (Area.Bottom - LoudTile.Top)) - 2);
+		};
+		const FColor SoundBand = ReadBand(Picture, Loud);
+		CHECK(ReadBand(Picture, Silence) == SoundBand);
+		for (const char* const Other : {"ContentBrowser/Folder/Models",
+				 "ContentBrowser/Tile/Crate.gltf",
+				 "ContentBrowser/Tile/Brick.wwmaterial",
+				 "ContentBrowser/Tile/Level.wwscene",
+				 "ContentBrowser/Tile/Paint.png",
+				 "ContentBrowser/Tile/Sky.hdr"})
+		{
+			CAPTURE(Other);
+			CHECK(ReadBand(Picture, Other) != SoundBand);
+		}
+		CHECK(SoundBand != LoudMiddle);
+
+		Test.DoubleClick("ContentBrowser/Tile/Crate.gltf");
+		DrawUntilPicturesAreDrawn(Test);
+		const std::string Mesh = "ContentBrowser/Tile/Crate.gltf#Meshes/0/Primitives/0";
+		REQUIRE(Test.HasItem(Mesh + "/Picture"));
+		CHECK(ReadBand(Test.ReadPicture(), Mesh) != SoundBand);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
 	TEST_CASE("The shapes that the engine has built in have pictures, also without a project")
 	{
 		FEditorUiTest Test;

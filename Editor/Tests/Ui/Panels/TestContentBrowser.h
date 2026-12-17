@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Audio/TestSoundFiles.h"
 #include "Commands/CommandResult.h"
 #include "Core/FileHelper.h"
 #include "Editor.h"
@@ -27,6 +28,7 @@
 #include <ostream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // What the tests of the Content Browser share: a project in a temporary directory, whose files a test writes as
 // another program would, or has the editor write with its commands.
@@ -87,6 +89,9 @@ struct FContentBrowserTest : FEditorUiTest
 	static constexpr int32 SurfaceWidth = 1280;
 	static constexpr int32 SurfaceHeight = 1000;
 
+	/** How many frames WriteLoudSound writes: more than a picture of it has columns. */
+	static constexpr int32 LoudSoundFrameCount = 4096;
+
 	FContentBrowserTest()
 		: FEditorUiTest(SurfaceWidth, SurfaceHeight)
 	{
@@ -123,6 +128,24 @@ struct FContentBrowserTest : FEditorUiTest
 	void WriteText(const std::string& File, std::string_view Text) const
 	{
 		WriteTestGltfFile(MakeFilePath(File), Text);
+	}
+
+	/** Writes a 16-bit WAV file of the given samples. */
+	void WriteSound(
+		const std::string& File, int32 ChannelCount, int32 SampleRate, const std::vector<int16>& Samples) const
+	{
+		WriteText(File, MakeTestWav16(ChannelCount, SampleRate, Samples));
+	}
+
+	/** Writes a sound of one channel as loud as a sound is, from the highest sample to the lowest in every frame. */
+	void WriteLoudSound(const std::string& File) const
+	{
+		std::vector<int16> Samples;
+		for (int32 Frame = 0; Frame < LoudSoundFrameCount; ++Frame)
+		{
+			Samples.push_back(Frame % 2 == 0 ? int16{32767} : int16{-32768});
+		}
+		WriteSound(File, 1, 48000, Samples);
 	}
 
 	/** Writes a file of every kind, files that are no assets, and folders, one of them with nothing in it. */

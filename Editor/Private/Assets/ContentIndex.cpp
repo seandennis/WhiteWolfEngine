@@ -2,6 +2,7 @@
 
 #include "Assets/AssetManager.h"
 #include "Assets/AssetPath.h"
+#include "Audio/Sound.h"
 #include "Core/FileHelper.h"
 #include "Editor.h"
 #include "Logging/Log.h"
@@ -139,6 +140,10 @@ std::optional<EContentKind> FContentIndex::FindKindOfFile(std::string_view File)
 	if (FAssetManager::CanHoldAssetsOfClass(File, *WEnvironmentMap::StaticClass()))
 	{
 		return EContentKind::Environment;
+	}
+	if (FAssetManager::CanHoldAssetsOfClass(File, *WSound::StaticClass()))
+	{
+		return EContentKind::Sound;
 	}
 	const bool bIsPicture =
 		FAssetManager::IsOneAsset(File) && FAssetManager::CanHoldAssetsOfClass(File, *WTexture::StaticClass());

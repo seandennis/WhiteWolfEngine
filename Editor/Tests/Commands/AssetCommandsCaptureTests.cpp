@@ -29,6 +29,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -397,6 +398,123 @@ TEST_SUITE("Asset commands capture")
 		CHECK((FAssetManager::FindLoaded("Sky.hdr") != nullptr) == bIsLoaded);
 		CHECK((FAssetManager::FindLoaded("Small.hdr") != nullptr) == bIsLoaded);
 	}
+
+	TEST_CASE("A sound is shown as its waveform: in each column a line from the lowest to the highest of its samples")
+	{
+		FAssetCommandTest Test;
+		// Two frames for each of the eight columns of a picture of 8 by 4 pixels, of two channels, left and right in
+		// turn. Each row of the picture is a quarter of the way from 1 to -1: 32767 is in the top row, 16384 and 8192
+		// in the second, 0 at the top of the third, and -16384 and -32768 in the bottom row.
+		const std::vector<int16> Samples = {0,
+			0,
+			0,
+			0, // Silence: the third row alone.
+			32767,
+			0,
+			0,
+			-32768, // From the highest to the lowest.
+			16384,
+			16384,
+			16384,
+			16384, // The second row alone.
+			0,
+			-16384,
+			0,
+			-16384, // Of the right channel only, below the middle.
+			8192,
+			8192,
+			8192,
+			8192, // The second row too.
+			-16384,
+			0,
+			16384,
+			0, // Of the left channel only, from the second row to the bottom.
+			32767,
+			32767,
+			32767,
+			32767, // The top row alone.
+			-32768,
+			-32768,
+			-32768,
+			-32768}; // The bottom row alone.
+		const std::vector<std::vector<int32>> Rows = {{2}, {0, 1, 2, 3}, {1}, {2, 3}, {1}, {1, 2, 3}, {0}, {3}};
+		REQUIRE(Test.Import(Test.WriteSound("Steps.wav", 2, 48000, Samples)).HasSucceeded());
+		CollectGarbage();
+		REQUIRE(FAssetManager::FindLoaded("Steps.wav") == nullptr);
+
+		const FCommandResult Result = CaptureOrFail(Test, R"({"Asset": "Steps.wav", "Size": 8})");
+
+		CHECK(WriteTestJson(Result.GetValue()) == R"({"Asset":"Steps.wav","Width":8,"Height":4})");
+		const FImage Picture = ReadReturnedPicture(Result);
+		REQUIRE(Picture.GetWidth() == 8);
+		REQUIRE(Picture.GetHeight() == 4);
+		const FColor Ground = Picture.GetPixel(0, 0);
+		const FColor Line = Picture.GetPixel(0, 2);
+		CHECK(GetLightness(Line) > GetLightness(Ground) + 300);
+		for (int32 X = 0; X < Picture.GetWidth(); ++X)
+		{
+			for (int32 Y = 0; Y < Picture.GetHeight(); ++Y)
+			{
+				CAPTURE(X);
+				CAPTURE(Y);
+				const bool bIsOnLine = std::ranges::find(Rows[X], Y) != Rows[X].end();
+				CHECK(Picture.GetPixel(X, Y) == (bIsOnLine ? Line : Ground));
+			}
+		}
+		// The sound was loaded for its picture and is let go of again, and no graphics card was needed.
+		CHECK_FALSE(Test.Editor.GetGraphics().IsOpen());
+		RunRequestedCollection();
+		CHECK(FAssetManager::FindLoaded("Steps.wav") == nullptr);
+	}
+
+	TEST_CASE("A sound of fewer frames than its picture has columns is drawn whole, and silence across the middle")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteSound("Two.wav", 1, 8000, {32767, -32768})).HasSucceeded());
+		REQUIRE(Test.Import(Test.WriteSound("Silence.wav", 1, 8000, std::vector<int16>(1000, 0))).HasSucceeded());
+
+		const FImage Two = CapturePicture(Test, "Two.wav", 8);
+		const FImage EvenSilence = CapturePicture(Test, "Silence.wav", 8);
+		const FImage OddSilence = CapturePicture(Test, "Silence.wav", 7);
+		const FImage Smallest = CapturePicture(Test, "Silence.wav", 1);
+
+		// The first frame is the left half of the picture, in the top row, and the second the right half, at the
+		// bottom.
+		REQUIRE(Two.GetWidth() == 8);
+		REQUIRE(Two.GetHeight() == 4);
+		const FColor Line = Two.GetPixel(0, 0);
+		const FColor Ground = Two.GetPixel(0, 1);
+		CHECK(Line != Ground);
+		for (int32 X = 0; X < 8; ++X)
+		{
+			CAPTURE(X);
+			const int32 Row = X < 4 ? 0 : 3;
+			for (int32 Y = 0; Y < 4; ++Y)
+			{
+				CAPTURE(Y);
+				CHECK(Two.GetPixel(X, Y) == (Y == Row ? Line : Ground));
+			}
+		}
+		// Silence is one row: the middle one of an odd number, and the one below the middle of an even number.
+		REQUIRE(EvenSilence.GetHeight() == 4);
+		REQUIRE(OddSilence.GetWidth() == 7);
+		REQUIRE(OddSilence.GetHeight() == 3);
+		for (const auto& [Picture, MiddleRow] : {std::pair{&EvenSilence, 2}, std::pair{&OddSilence, 1}})
+		{
+			for (int32 Y = 0; Y < Picture->GetHeight(); ++Y)
+			{
+				CAPTURE(Y);
+				for (int32 X = 0; X < Picture->GetWidth(); ++X)
+				{
+					CHECK(Picture->GetPixel(X, Y) == (Y == MiddleRow ? Line : Ground));
+				}
+			}
+		}
+		REQUIRE(Smallest.GetWidth() == 1);
+		REQUIRE(Smallest.GetHeight() == 1);
+		CHECK(Smallest.GetPixel(0, 0) == Line);
+	}
+
 	TEST_CASE("A material is shown on a ball in front of the stage's sky, also with changes that are not saved")
 	{
 		FStageCaptureTest Test;

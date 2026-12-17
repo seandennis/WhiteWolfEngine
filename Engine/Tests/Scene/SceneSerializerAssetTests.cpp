@@ -1,5 +1,7 @@
 #include "Assets/AssetManager.h"
 #include "Assets/TestAssets.h"
+#include "Audio/Sound.h"
+#include "Audio/TestSoundObjects.h"
 #include "Json/JsonValue.h"
 #include "Object/ObjectGlobals.h"
 #include "Rendering/EnvironmentMap.h"
@@ -15,6 +17,7 @@
 
 #include <doctest/doctest.h>
 
+#include <cstddef>
 #include <initializer_list>
 #include <ostream>
 #include <string>
@@ -144,6 +147,50 @@ TEST_SUITE("FSceneSerializer asset references")
 		CHECK(Components[0]->Mesh->HasGeometry());
 		CHECK(FSceneSerializer::SaveToText(*Loaded) == Text);
 		CHECK(CountLoggedProblems(Capture) == 0);
+	}
+
+	TEST_CASE("A reference to a sound is saved as its path and loaded again, and one that cannot be read is a warning")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedContentDirectory Content;
+		Content.WriteSound("Sounds/Click.wav", 1, 48000, {100, -100, 200});
+		Content.WriteText("Sounds/Broken.wav", "Not a sound.");
+		std::string Error;
+		std::string Text;
+		{
+			const FScopedTestScene Scene;
+			WTestSoundComponent* const Component = Scene->CreateEntity("Speaker")->AddComponent<WTestSoundComponent>();
+			Component->Sound = FAssetManager::Load<WSound>("Sounds/Click.wav", Error);
+			REQUIRE(Component->Sound != nullptr);
+
+			Text = FSceneSerializer::SaveToText(*Scene.Get());
+		}
+		const std::string_view SavedReference = "\"Sound\": \"Sounds/Click.wav\"";
+		const std::size_t Reference = Text.find(SavedReference);
+		REQUIRE(Reference != std::string::npos);
+
+		std::vector<std::string> Warnings;
+		const WScene* const Loaded = FSceneSerializer::LoadFromText(Text, Error, &Warnings);
+
+		INFO("Error: ", Error);
+		REQUIRE(Loaded != nullptr);
+		CHECK(Warnings.empty());
+		const std::vector<WTestSoundComponent*> Components = Loaded->GetComponents<WTestSoundComponent>();
+		REQUIRE(Components.size() == 1);
+		REQUIRE(Components[0]->Sound != nullptr);
+		CHECK(Components[0]->Sound->GetAssetPath() == "Sounds/Click.wav");
+		CHECK(Components[0]->Sound->GetFrameCount() == 3);
+
+		std::string Broken = Text;
+		Broken.replace(Reference, SavedReference.size(), "\"Sound\": \"Sounds/Broken.wav\"");
+		const WScene* const LoadedBroken = FSceneSerializer::LoadFromText(Broken, Error, &Warnings);
+
+		REQUIRE(LoadedBroken != nullptr);
+		REQUIRE(Warnings.size() == 1);
+		CHECK(HasWarning(Warnings, "\"Sound\""));
+		CHECK(HasWarning(Warnings,
+			"the sound \"Sounds/Broken.wav\" cannot be read: it is not a WAV file, or its header is damaged"));
+		CHECK(LoadedBroken->GetComponents<WTestSoundComponent>()[0]->Sound == nullptr);
 	}
 
 	TEST_CASE("A scene with asset references is the same text after it has been saved, loaded and saved again")

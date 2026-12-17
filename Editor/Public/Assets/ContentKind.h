@@ -23,6 +23,9 @@ enum class EContentKind : uint8
 	/** A material file, .wwmaterial: one material, or a material of a model. */
 	Material,
 
+	/** A WAV or FLAC file, .wav or .flac: one sound. */
+	Sound,
+
 	/** A scene file, .wwscene: no asset, but what Scene.Open opens. */
 	Scene
 };

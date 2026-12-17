@@ -8,7 +8,7 @@
 
 /**
  * The name of an asset: which file of the content directory it is in and, for a file that holds several assets,
- * which of them it is. Scene files refer to meshes, materials, textures and environments by this name.
+ * which of them it is. Scene files refer to meshes, materials, textures, environments and sounds by this name.
  *
  * As text it is the file, relative to the content directory and with forward slashes, followed by "#" and the key
  * if there is one:
@@ -17,6 +17,7 @@
  *     Textures/WoodNormals.png#Linear          the same kind of file as a data texture
  *     Skies/Evening.hdr                        an environment map
  *     Materials/Brick.wwmaterial               a material that is a file of its own
+ *     Sounds/Click.wav                         a sound, from a WAV or FLAC file
  *     Models/Crate.glb#Meshes/0/Primitives/0   the first part of the first mesh of a glTF file
  *     Models/Crate.glb#Materials/2             its third material
  *

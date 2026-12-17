@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Audio/TestSoundFiles.h"
 #include "Commands/CommandResult.h"
 #include "Core/FileHelper.h"
 #include "Editor.h"
@@ -21,6 +22,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <vector>
 
 /**
  * An editor with a project in a temporary directory, and beside the project a directory of files that are not in
@@ -72,6 +74,13 @@ struct FAssetCommandTest
 		const std::filesystem::path Path = GetSourceDirectory() / FFileHelper::PathFromUtf8(Name);
 		WriteTestGltfFile(Path, Text);
 		return Path;
+	}
+
+	/** Writes a 16-bit WAV file of the given samples into the directory of files to import, and returns where it is. */
+	std::filesystem::path WriteSound(
+		const std::string& Name, int32 ChannelCount, int32 SampleRate, const std::vector<int16>& Samples) const
+	{
+		return WriteText(Name, MakeTestWav16(ChannelCount, SampleRate, Samples));
 	}
 
 	/**

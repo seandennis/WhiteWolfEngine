@@ -185,6 +185,10 @@ FViewportDrop FViewportDrop::Find(const FEditor& Editor,
 	{
 		return MakeRefusal(InPath, "A picture is not placed by itself: a material shows it, as one of its textures.");
 	}
+	if (Kind == EContentKind::Sound)
+	{
+		return MakeRefusal(InPath, "A sound is not placed by itself: it is heard, and there is nothing of it to see.");
+	}
 
 	const FRay Ray = Editor.GetViewportCamera().GetPixelRay(Pixel, PictureSize);
 	const FDropPoint Point = FindDropPoint(Editor, Ray);

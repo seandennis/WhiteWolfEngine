@@ -129,13 +129,14 @@ namespace
 
 	/**
 	 * Returns true if a tile of a kind shows the picture of its asset (FAssetPictures): a picture, an environment, a
-	 * material or a mesh. A model file is not looked into for a picture (D-075), and a scene and a folder have none. A
-	 * double click on a tile of such a kind opens the asset's editor in a tab of its own (FAssetEditors).
+	 * material, a mesh or a sound, whose picture is its waveform (D-128). A model file is not looked into for a picture
+	 * (D-075), and a scene and a folder have none. A double click on a tile of such a kind opens the asset's editor in
+	 * a tab of its own (FAssetEditors).
 	 */
 	bool HasPicture(const std::optional<EContentKind>& Kind)
 	{
 		return Kind == EContentKind::Picture || Kind == EContentKind::Environment || Kind == EContentKind::Material ||
-			Kind == EContentKind::Mesh;
+			Kind == EContentKind::Mesh || Kind == EContentKind::Sound;
 	}
 
 	/** The kinds that the list of kinds to show offers, in their order. */
@@ -144,6 +145,7 @@ namespace
 		EContentKind::Picture,
 		EContentKind::Environment,
 		EContentKind::Material,
+		EContentKind::Sound,
 		EContentKind::Scene};
 
 	/** Returns the word for the things of a kind, as the list of kinds to show says it. */
@@ -161,6 +163,8 @@ namespace
 				return "Environments";
 			case EContentKind::Material:
 				return "Materials";
+			case EContentKind::Sound:
+				return "Sounds";
 			case EContentKind::Scene:
 				return "Scenes";
 			default:
@@ -194,6 +198,8 @@ namespace
 				return "Environment";
 			case EContentKind::Material:
 				return "Material";
+			case EContentKind::Sound:
+				return "Sound";
 			case EContentKind::Scene:
 				return "Scene";
 			default:
@@ -864,7 +870,7 @@ void FContentBrowser::GatherMatchingTiles(FUiFrame& Frame)
 
 FContentBrowser::FTile FContentBrowser::MakeFileTile(const FContentIndex::FFile& File)
 {
-	// Every other file of the content is one asset, a picture, an environment or a material, which has an editor.
+	// Every other file of the content is one asset, as a picture, a material or a sound is, which has an editor.
 	ETileOpening Opening = ETileOpening::AssetEditor;
 	if (File.Kind == EContentKind::Model)
 	{

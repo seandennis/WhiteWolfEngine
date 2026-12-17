@@ -587,7 +587,7 @@ TEST_SUITE("FViewportDrop")
 		CHECK(Drop.Sentence == "Place a Sky Light that lights the scene with it");
 	}
 
-	TEST_CASE("A picture and a scene go nowhere and say why, a scene also where its path is no asset path")
+	TEST_CASE("A picture, a sound and a scene go nowhere and say why, a scene also where its path is no asset path")
 	{
 		FAssetCommandTest Test;
 		LookFromFront(Test.Editor);
@@ -597,6 +597,11 @@ TEST_SUITE("FViewportDrop")
 			FViewportDrop::Find(Test.Editor, EContentKind::Picture, "Wood.png", Middle, PictureSize);
 		CHECK(Picture.Action == EViewportDropAction::None);
 		CHECK(Picture.Sentence == "A picture is not placed by itself: a material shows it, as one of its textures.");
+
+		const FViewportDrop Sound =
+			FViewportDrop::Find(Test.Editor, EContentKind::Sound, "Click.wav", Middle, PictureSize);
+		CHECK(Sound.Action == EViewportDropAction::None);
+		CHECK(Sound.Sentence == "A sound is not placed by itself: it is heard, and there is nothing of it to see.");
 
 		for (const std::string Scene : {"Levels/Arena.wwscene", "Levels/Arena#One#Two.wwscene"})
 		{
@@ -655,6 +660,7 @@ TEST_SUITE("FViewportDrop")
 		REQUIRE(Test.Import(Test.WriteSquare("Square.gltf")).HasSucceeded());
 		REQUIRE(Test.Execute("Asset.CreateMaterial", R"({"Path": "Red.wwmaterial"})").HasSucceeded());
 		REQUIRE(Test.Import(Test.WriteEnvironment("Evening.hdr")).HasSucceeded());
+		REQUIRE(Test.Import(Test.WriteSound("Click.wav", 1, 48000, {1, 2})).HasSucceeded());
 		CollectGarbage();
 		LookFromFront(Test.Editor);
 		AddCube(Test.Editor, "Box", FVector(0.0));
@@ -663,9 +669,11 @@ TEST_SUITE("FViewportDrop")
 		FViewportDrop::Find(Test.Editor, EContentKind::Mesh, "Square.gltf#Meshes/0/Primitives/0", Middle, PictureSize);
 		FViewportDrop::Find(Test.Editor, EContentKind::Material, "Red.wwmaterial", Middle, PictureSize);
 		FViewportDrop::Find(Test.Editor, EContentKind::Environment, "Evening.hdr", Middle, PictureSize);
+		FViewportDrop::Find(Test.Editor, EContentKind::Sound, "Click.wav", Middle, PictureSize);
 
 		CHECK(FAssetManager::FindLoadedPackage("Square.gltf") == nullptr);
 		CHECK(FAssetManager::FindLoadedPackage("Red.wwmaterial") == nullptr);
 		CHECK(FAssetManager::FindLoadedPackage("Evening.hdr") == nullptr);
+		CHECK(FAssetManager::FindLoadedPackage("Click.wav") == nullptr);
 	}
 }

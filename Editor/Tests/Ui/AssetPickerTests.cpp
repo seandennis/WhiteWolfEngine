@@ -1,5 +1,7 @@
 #include "Assets/Asset.h"
 #include "Assets/TestAssets.h"
+#include "Audio/Sound.h"
+#include "Audio/TestSoundFiles.h"
 #include "Core/FileHelper.h"
 #include "Logging/LogMessage.h"
 #include "Math/Color.h"
@@ -31,8 +33,8 @@
 #include <vector>
 
 // The list from which an asset is chosen for a property, used as a person uses it: in the Details panel, with a
-// mouse, through FEditorUi. The editor has a project in a temporary directory, with a picture, an environment and
-// a model in it.
+// mouse, through FEditorUi. The editor has a project in a temporary directory, with a picture, an environment, a
+// model, a material and, for some tests, sounds in it.
 
 namespace
 {
@@ -325,6 +327,42 @@ TEST_SUITE("FAssetPicker")
 		Test.Click(Row(Light, "Environment") + "/Choose");
 		CHECK(Test.HasItem(Row(Light, "Environment") + "/Assets/None"));
 		CHECK_FALSE(Test.HasItem(Row(Light, "Environment") + "/Assets/Materials/Red.wwmaterial"));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A sound file is a line of the list of a sound, which offers nothing else, and of no other list")
+	{
+		FAssetPickerTest Test;
+		Test.WriteOneOfEach();
+		Test.WriteText("Sounds/Click.wav", MakeTestWav16(1, 48000, {100, -100, 200}));
+		Test.WriteText("Sounds/Theme.flac", MakeTestFlac(1, 48000, {100, -100, 200}));
+		const int64 Speaker = Test.AddSelected<WEditorTestSpeakerComponent>();
+		const std::string Sound = Row(Speaker, "Sound");
+
+		Test.Click(Sound + "/Choose");
+		REQUIRE(Test.HasItem(Sound + "/Assets/Sounds/Click.wav"));
+		CHECK(Test.HasItem(Sound + "/Assets/Sounds/Theme.flac"));
+		// It is one asset, and nothing else of the project is a sound.
+		CHECK_FALSE(Test.HasItem(Sound + "/Assets/Sounds/Click.wav#Linear"));
+		CHECK_FALSE(Test.HasItem(Sound + "/Assets/Models/Square.gltf"));
+		CHECK_FALSE(Test.HasItem(Sound + "/Assets/Textures/Wood.png"));
+		CHECK_FALSE(Test.HasItem(Sound + "/Assets/Skies/Noon.hdr"));
+		CHECK_FALSE(Test.HasItem(Sound + "/Assets/Materials/Red.wwmaterial"));
+		CHECK_FALSE(Test.HasItem(Sound + "/Assets/Engine/Shapes"));
+		Test.Click(Sound + "/Assets/Sounds/Click.wav");
+
+		const WSound* const Chosen = Test.Get<WEditorTestSpeakerComponent>(Speaker).Sound.Get();
+		CHECK(GetPath(Chosen) == "Sounds/Click.wav");
+		REQUIRE(Chosen != nullptr);
+		CHECK(Chosen->GetFrameCount() == 3);
+		CHECK(Test.Editor.GetHistory().GetUndoStepNames().front() == "Set Sound");
+
+		// A picture is not offered one.
+		const int64 Gadget = Test.AddSelected<WEditorTestGadgetComponent>();
+		Test.Click(Row(Gadget, "Picture") + "/Choose");
+		CHECK(Test.HasItem(Row(Gadget, "Picture") + "/Assets/None"));
+		CHECK_FALSE(Test.HasItem(Row(Gadget, "Picture") + "/Assets/Sounds/Click.wav"));
+		CHECK_FALSE(Test.HasItem(Row(Gadget, "Picture") + "/Assets/Sounds/Theme.flac"));
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 

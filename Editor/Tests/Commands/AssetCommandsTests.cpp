@@ -125,6 +125,23 @@ TEST_SUITE("Asset commands")
 		CHECK(std::filesystem::is_regular_file(Test.GetContentDirectory() / "Evening.hdr"));
 	}
 
+	TEST_CASE("Asset.Import copies a sound into a folder of the project and says that it is one sound")
+	{
+		FAssetCommandTest Test;
+		const std::filesystem::path Source = Test.WriteSound("Click.wav", 1, 48000, {100, -100});
+
+		const FCommandResult Result = Test.Import(Source, "Sounds");
+
+		INFO("Error: ", Result.GetError());
+		REQUIRE(Result.HasSucceeded());
+		CHECK(WriteTestJson(Result.GetValue()) ==
+			R"({"File":"Sounds/Click.wav","Assets":[{"Path":"Sounds/Click.wav","Class":"WSound"}],"Warnings":[]})");
+		CHECK(std::filesystem::is_regular_file(Test.GetContentDirectory() / "Sounds" / "Click.wav"));
+		const FCommandResult Described = Test.Execute("Asset.GetProperties", R"({"Asset": "Sounds/Click.wav"})");
+		INFO("Error: ", Described.GetError());
+		CHECK(Described.HasSucceeded());
+	}
+
 	TEST_CASE("Asset.Import with an empty folder puts the file at the top of the content directory")
 	{
 		FAssetCommandTest Test;
@@ -192,8 +209,17 @@ TEST_SUITE("Asset commands")
 			Source = Test.WriteText("Notes.txt", "Some notes");
 			ExpectedStart = "'" + FFileHelper::PathToUtf8(Source) +
 				"' is not a kind of file that can be imported: a model is a .gltf or .glb file, a picture a .png, .jpg "
-				"or .jpeg file, an environment a .hdr file, and a material a .wwmaterial file.";
+				"or .jpeg file, an environment a .hdr file, a material a .wwmaterial file, and a sound a .wav or .flac "
+				"file.";
 			NotLeftBehind = Test.GetContentDirectory() / "Notes.txt";
+		}
+		SUBCASE("A sound file that is no sound")
+		{
+			Source = Test.WriteText("Click.wav", "Not a sound");
+			Folder = "Sounds";
+			ExpectedStart = "The file was not imported: the sound \"Sounds/Click.wav\" cannot be read: it is not a WAV "
+							"file, or its header is damaged";
+			NotLeftBehind = Test.GetContentDirectory() / "Sounds";
 		}
 		SUBCASE("A material file that is not valid")
 		{
@@ -579,6 +605,7 @@ TEST_SUITE("Asset commands")
 		REQUIRE(Test.Import(Test.WriteSquare("Square.gltf"), "Models").HasSucceeded());
 		REQUIRE(Test.Import(Test.WriteEnvironment("Evening.hdr")).HasSucceeded());
 		REQUIRE(Test.Import(Test.WriteMaterial("Red.wwmaterial"), "Materials").HasSucceeded());
+		REQUIRE(Test.Import(Test.WriteSound("Click.wav", 2, 44100, {1, 2}), "Sounds").HasSucceeded());
 		// A scene is a file of the content directory, but not an asset.
 		REQUIRE(Test.Execute("Scene.Save", R"({"Path": "Scenes/Level.json"})").HasSucceeded());
 
@@ -586,7 +613,8 @@ TEST_SUITE("Asset commands")
 
 		REQUIRE(Result.HasSucceeded());
 		CHECK(WriteTestJson(Result.GetValue()) ==
-			R"(["Engine/Shapes","Evening.hdr","Materials/Red.wwmaterial","Models/Square.gltf","Textures/Wood.png"])");
+			R"(["Engine/Shapes","Evening.hdr","Materials/Red.wwmaterial","Models/Square.gltf","Sounds/Click.wav",)"
+			R"("Textures/Wood.png"])");
 	}
 
 	TEST_CASE("Asset.Import of a material file says what it could not give the material, as a model does")

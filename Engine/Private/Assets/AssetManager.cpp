@@ -2,6 +2,8 @@
 
 #include "Assets/AssetPackage.h"
 #include "Assets/AssetPath.h"
+#include "Audio/Sound.h"
+#include "Audio/SoundDecoder.h"
 #include "Core/FileHelper.h"
 #include "Core/FileStamp.h"
 #include "Math/Vector.h"
@@ -60,6 +62,7 @@ namespace
 		Picture,
 		Environment,
 		Material,
+		Sound,
 	};
 
 	/** Marks a file as being read for as long as it lives, however the reading ends. */
@@ -107,6 +110,10 @@ namespace
 		if (FMaterialSerializer::IsMaterialFile(Path))
 		{
 			return EAssetFileKind::Material;
+		}
+		if (FSoundDecoder::IsSoundFile(Path))
+		{
+			return EAssetFileKind::Sound;
 		}
 		return EAssetFileKind::Unknown;
 	}
@@ -205,6 +212,17 @@ namespace
 				OutWarnings.push_back(std::move(Problem));
 			}
 			OutAssets.emplace_back(std::string(), Material);
+		}
+		if (Kind == EAssetFileKind::Sound)
+		{
+			WSound* const Sound = NewObject<WSound>();
+			std::string Reason;
+			if (!FSoundDecoder::Decode(Path, *Sound, Reason))
+			{
+				OutError = std::format("the sound \"{}\" cannot be read: {}", File, Reason);
+				return false;
+			}
+			OutAssets.emplace_back(std::string(), Sound);
 		}
 		return true;
 	}
@@ -371,6 +389,8 @@ bool FAssetManager::CanHoldAssetsOfClass(std::string_view File, const WClass& Cl
 			return CanBeGiven(WEnvironmentMap::StaticClass());
 		case EAssetFileKind::Material:
 			return CanBeGiven(WMaterial::StaticClass());
+		case EAssetFileKind::Sound:
+			return CanBeGiven(WSound::StaticClass());
 		case EAssetFileKind::Unknown:
 		default:
 			return false;
@@ -384,7 +404,8 @@ bool FAssetManager::IsOneAsset(std::string_view File)
 		return false;
 	}
 	const EAssetFileKind Kind = GetFileKind(FFileHelper::PathFromUtf8(File));
-	return Kind == EAssetFileKind::Picture || Kind == EAssetFileKind::Environment || Kind == EAssetFileKind::Material;
+	return Kind == EAssetFileKind::Picture || Kind == EAssetFileKind::Environment || Kind == EAssetFileKind::Material ||
+		Kind == EAssetFileKind::Sound;
 }
 
 std::optional<std::string> FAssetManager::GetAssetFileOfPath(const std::filesystem::path& Path)

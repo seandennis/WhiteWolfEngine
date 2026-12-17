@@ -4,6 +4,7 @@
 #include "Assets/AssetManager.h"
 #include "Assets/AssetPackage.h"
 #include "Assets/AssetPath.h"
+#include "Audio/Sound.h"
 #include "Core/FileHelper.h"
 #include "EditorGraphics.h"
 #include "Math/Box.h"
@@ -47,6 +48,7 @@
 #include <format>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -86,6 +88,10 @@ namespace
 
 	/** The grey that a mesh is shown in, as an amount of light that a surface throws back. */
 	constexpr float MeshGrey = 0.5f;
+
+	/** The colours of the waveform of a sound: a light line on a dark ground, as sRGB-encoded bytes. */
+	constexpr FColor WaveformBackground(32, 32, 32);
+	constexpr FColor WaveformColor(224, 224, 224);
 
 	/** The largest byte of a channel of a picture, and what it is as a number. */
 	constexpr uint8 MaxByte = 255;
@@ -285,6 +291,55 @@ namespace
 			[](const FChannels& Average)
 			{ return FColor(EncodeLight(Average[0]), EncodeLight(Average[1]), EncodeLight(Average[2]), MaxByte); });
 	}
+
+	/** Returns the row of a waveform of the given height that a sample is drawn in: 1 at the top, -1 at the bottom. */
+	int32 FindWaveformRow(float Sample, int32 Height)
+	{
+		const double Down = (1.0 - std::clamp(static_cast<double>(Sample), -1.0, 1.0)) * 0.5 * Height;
+		return std::clamp(static_cast<int32>(std::floor(Down)), 0, Height - 1);
+	}
+
+	/** Returns the picture of a sound, its waveform, as FAssetPictures describes it. */
+	FImage DrawWaveform(const WSound& Sound, int32 Size)
+	{
+		const int32 Width = Size;
+		const int32 Height = std::max(1, Size / 2);
+		FImage Picture(Width, Height);
+		for (int32 Y = 0; Y < Height; ++Y)
+		{
+			for (int32 X = 0; X < Width; ++X)
+			{
+				Picture.SetPixel(X, Y, WaveformBackground);
+			}
+		}
+
+		const std::span<const float> Samples = Sound.GetSamples();
+		const int64 FrameCount = Sound.GetFrameCount();
+		const int64 ChannelCount = Sound.GetChannelCount();
+		for (int32 X = 0; X < Width; ++X)
+		{
+			// The frames that the column stands for: at least one, while the sound has any.
+			float Lowest = 0.0f;
+			float Highest = 0.0f;
+			if (FrameCount > 0)
+			{
+				const int64 First = int64{X} * FrameCount / Width;
+				const int64 End = std::max(First + 1, (int64{X} + 1) * FrameCount / Width);
+				const std::span<const float> Column = Samples.subspan(static_cast<std::size_t>(First * ChannelCount),
+					static_cast<std::size_t>((End - First) * ChannelCount));
+				const std::ranges::minmax_result<float> Extremes = std::ranges::minmax(Column);
+				Lowest = Extremes.min;
+				Highest = Extremes.max;
+			}
+			const int32 Bottom = FindWaveformRow(Lowest, Height);
+			for (int32 Y = FindWaveformRow(Highest, Height); Y <= Bottom; ++Y)
+			{
+				Picture.SetPixel(X, Y, WaveformColor);
+			}
+		}
+		return Picture;
+	}
+
 	/** Returns the reason that an asset could not be loaded, as a whole sentence. */
 	std::string DescribeLoadFailure(std::string_view Reason)
 	{
@@ -427,6 +482,11 @@ bool FAssetPictures::Draw(
 	else if (const WEnvironmentMap* const Environment = Cast<WEnvironmentMap>(Asset))
 	{
 		OutPicture = FitEnvironment(Environment->GetImage(), Size);
+		bIsDrawn = true;
+	}
+	else if (const WSound* const Sound = Cast<WSound>(Asset))
+	{
+		OutPicture = DrawWaveform(*Sound, Size);
 		bIsDrawn = true;
 	}
 	else if (WMaterial* const Material = Cast<WMaterial>(Asset))

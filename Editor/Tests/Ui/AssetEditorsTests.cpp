@@ -498,6 +498,33 @@ TEST_SUITE("FAssetEditors")
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
+	TEST_CASE("A double click on a sound's tile opens its editor, with its waveform and nothing to change or save")
+	{
+		FBrickTest Test;
+		Test.WriteLoudSound("Loud.wav");
+		Test.Refresh();
+
+		OpenEditor(Test, "Loud.wav");
+		DrawUntilPictureIsDrawn(Test, "Loud.wav");
+
+		// The loud sound fills its waveform, which is twice as wide as it is high and lies across the middle of its
+		// square, filled above and below it in a colour of its own.
+		const FUiRectangle Square = Test.RequireItem(PartOf("Loud.wav", "Picture"));
+		const FImage Picture = Test.ReadPicture();
+		const int32 CenterX = static_cast<int32>(Square.GetCenter().x);
+		const FColor Wave = Picture.GetPixel(CenterX, static_cast<int32>(Square.GetCenter().y));
+		CHECK(Wave.R + Wave.G + Wave.B > 600);
+		CHECK(Picture.GetPixel(static_cast<int32>(Square.Left) + 2, static_cast<int32>(Square.GetCenter().y)) == Wave);
+		CHECK(Picture.GetPixel(CenterX, static_cast<int32>(Square.Top) + 2) != Wave);
+		CHECK(Picture.GetPixel(CenterX, static_cast<int32>(Square.Bottom) - 3) != Wave);
+		// A sound has nothing that is saved with it, and nothing to save.
+		CHECK_FALSE(Test.HasItem(PartOf("Loud.wav", "Save")));
+		CHECK_FALSE(Test.HasItem(PartOf("Loud.wav", "ReadOnly")));
+		CHECK_FALSE(Test.HasItem(PartOf("Loud.wav", "Error")));
+		CHECK(Test.HasItem(PartOf("Loud.wav", "Class")));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
 	TEST_CASE("Without a project, a built-in shape has its editor, with a picture as large as the tab has room for")
 	{
 		FEditorUiTest Test;

@@ -14,11 +14,11 @@ struct FUiFrame;
  * The button and the list from which the user chooses an asset for a property that refers to one: the assets of
  * the project, and those that the engine has built in, that the property can be given.
  *
- * A picture and an environment are one asset each, and a line of the list. A model, and a file that the engine has
- * built in, hold several: such a file is a line that a click opens, with its assets as the lines below it. The
- * file is looked into when its line is opened and not before, because a model may be large, and a mouse that only
- * passes over a line opens nothing. Which files there are is found out when the list is opened, and no file is
- * looked into twice while it stays open.
+ * A picture, an environment, a material file and a sound are one asset each, and a line of the list. A model, and a
+ * file that the engine has built in, hold several: such a file is a line that a click opens, with its assets as the
+ * lines below it. The file is looked into when its line is opened and not before, because a model may be large, and a
+ * mouse that only passes over a line opens nothing. Which files there are is found out when the list is opened, and no
+ * file is looked into twice while it stays open.
  *
  * One picker serves every property of a panel: only one list is open at a time.
  */

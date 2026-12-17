@@ -3,6 +3,7 @@
 #include "Assets/Asset.h"
 #include "Assets/AssetPackage.h"
 #include "Assets/TestAssets.h"
+#include "Audio/Sound.h"
 #include "Core/FileHelper.h"
 #include "Core/FileStamp.h"
 #include "Math/Color.h"
@@ -26,6 +27,7 @@
 #include <optional>
 #include <ostream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -694,6 +696,12 @@ TEST_SUITE("FAssetManager")
 		CHECK(FAssetManager::IsAssetFile("Sky.hdr"));
 		CHECK(FAssetManager::IsAssetFile("Materials/Brick.wwmaterial"));
 		CHECK(FAssetManager::IsAssetFile("Brick.WWMATERIAL"));
+		CHECK(FAssetManager::IsAssetFile("Sounds/Click.wav"));
+		CHECK(FAssetManager::IsAssetFile("Click.WAV"));
+		CHECK(FAssetManager::IsAssetFile("Music/Theme.flac"));
+		CHECK(FAssetManager::IsAssetFile("Theme.Flac"));
+		CHECK_FALSE(FAssetManager::IsAssetFile("Theme.mp3"));
+		CHECK_FALSE(FAssetManager::IsAssetFile("Theme.ogg"));
 		CHECK_FALSE(FAssetManager::IsAssetFile("Notes.txt"));
 		CHECK_FALSE(FAssetManager::IsAssetFile("Level.wwscene"));
 		CHECK_FALSE(FAssetManager::IsAssetFile("Level.json"));
@@ -707,6 +715,7 @@ TEST_SUITE("FAssetManager")
 		const WClass& Material = *WMaterial::StaticClass();
 		const WClass& Texture = *WTexture::StaticClass();
 		const WClass& Environment = *WEnvironmentMap::StaticClass();
+		const WClass& Sound = *WSound::StaticClass();
 
 		// A model has meshes, materials and textures.
 		CHECK(FAssetManager::CanHoldAssetsOfClass("Models/Crate.glb", Mesh));
@@ -729,6 +738,23 @@ TEST_SUITE("FAssetManager")
 		CHECK_FALSE(FAssetManager::CanHoldAssetsOfClass("Materials/Brick.wwmaterial", Texture));
 		CHECK_FALSE(FAssetManager::CanHoldAssetsOfClass("Materials/Brick.wwmaterial", Environment));
 
+		// A sound file is a sound, and nothing else is.
+		CHECK(FAssetManager::CanHoldAssetsOfClass("Sounds/Click.wav", Sound));
+		CHECK(FAssetManager::CanHoldAssetsOfClass("Music/Theme.FLAC", Sound));
+		for (const WClass* const Other : {&Mesh, &Material, &Texture, &Environment})
+		{
+			CHECK_FALSE(FAssetManager::CanHoldAssetsOfClass("Sounds/Click.wav", *Other));
+			CHECK_FALSE(FAssetManager::CanHoldAssetsOfClass("Music/Theme.flac", *Other));
+		}
+		for (const std::string_view File : std::initializer_list<std::string_view>{"Models/Crate.glb",
+				 "Textures/Wood.png",
+				 "Skies/Noon.hdr",
+				 "Materials/Brick.wwmaterial",
+				 FAssetManager::ShapesFile})
+		{
+			CHECK_FALSE(FAssetManager::CanHoldAssetsOfClass(File, Sound));
+		}
+
 		// The built-in shapes are meshes.
 		CHECK(FAssetManager::CanHoldAssetsOfClass(FAssetManager::ShapesFile, Mesh));
 		CHECK_FALSE(FAssetManager::CanHoldAssetsOfClass(FAssetManager::ShapesFile, Material));
@@ -746,6 +772,8 @@ TEST_SUITE("FAssetManager")
 			CHECK(FAssetManager::CanHoldAssetsOfClass("Textures/Wood.png", *Class));
 			CHECK(FAssetManager::CanHoldAssetsOfClass("Skies/Noon.hdr", *Class));
 			CHECK(FAssetManager::CanHoldAssetsOfClass("Materials/Brick.wwmaterial", *Class));
+			CHECK(FAssetManager::CanHoldAssetsOfClass("Sounds/Click.wav", *Class));
+			CHECK(FAssetManager::CanHoldAssetsOfClass("Music/Theme.flac", *Class));
 			CHECK(FAssetManager::CanHoldAssetsOfClass(FAssetManager::ShapesFile, *Class));
 			CHECK_FALSE(FAssetManager::CanHoldAssetsOfClass("Notes.txt", *Class));
 		}
@@ -754,13 +782,14 @@ TEST_SUITE("FAssetManager")
 		CHECK_FALSE(FAssetManager::CanHoldAssetsOfClass("Models/Crate.glb", *WAssetPackage::StaticClass()));
 	}
 
-	TEST_CASE(
-		"A picture, an environment and a material file are one asset each, and a model and the shapes are several")
+	TEST_CASE("A picture, an environment, a material file and a sound are one asset each, and a model is several")
 	{
 		CHECK(FAssetManager::IsOneAsset("Textures/Wood.png"));
 		CHECK(FAssetManager::IsOneAsset("Wood.JPEG"));
 		CHECK(FAssetManager::IsOneAsset("Skies/Noon.hdr"));
 		CHECK(FAssetManager::IsOneAsset("Materials/Brick.wwmaterial"));
+		CHECK(FAssetManager::IsOneAsset("Sounds/Click.wav"));
+		CHECK(FAssetManager::IsOneAsset("Music/Theme.FLAC"));
 		CHECK_FALSE(FAssetManager::IsOneAsset("Models/Crate.glb"));
 		CHECK_FALSE(FAssetManager::IsOneAsset("Models/Crate.gltf"));
 		CHECK_FALSE(FAssetManager::IsOneAsset(FAssetManager::ShapesFile));

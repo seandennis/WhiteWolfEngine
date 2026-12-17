@@ -459,6 +459,13 @@ TEST_SUITE("Asset commands for placing")
 			ExpectedError = "\"Square.gltf#Textures/0/Srgb\" is a picture, which is not placed: a material shows it, "
 							"as one of its textures.";
 		}
+		SUBCASE("A sound")
+		{
+			REQUIRE(Test.Import(Test.WriteSound("Click.wav", 1, 48000, {1, 2})).HasSucceeded());
+			ArgumentText = R"({"Asset": "Click.wav"})";
+			ExpectedError =
+				"\"Click.wav\" is a sound, which is not placed: it is heard, and there is nothing of it to see.";
+		}
 		SUBCASE("A scene")
 		{
 			REQUIRE(Test.Execute("Scene.Save", R"({"Path": "Levels/Arena.wwscene"})").HasSucceeded());

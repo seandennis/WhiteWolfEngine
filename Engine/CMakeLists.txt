@@ -5,7 +5,7 @@ find_package(Threads REQUIRED)
 ww_add_module(Engine
     OUTPUT_NAME WhiteWolfEngine
     PUBLIC_DEPENDENCIES Threads::Threads glm::glm-header-only
-    PRIVATE_DEPENDENCIES glfw nvrhi nvrhi_vk Vulkan::Headers stb cgltf ${CMAKE_DL_LIBS})
+    PRIVATE_DEPENDENCIES glfw nvrhi nvrhi_vk Vulkan::Headers stb cgltf miniaudio ${CMAKE_DL_LIBS})
 
 # Where a user's own directories are is asked of the shell of Windows (FUserDirectories): the function is in
 # shell32, what frees its answer in ole32, and the identifiers of the directories in uuid.

@@ -26,7 +26,11 @@ class WStaticMesh;
  * grey of the picture's own and a whole model as it would be placed, each on a stage of their own, lit by a light from
  * above and a grey sky, which is also behind them. The stage is seen from in front, to the side and above, as the
  * viewport first sees a scene, from where what is shown fills the picture, and drawn square with the editor's render
- * device (FEditorGraphics).
+ * device (FEditorGraphics). A sound is drawn as its waveform, on the processor too (D-128): as wide as the picture's
+ * size and half as high, each column a line from the lowest to the highest of the samples, of all channels, of the
+ * frames that the column stands for, with 1 at the top edge and -1 at the bottom edge, so that silence is a line a
+ * pixel high across the middle. Every column stands for one frame at least, so a sound of fewer frames than the
+ * picture has columns is drawn whole too, each of its frames as wide as the columns that it is given.
  *
  * An asset whose file is not loaded is loaded for its picture and let go after: a collection is asked for
  * (FGarbageCollector::RequestCollection), as it is after every picture on the stage. A picture or an environment that
@@ -55,7 +59,7 @@ public:
 	 * model.
 	 * @param Size How large the picture is at most either way, from 1 to MaxSize pixels; another size is a fatal
 	 * error. A material, a mesh and a model are drawn this size, square; a picture and an environment keep their
-	 * proportions.
+	 * proportions; a sound is this wide and half as high, a pixel at least.
 	 * @param OutPicture Receives the picture, its pixels sRGB-encoded. Unchanged on failure.
 	 * @param OutError Receives the reason on failure, a whole sentence: the asset cannot be loaded, it is a file of
 	 * several assets that is no model, it is of a class that has no picture, it shows nothing, or it could not be

@@ -22,10 +22,10 @@ struct FUiFrame;
  * The places are the folders of the content, below the root "Content", and the files of assets that the engine has
  * built in, below the root "Engine". A double click on a tile goes into a folder, opens a model, or a file that the
  * engine has built in, as a place whose tiles are its assets, opens a scene, which the menu bar does at the start of
- * the next frame (FUiRequests::SceneToOpen), and opens the editor of a picture, an environment, a material or a mesh in
- * a tab of its own, which the editors of assets do in the next frame (FUiRequests::AssetToOpen): as the second press
- * comes up, and not if it dragged the tile away. A model is looked into then and only then, never because it is in
- * sight, because a model may be large (D-075).
+ * the next frame (FUiRequests::SceneToOpen), and opens the editor of a picture, an environment, a material, a sound or
+ * a mesh in a tab of its own, which the editors of assets do in the next frame (FUiRequests::AssetToOpen): as the
+ * second press comes up, and not if it dragged the tile away. A model is looked into then and only then, never because
+ * it is in sight, because a model may be large (D-075).
  *
  * Above the tiles are a list of the kinds to show and a field to search with (FContentFilter, D-092). While they
  * narrow what is shown, the tiles are what matches, in the order of their paths and without folders: in a folder, the
@@ -47,10 +47,11 @@ struct FUiFrame;
  * it, and nothing moves for it, as in Explorer: the user said where the files go, and may be doing something else by
  * then.
  *
- * A tile of a kind of content, a model, a mesh, a picture, an environment, a material or a scene, is dragged with the
- * left button onto the picture of the viewport, which puts down what it is where it is let go of (FViewportDrop,
- * D-102). While it is held, a tooltip by the mouse names it, and over the picture says what letting go of it there
- * would do, or why nothing would be done. A tile that is held over a tab or a row of the tree opens neither.
+ * A tile of a kind of content, a model, a mesh, a picture, an environment, a material, a sound or a scene, is dragged
+ * with the left button onto the picture of the viewport, which puts down what it is where it is let go of
+ * (FViewportDrop, D-102). While it is held, a tooltip by the mouse names it, and over the picture says what letting go
+ * of it there would do, or why nothing would be done. A tile that is held over a tab or a row of the tree opens
+ * neither.
  *
  * While the keyboard is in its tree or its tiles, which it is once the user clicks there, Delete, F2 and Ctrl+D are
  * the view's, and do nothing: they would act on what is selected in the scene, which the user does not look at then,

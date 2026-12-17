@@ -69,10 +69,16 @@ TEST_SUITE("FContentIndex")
 		CHECK(FContentIndex::FindKindOfFile("Sky.hdr") == EContentKind::Environment);
 		CHECK(FContentIndex::FindKindOfFile("Brick.wwmaterial") == EContentKind::Material);
 		CHECK(FContentIndex::FindKindOfFile("Brick.WWMATERIAL") == EContentKind::Material);
+		CHECK(FContentIndex::FindKindOfFile("Sounds/Click.wav") == EContentKind::Sound);
+		CHECK(FContentIndex::FindKindOfFile("Click.WAV") == EContentKind::Sound);
+		CHECK(FContentIndex::FindKindOfFile("Theme.flac") == EContentKind::Sound);
+		CHECK(FContentIndex::FindKindOfFile("Theme.Flac") == EContentKind::Sound);
 		CHECK(FContentIndex::FindKindOfFile("Levels/One.wwscene") == EContentKind::Scene);
 
 		// A scene file ends in exactly ".wwscene", as Scene.Open has always taken it.
 		CHECK_FALSE(FContentIndex::FindKindOfFile("One.WWSCENE").has_value());
+		CHECK_FALSE(FContentIndex::FindKindOfFile("Theme.mp3").has_value());
+		CHECK_FALSE(FContentIndex::FindKindOfFile("Theme.ogg").has_value());
 		CHECK_FALSE(FContentIndex::FindKindOfFile("Square.bin").has_value());
 		CHECK_FALSE(FContentIndex::FindKindOfFile("Notes.txt").has_value());
 		CHECK_FALSE(FContentIndex::FindKindOfFile("Wood").has_value());
@@ -96,9 +102,11 @@ TEST_SUITE("FContentIndex")
 		WriteFile(Content / "Brick.wwmaterial");
 		WriteFile(Content / "Sky.hdr");
 		WriteFile(Content / "Level.wwscene");
+		WriteFile(Content / "Click.wav");
 		// What is neither an asset nor a scene is left out, as the data a model keeps beside it.
 		WriteFile(Content / "Models" / "Crate.bin");
 		WriteFile(Content / "Notes.txt");
+		WriteFile(Content / "Theme.mp3");
 
 		const FContentIndex Index = FContentIndex::Read(Content);
 
@@ -107,6 +115,7 @@ TEST_SUITE("FContentIndex")
 		CHECK(Index.GetFolders() == std::vector<std::string>{"Empty", "Models", "Models/Props", "Models2", "data"});
 		CHECK(GetPaths(Index) ==
 			std::vector<std::string>{"Brick.wwmaterial",
+				"Click.wav",
 				"Level.wwscene",
 				"Models/Crate.glb",
 				"Models/Props/Barrel.gltf",
@@ -114,12 +123,14 @@ TEST_SUITE("FContentIndex")
 				"Models2/a.png",
 				"Sky.hdr"});
 		CHECK(GetKind(Index, "Brick.wwmaterial") == EContentKind::Material);
+		CHECK(GetKind(Index, "Click.wav") == EContentKind::Sound);
 		CHECK(GetKind(Index, "Level.wwscene") == EContentKind::Scene);
 		CHECK(GetKind(Index, "Models/Crate.glb") == EContentKind::Model);
 		CHECK(GetKind(Index, "Models2/a.png") == EContentKind::Picture);
 		CHECK(GetKind(Index, "Sky.hdr") == EContentKind::Environment);
 		CHECK(Index.GetAssetFiles() ==
 			std::vector<std::string>{"Brick.wwmaterial",
+				"Click.wav",
 				"Models/Crate.glb",
 				"Models/Props/Barrel.gltf",
 				"Models2/B.png",
