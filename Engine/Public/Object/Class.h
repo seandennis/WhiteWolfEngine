@@ -78,6 +78,17 @@ public:
 	 */
 	static std::vector<WClass*> GetAllClasses();
 
+	/**
+	 * Returns the classes of a plugin, whether it is active or not, in the order they were registered: a class always
+	 * comes after its base class. This is how to say what a plugin has without making it active; FindByName and
+	 * GetAllClasses go on leaving out the classes of a plugin that is not active (D-116).
+	 *
+	 * @param InPluginName The name of the plugin, as GetPluginName has it.
+	 * @return The classes, or nothing for a plugin whose library is not loaded and for a name that no plugin has, the
+	 * empty name among them.
+	 */
+	static std::vector<WClass*> GetClassesOfPlugin(std::string_view InPluginName);
+
 	/** Returns the class name, including its prefix. */
 	const std::string& GetName() const
 	{
@@ -90,8 +101,8 @@ public:
 	 * name and not listed, and objects of it go on working as before (D-116).
 	 *
 	 * A class is given its plugin when the plugin manager reads its directory or activates plugins, and before
-	 * FindByName or GetAllClasses looks for a class: until then, the class of a library that the system loaded without
-	 * the manager has none.
+	 * FindByName, GetAllClasses or GetClassesOfPlugin looks for a class: until then, the class of a library that the
+	 * system loaded without the manager has none.
 	 */
 	const std::string& GetPluginName() const
 	{

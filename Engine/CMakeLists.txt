@@ -50,6 +50,15 @@ if(TARGET EngineTests)
     set_tests_properties(EngineTests.HidesClassesLoadedWithoutTheManager PROPERTIES
         FAIL_REGULAR_EXPRESSION "Detected memory leaks!;test cases: *0 [|]")
 
+    # Proves that WClass::GetClassesOfPlugin names the classes of such a library, also when it is the
+    # first to look for classes after the library was loaded. It needs a process of its own too (D-119).
+    add_test(NAME EngineTests.NamesClassesLoadedWithoutTheManager
+        COMMAND EngineTests
+            "--test-case=GetClassesOfPlugin names the classes of a plugin's library that was loaded without the manager"
+            --no-skip)
+    set_tests_properties(EngineTests.NamesClassesLoadedWithoutTheManager PROPERTIES
+        FAIL_REGULAR_EXPRESSION "Detected memory leaks!;test cases: *0 [|]")
+
     # Proves that leak detection is switched on, by leaking on purpose and requiring the report.
     # Registered only where a leak can be detected: MSVC Debug builds (the debug heap of the C
     # runtime) and GCC or Clang builds with AddressSanitizer (LeakSanitizer).

@@ -237,6 +237,8 @@ TEST_SUITE("FAgentServer")
 			"Asset.SetProperty",
 			"Edit.Redo",
 			"Edit.Undo",
+			"Plugin.Disable",
+			"Plugin.Enable",
 			"Project.New",
 			"Project.Open",
 			"Scene.New",

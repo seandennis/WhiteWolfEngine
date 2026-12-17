@@ -40,6 +40,27 @@ std::vector<WClass*> WClass::GetAllClasses()
 	return Classes;
 }
 
+std::vector<WClass*> WClass::GetClassesOfPlugin(std::string_view InPluginName)
+{
+	// The classes of the engine and of other modules have the empty name, and are no plugin's.
+	std::vector<WClass*> Classes;
+	if (InPluginName.empty())
+	{
+		return Classes;
+	}
+
+	// A library that the system loaded without the plugin manager may have registered classes of a plugin since.
+	FPluginManager::UpdateNewClasses();
+	for (WClass* const Class : FObjectSystem::Get().GetClasses())
+	{
+		if (Class->PluginName == InPluginName)
+		{
+			Classes.push_back(Class);
+		}
+	}
+	return Classes;
+}
+
 bool WClass::IsChildOf(const WClass* Other) const
 {
 	for (const WClass* Current = this; Current != nullptr; Current = Current->SuperClass)

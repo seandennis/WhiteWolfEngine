@@ -52,9 +52,10 @@ extern EDITOR_API FLogCategory LogEditor;
  *
  * Every change to the scene can be undone. After each command that can change the scene (ECommandEffect), the
  * editor writes the scene down, and if it differs from what it was, that is a step of the history; Undo and Redo
- * put the scene of an earlier or later step back. A command therefore has nothing to do to be undoable. Undo and Redo
- * replace the scene object with one that was loaded from what was written down, so its entities and components are new
- * objects with the identifiers they had: refer to them by identifier, not by pointer, from one command to the next.
+ * put the scene of an earlier or later step back. A command therefore has nothing to do to be undoable. Undo and Redo,
+ * and ReloadScene when the classes that exist have changed, replace the scene object with one that was loaded from
+ * what was written down, so its entities and components are new objects with the identifiers they had: refer to them
+ * by identifier, not by pointer, from one command to the next.
  *
  * The editor also changes assets that it can save, material files, and keeps them while their changes are not saved
  * or can be undone (FEditedAssets). What is written down after a command is the scene and the assets that differ from
@@ -388,9 +389,44 @@ public:
 	 * (FPluginManager), in place of those that were active. A plugin that the project enables and this build does not
 	 * have, as one that it names in other capitals, is warned about and stays in the project's list. If the plugins
 	 * cannot all be activated, as where the system cannot load a library, none of them is active, and an error says
-	 * why. The editor makes no plugin active when it is destroyed with a project open (D-118).
+	 * why. The editor makes no plugin active when it is destroyed with a project open (D-118). SetProjectPlugins
+	 * changes which plugins the open project enables.
 	 */
 	EDITOR_API void SetProject(FProject NewProject);
+
+	/**
+	 * Changes which plugins the open project enables, which is what Plugin.Enable and Plugin.Disable do (D-119): those
+	 * of them that this build has become exactly the active ones, the project file is written with them, the content
+	 * revision changes, as for every file that is written, and the scene is loaded again (ReloadScene), so that the
+	 * components of the classes of a plugin that is now active are real and those of one that is no longer active are
+	 * kept as missing components with their data.
+	 *
+	 * Fails, and changes nothing, if the plugins cannot be activated, as where one depends on a plugin that is not
+	 * among them or the system cannot load a library, or if the project file cannot be written: the plugins that were
+	 * active are then active again.
+	 *
+	 * A fatal error while no project is open, while a game exists, and for names that are not valid names of plugins
+	 * or are given twice (FProject::SetPlugins).
+	 *
+	 * @param Plugins The plugins that the project is to enable, in any order. Those that this build does not have stay
+	 * in the project's list and are not activated.
+	 * @param OutError Receives the reason on failure.
+	 * @return True if the project enables the plugins now.
+	 */
+	EDITOR_API bool SetProjectPlugins(std::vector<std::string> Plugins, std::string& OutError);
+
+	/**
+	 * Loads the scene being edited again from what the history keeps of it, after the classes that exist have
+	 * changed: a component whose class is not found is kept as a missing component, with its data (D-117), and one
+	 * that was missing is made of its class where the class is found now. Whatever changes which classes exist, as
+	 * activating or deactivating plugins does, calls this afterwards; SetProjectPlugins does.
+	 *
+	 * A change made without a command is a step first, and an open step ends, as before a game; the load itself is no
+	 * step. What is selected, what is hidden, what was copied, what a material has that is not saved, and what can be
+	 * undone and redone are kept. The scene object is replaced, with all its entities and components, which keep their
+	 * identifiers. A fatal error while a game exists.
+	 */
+	EDITOR_API void ReloadScene();
 
 	/**
 	 * Returns a number that changes whenever what the project's content holds may have changed through the editor:

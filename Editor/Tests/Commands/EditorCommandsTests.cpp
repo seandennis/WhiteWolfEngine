@@ -111,6 +111,8 @@ TEST_SUITE("Editor commands")
 			"Asset.SetProperty",
 			"Edit.Redo",
 			"Edit.Undo",
+			"Plugin.Disable",
+			"Plugin.Enable",
 			"Project.New",
 			"Project.Open",
 			"Scene.New",

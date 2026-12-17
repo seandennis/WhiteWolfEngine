@@ -10,6 +10,7 @@
 #include "Commands/EntityCommands.h"
 #include "Commands/LogCommands.h"
 #include "Commands/PlayCommands.h"
+#include "Commands/PluginCommands.h"
 #include "Commands/ProjectCommands.h"
 #include "Commands/PropertyCommands.h"
 #include "Commands/SceneCommands.h"
@@ -83,6 +84,23 @@ namespace
 		WW_CHECKF(bIsDeactivated, "The plugins could not all be deactivated: {}", Error);
 	}
 
+	/** Returns those of the plugins that a project enables which this build has, in the order given. */
+	std::vector<std::string> FindPluginsInBuild(const std::vector<std::string>& Plugins)
+	{
+		const std::vector<FPluginDescriptor> Available = FPluginManager::GetAvailable();
+		std::vector<std::string> InBuild;
+		for (const std::string& Plugin : Plugins)
+		{
+			const bool bIsInBuild = std::ranges::any_of(
+				Available, [&Plugin](const FPluginDescriptor& Descriptor) { return Descriptor.Name == Plugin; });
+			if (bIsInBuild)
+			{
+				InBuild.push_back(Plugin);
+			}
+		}
+		return InBuild;
+	}
+
 	/**
 	 * Makes the plugins that a project enables and this build has the active ones (D-118). A plugin that the project
 	 * enables and this build does not have is warned about, and stays in the project's list. If those that it has
@@ -91,17 +109,10 @@ namespace
 	 */
 	void ActivateProjectPlugins(const FProject& Project)
 	{
-		const std::vector<FPluginDescriptor> Available = FPluginManager::GetAvailable();
-		std::vector<std::string> InBuild;
+		const std::vector<std::string> InBuild = FindPluginsInBuild(Project.GetPlugins());
 		for (const std::string& Plugin : Project.GetPlugins())
 		{
-			const bool bIsInBuild = std::ranges::any_of(
-				Available, [&Plugin](const FPluginDescriptor& Descriptor) { return Descriptor.Name == Plugin; });
-			if (bIsInBuild)
-			{
-				InBuild.push_back(Plugin);
-			}
-			else
+			if (std::ranges::find(InBuild, Plugin) == InBuild.end())
 			{
 				WW_LOG(LogEditor,
 					Warning,
@@ -140,6 +151,7 @@ FEditor::FEditor()
 	FViewportCommands::Register(Commands);
 	FLogCommands::Register(Commands);
 	FPlayCommands::Register(Commands);
+	FPluginCommands::Register(Commands);
 
 	WScene* const EmptyScene = NewObject<WScene>();
 	EmptyScene->SetName(std::string(DefaultSceneName));
@@ -367,6 +379,49 @@ void FEditor::SetProject(FProject NewProject)
 	WScene* const EmptyScene = NewObject<WScene>();
 	EmptyScene->SetName(std::string(DefaultSceneName));
 	SetScene(*EmptyScene, std::filesystem::path());
+}
+
+bool FEditor::SetProjectPlugins(std::vector<std::string> Plugins, std::string& OutError)
+{
+	WW_CHECKF(Project.has_value(), "The plugins of a project were changed while no project was open");
+	// A game plays the classes that were there when it began; the project waits until it stops, as the scene does.
+	WW_CHECKF(!IsPlaying(), "The plugins of the project were changed while a game played");
+
+	FProject Changed = *Project;
+	Changed.SetPlugins(std::move(Plugins));
+
+	// The plugins first: a library that cannot be loaded is the likelier failure, and leaves the active plugins and
+	// the file as they were.
+	const std::vector<std::string> PreviouslyActive = FPluginManager::GetActive();
+	if (!FPluginManager::Activate(FindPluginsInBuild(Changed.GetPlugins()), OutError))
+	{
+		return false;
+	}
+	if (!Changed.Save(OutError))
+	{
+		// They were active a moment ago, so their libraries are loaded and they need nothing that is not among them.
+		std::string Error;
+		const bool bIsReactivated = FPluginManager::Activate(PreviouslyActive, Error);
+		WW_CHECKF(bIsReactivated, "The plugins that were active could not be activated again: {}", Error);
+		return false;
+	}
+
+	Project = std::move(Changed);
+	NoteContentChange();
+	ReloadScene();
+	return true;
+}
+
+void FEditor::ReloadScene()
+{
+	WW_CHECKF(!IsPlaying(), "The scene being edited was loaded again while a game played");
+
+	// The history's current state has to be what the scene and the kept assets write down as, as before a game: what
+	// changed without a command is a step first, and a step that is open ends.
+	EndStep();
+	RecordChanges(DirectChangeStepName);
+	// As an undo loads a state, but the current one: the scene is the same scene, made with the classes that exist now.
+	RestoreState(History.GetCurrentState());
 }
 
 void FEditor::NoteContentChange()

@@ -14,6 +14,7 @@
 #include "TestEditorObjects.h"
 #include "TestSupport/ScopedLogCapture.h"
 #include "TestSupport/ScopedTempDirectory.h"
+#include "TestSupport/ScopedTestPlugins.h"
 
 #include <doctest/doctest.h>
 
@@ -27,6 +28,8 @@ TEST_SUITE("FEditor")
 {
 	TEST_CASE("The content revision changes with another project and with every command that writes a file")
 	{
+		// Before the editor, which is destroyed with the project open, and so leaves no plugin active, first.
+		const FScopedTestPlugins Plugins;
 		FAssetCommandTest Test;
 		int64 Revision = Test.Editor.GetContentRevision();
 		// Returns true if the revision changed since this was last asked.
@@ -63,6 +66,19 @@ TEST_SUITE("FEditor")
 		CHECK(HasChanged());
 		// A command that fails writes nothing.
 		REQUIRE_FALSE(Test.Execute("Asset.CreateFolder", R"({"Path": "Made"})").HasSucceeded());
+		CHECK_FALSE(HasChanged());
+		// Enabling and disabling a plugin write the project file.
+		REQUIRE(Test.Execute("Plugin.Enable", R"({"Name": "TestPluginBase"})").HasSucceeded());
+		CHECK(HasChanged());
+		REQUIRE(Test.Execute("Plugin.Disable", R"({"Name": "TestPluginBase"})").HasSucceeded());
+		CHECK(HasChanged());
+		// A plugin that is not enabled is not disabled, and one that is enabled already is not enabled again: neither
+		// writes the file.
+		REQUIRE_FALSE(Test.Execute("Plugin.Disable", R"({"Name": "TestPluginBase"})").HasSucceeded());
+		CHECK_FALSE(HasChanged());
+		REQUIRE(Test.Execute("Plugin.Enable", R"({"Name": "TestPluginDependent"})").HasSucceeded());
+		CHECK(HasChanged());
+		REQUIRE(Test.Execute("Plugin.Enable", R"({"Name": "TestPluginBase"})").HasSucceeded());
 		CHECK_FALSE(HasChanged());
 
 		const FScopedTempDirectory Other;
@@ -166,6 +182,9 @@ TEST_SUITE("FEditor")
 			"Play.Start",
 			"Play.Step",
 			"Play.Stop",
+			"Plugin.Disable",
+			"Plugin.Enable",
+			"Plugin.List",
 			"Project.Get",
 			"Project.New",
 			"Project.Open",
@@ -226,6 +245,9 @@ TEST_SUITE("FEditor")
 			"Play.Start",
 			"Play.Step",
 			"Play.Stop",
+			"Plugin.Disable",
+			"Plugin.Enable",
+			"Plugin.List",
 			"Project.Get",
 			"Scene.GetHierarchy",
 			"Scene.List",
@@ -279,6 +301,8 @@ TEST_SUITE("FEditor")
 			"Asset.SetProperty",
 			"Edit.Redo",
 			"Edit.Undo",
+			"Plugin.Disable",
+			"Plugin.Enable",
 			"Project.New",
 			"Project.Open",
 			"Scene.New",
