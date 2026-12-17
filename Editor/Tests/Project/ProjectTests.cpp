@@ -2,7 +2,10 @@
 
 #include "Core/FileHelper.h"
 #include "Platform/UserDirectories.h"
+#include "TestSupport/FatalErrorException.h"
+#include "TestSupport/ScopedLogCapture.h"
 #include "TestSupport/ScopedTempDirectory.h"
+#include "TestSupport/TestDirectoryListing.h"
 
 #include <doctest/doctest.h>
 
@@ -12,6 +15,8 @@
 #include <optional>
 #include <ostream>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace
 {
@@ -22,6 +27,24 @@ namespace
 		const bool bSaved = FFileHelper::SaveStringToFile(Text, Path, Error);
 		INFO("Error: ", Error);
 		REQUIRE(bSaved);
+	}
+
+	/** Writes a project file of version 2 for the project Game, with what it lists as its plugins, as JSON text. */
+	void WriteProject(const std::filesystem::path& Path, std::string_view Plugins)
+	{
+		WriteFile(Path,
+			std::format(R"({{"Format": "WhiteWolfProject", "Version": 2, "Name": "Game", "Plugins": {}}})", Plugins));
+	}
+
+	/** Returns the text of a file, which a test expects to be there. */
+	std::string ReadFile(const std::filesystem::path& Path)
+	{
+		std::string Text;
+		std::string Error;
+		const bool bRead = FFileHelper::LoadFileToString(Path, Text, Error);
+		INFO("Error: ", Error);
+		REQUIRE(bRead);
+		return Text;
 	}
 }
 
@@ -46,7 +69,23 @@ TEST_SUITE("FProject")
 
 		std::string Text;
 		REQUIRE(FFileHelper::LoadFileToString(Project->GetFile(), Text, Error));
-		CHECK(Text == "{\n  \"Format\": \"WhiteWolfProject\",\n  \"Version\": 1,\n  \"Name\": \"My Tetris\"\n}\n");
+		CHECK(Text ==
+			"{\n  \"Format\": \"WhiteWolfProject\",\n  \"Version\": 2,\n  \"Name\": \"My Tetris\",\n  \"Plugins\": "
+			"[]\n}\n");
+	}
+
+	TEST_CASE("A new project enables no plugin, also when it is opened again")
+	{
+		const FScopedTempDirectory Directory;
+		std::string Error;
+		const std::optional<FProject> Created = FProject::Create(Directory.GetPath(), "Tetris", Error);
+		REQUIRE_MESSAGE(Created.has_value(), Error);
+
+		const std::optional<FProject> Opened = FProject::Open(Created->GetFile(), Error);
+
+		REQUIRE_MESSAGE(Opened.has_value(), Error);
+		CHECK(Created->GetPlugins().empty());
+		CHECK(Opened->GetPlugins().empty());
 	}
 
 	TEST_CASE("A project that was created can be opened by its file or by its directory")
@@ -214,8 +253,8 @@ TEST_SUITE("FProject")
 		}
 		SUBCASE("A file of a later version")
 		{
-			WriteFile(Path, R"({"Format": "WhiteWolfProject", "Version": 2, "Name": "Game"})");
-			ExpectedReason = "is of version 2 of the project format, and this editor reads up to version 1";
+			WriteFile(Path, R"({"Format": "WhiteWolfProject", "Version": 3, "Name": "Game", "Plugins": []})");
+			ExpectedReason = "is of version 3 of the project format, and this editor reads up to version 2";
 		}
 		SUBCASE("A file without a name")
 		{
@@ -263,5 +302,229 @@ TEST_SUITE("FProject")
 
 		REQUIRE(Project.has_value());
 		CHECK(Project->GetName() == "The Real Name");
+	}
+
+	TEST_CASE("A project file of version 1 opens with no plugins, whatever it says of them")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path Path = Directory.GetPath() / "Old.wwproject";
+		std::string Text;
+
+		SUBCASE("A file that an older build wrote")
+		{
+			Text = R"({"Format": "WhiteWolfProject", "Version": 1, "Name": "Old"})";
+		}
+		SUBCASE("A file that names plugins, which version 1 does not have")
+		{
+			Text = R"({"Format": "WhiteWolfProject", "Version": 1, "Name": "Old", "Plugins": ["TestPluginBase"]})";
+		}
+		SUBCASE("A file whose plugins version 2 would refuse")
+		{
+			Text = R"({"Format": "WhiteWolfProject", "Version": 1, "Name": "Old", "Plugins": 7})";
+		}
+		WriteFile(Path, Text);
+		std::string Error;
+
+		const std::optional<FProject> Project = FProject::Open(Path, Error);
+
+		REQUIRE_MESSAGE(Project.has_value(), Error);
+		CHECK(Project->GetName() == "Old");
+		CHECK(Project->GetPlugins().empty());
+	}
+
+	TEST_CASE("The plugins of a project are read as its file names them, in the order of their names")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path Path = Directory.GetPath() / "Game.wwproject";
+		WriteProject(Path, R"(["TestPluginDependent", "ChronoPhysics", "Audio2"])");
+		std::string Error;
+
+		const std::optional<FProject> Project = FProject::Open(Path, Error);
+
+		REQUIRE_MESSAGE(Project.has_value(), Error);
+		CHECK(Project->GetPlugins() == std::vector<std::string>{"Audio2", "ChronoPhysics", "TestPluginDependent"});
+	}
+
+	TEST_CASE("Open refuses a project file whose plugins cannot be read, and says why")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path Path = Directory.GetPath() / "Game.wwproject";
+		const std::string File = FFileHelper::PathToUtf8(Path);
+		std::string ExpectedError;
+
+		SUBCASE("No plugins in a file of version 2")
+		{
+			WriteFile(Path, R"({"Format": "WhiteWolfProject", "Version": 2, "Name": "Game"})");
+			ExpectedError = std::format("'{}' does not say which plugins the project enables", File);
+		}
+		SUBCASE("The name of a plugin in the place of the list")
+		{
+			WriteProject(Path, R"("ChronoPhysics")");
+			ExpectedError =
+				std::format("\"Plugins\" in '{}' must be an array of the names of plugins, not a string", File);
+		}
+		SUBCASE("Null in the place of the list")
+		{
+			WriteProject(Path, "null");
+			ExpectedError = std::format("\"Plugins\" in '{}' must be an array of the names of plugins, not null", File);
+		}
+		SUBCASE("A number among the names")
+		{
+			WriteProject(Path, R"(["ChronoPhysics", 7])");
+			ExpectedError =
+				std::format("\"Plugins\" in '{}' must hold the names of plugins and nothing else, not a number", File);
+		}
+		SUBCASE("A name with a space in it")
+		{
+			WriteProject(Path, R"(["Chrono Physics"])");
+			ExpectedError =
+				std::format("\"Plugins\" in '{}' holds \"Chrono Physics\", which no plugin can be called", File);
+		}
+		SUBCASE("An empty name")
+		{
+			WriteProject(Path, R"([""])");
+			ExpectedError = std::format("\"Plugins\" in '{}' holds \"\", which no plugin can be called", File);
+		}
+		SUBCASE("The name of one of the engine's own libraries")
+		{
+			WriteProject(Path, R"(["WhiteWolfEngine"])");
+			ExpectedError =
+				std::format("\"Plugins\" in '{}' holds \"WhiteWolfEngine\", which no plugin can be called", File);
+		}
+		SUBCASE("A plugin named twice")
+		{
+			WriteProject(Path, R"(["ChronoPhysics", "TestPluginBase", "ChronoPhysics"])");
+			ExpectedError = std::format("\"Plugins\" in '{}' holds the plugin ChronoPhysics twice", File);
+		}
+		std::string Error;
+
+		CHECK_FALSE(FProject::Open(Path, Error).has_value());
+
+		CHECK(Error == ExpectedError);
+	}
+
+	TEST_CASE("Save writes the name of a project and its plugins, in the order of their names, in version 2")
+	{
+		const FScopedTempDirectory Directory;
+		std::string Error;
+		std::optional<FProject> Project = FProject::Create(Directory.GetPath(), "My Game", Error);
+		REQUIRE_MESSAGE(Project.has_value(), Error);
+		Project->SetPlugins({"TestPluginDependent", "ChronoPhysics"});
+
+		const bool bSaved = Project->Save(Error);
+
+		REQUIRE_MESSAGE(bSaved, Error);
+		CHECK(Project->GetPlugins() == std::vector<std::string>{"ChronoPhysics", "TestPluginDependent"});
+		CHECK(ReadFile(Project->GetFile()) ==
+			"{\n  \"Format\": \"WhiteWolfProject\",\n  \"Version\": 2,\n  \"Name\": \"My Game\",\n  \"Plugins\": "
+			"[\"ChronoPhysics\", \"TestPluginDependent\"]\n}\n");
+		const std::optional<FProject> Opened = FProject::Open(Project->GetFile(), Error);
+		REQUIRE_MESSAGE(Opened.has_value(), Error);
+		CHECK(Opened->GetName() == "My Game");
+		CHECK(Opened->GetPlugins() == Project->GetPlugins());
+	}
+
+	TEST_CASE("Save writes a project of version 1 in version 2, with its name and none of the plugins it names")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path Path = Directory.GetPath() / "Renamed.wwproject";
+		WriteFile(Path,
+			R"({"Format": "WhiteWolfProject", "Plugins": ["TestPluginBase"], "Version": 1, "Name": "The Real Name",
+				"Notes": "By hand"})");
+		std::string Error;
+		const std::optional<FProject> Project = FProject::Open(Path, Error);
+		REQUIRE_MESSAGE(Project.has_value(), Error);
+
+		const bool bSaved = Project->Save(Error);
+
+		REQUIRE_MESSAGE(bSaved, Error);
+		// Version 1 had no "Plugins": the project's plugins, none, are written in its place, once. What else the file
+		// had that this build does not know is kept.
+		CHECK(ReadFile(Path) ==
+			"{\n  \"Format\": \"WhiteWolfProject\",\n  \"Version\": 2,\n  \"Name\": \"The Real Name\",\n  \"Plugins\": "
+			"[],\n  \"Notes\": \"By hand\"\n}\n");
+		const std::optional<FProject> Opened = FProject::Open(Path, Error);
+		REQUIRE_MESSAGE(Opened.has_value(), Error);
+		CHECK(Opened->GetPlugins().empty());
+	}
+
+	TEST_CASE("Save keeps the keys of a project file that this build does not know, after its own, in their order")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path Path = Directory.GetPath() / "Game.wwproject";
+		WriteFile(Path,
+			R"({"Startup": "Scenes/Menu.wwscene", "Format": "WhiteWolfProject", "Version": 2, "Name": "Game",
+				"Plugins": ["TestPluginBase"], "Authors": ["Ann", "Bob"]})");
+		std::string Error;
+		std::optional<FProject> Project = FProject::Open(Path, Error);
+		REQUIRE_MESSAGE(Project.has_value(), Error);
+		Project->SetPlugins({"TestPluginDependent", "TestPluginBase"});
+
+		const bool bSaved = Project->Save(Error);
+
+		REQUIRE_MESSAGE(bSaved, Error);
+		CHECK(ReadFile(Path) ==
+			"{\n  \"Format\": \"WhiteWolfProject\",\n  \"Version\": 2,\n  \"Name\": \"Game\",\n  \"Plugins\": "
+			"[\"TestPluginBase\", \"TestPluginDependent\"],\n  \"Startup\": \"Scenes/Menu.wwscene\",\n  \"Authors\": "
+			"[\"Ann\", \"Bob\"]\n}\n");
+	}
+
+	TEST_CASE("SetPlugins changes the plugins of a project and not its file, which Save writes")
+	{
+		const FScopedTempDirectory Directory;
+		std::string Error;
+		std::optional<FProject> Project = FProject::Create(Directory.GetPath(), "Game", Error);
+		REQUIRE_MESSAGE(Project.has_value(), Error);
+		const std::string Created = ReadFile(Project->GetFile());
+
+		Project->SetPlugins({"ChronoPhysics"});
+
+		CHECK(Project->GetPlugins() == std::vector<std::string>{"ChronoPhysics"});
+		CHECK(ReadFile(Project->GetFile()) == Created);
+
+		Project->SetPlugins({});
+
+		CHECK(Project->GetPlugins().empty());
+	}
+
+	TEST_CASE("SetPlugins takes a name that no plugin can have, or a plugin given twice, for a mistake of the code")
+	{
+		const FScopedLogCapture Capture;
+		const FScopedTempDirectory Directory;
+		std::string Error;
+		std::optional<FProject> Project = FProject::Create(Directory.GetPath(), "Game", Error);
+		REQUIRE_MESSAGE(Project.has_value(), Error);
+		std::vector<std::string> Names;
+
+		SUBCASE("A name that no plugin can have")
+		{
+			Names = {"ChronoPhysics", "Chrono Physics"};
+		}
+		SUBCASE("A plugin given twice")
+		{
+			Names = {"TestPluginBase", "ChronoPhysics", "TestPluginBase"};
+		}
+
+		CHECK_THROWS_AS(Project->SetPlugins(Names), FFatalErrorException);
+		CHECK(Project->GetPlugins().empty());
+	}
+
+	TEST_CASE("Save fails with the reason where a folder stands in place of the project file, and leaves it")
+	{
+		const FScopedTempDirectory Directory;
+		std::string Error;
+		std::optional<FProject> Project = FProject::Create(Directory.GetPath(), "Game", Error);
+		REQUIRE_MESSAGE(Project.has_value(), Error);
+		// A file cannot take the place of a folder with something in it, on any system.
+		std::filesystem::remove(Project->GetFile());
+		WriteFile(Project->GetFile() / "Notes.txt", "Kept");
+		Project->SetPlugins({"ChronoPhysics"});
+
+		CHECK_FALSE(Project->Save(Error));
+
+		CHECK(Error.starts_with(std::format("cannot replace '{}': ", FFileHelper::PathToUtf8(Project->GetFile()))));
+		CHECK(ReadFile(Project->GetFile() / "Notes.txt") == "Kept");
+		CHECK(ListTestDirectory(Directory.GetPath()) ==
+			std::vector<std::string>{"Content", "Game.wwproject", "Game.wwproject/Notes.txt"});
 	}
 }

@@ -21,6 +21,8 @@
 #include "Json/JsonWriter.h"
 #include "Logging/Log.h"
 #include "Object/ObjectGlobals.h"
+#include "Plugins/PluginDescriptor.h"
+#include "Plugins/PluginManager.h"
 #include "Scene/Entity.h"
 #include "Scene/PlaySession.h"
 #include "Scene/Scene.h"
@@ -35,6 +37,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 constinit FLogCategory LogEditor("LogEditor", ELogVerbosity::Log);
 
@@ -68,6 +71,52 @@ namespace
 			return {State, std::string_view()};
 		}
 		return {State.substr(0, LineBreak), State.substr(LineBreak + 1)};
+	}
+
+	/** Makes no plugin active, which cannot fail. */
+	void DeactivatePlugins()
+	{
+		std::string Error;
+		const bool bIsDeactivated = FPluginManager::Activate({}, Error);
+		WW_CHECKF(bIsDeactivated, "The plugins could not all be deactivated: {}", Error);
+	}
+
+	/**
+	 * Makes the plugins that a project enables and this build has the active ones (D-118). A plugin that the project
+	 * enables and this build does not have is warned about, and stays in the project's list. If those that it has
+	 * cannot all be activated, none is, with an error that says why: what is active is then still closed under
+	 * dependencies.
+	 */
+	void ActivateProjectPlugins(const FProject& Project)
+	{
+		const std::vector<FPluginDescriptor> Available = FPluginManager::GetAvailable();
+		std::vector<std::string> InBuild;
+		for (const std::string& Plugin : Project.GetPlugins())
+		{
+			const bool bIsInBuild = std::ranges::any_of(
+				Available, [&Plugin](const FPluginDescriptor& Descriptor) { return Descriptor.Name == Plugin; });
+			if (bIsInBuild)
+			{
+				InBuild.push_back(Plugin);
+			}
+			else
+			{
+				WW_LOG(LogEditor,
+					Warning,
+					"The project \"{}\" enables the plugin {}, which is not in this build. It stays enabled in the "
+					"project, and the components of its classes are kept as they are.",
+					Project.GetName(),
+					Plugin);
+			}
+		}
+
+		std::string Error;
+		if (!FPluginManager::Activate(InBuild, Error))
+		{
+			WW_LOG(LogEditor, Error, "No plugin of the project \"{}\" is active: {}", Project.GetName(), Error);
+			// A refusal leaves the plugins of the project that was open before active, and they are not this one's.
+			DeactivatePlugins();
+		}
 	}
 }
 
@@ -112,10 +161,12 @@ FEditor::~FEditor()
 		CurrentScene->Destroy();
 	}
 
-	// The content directory was this editor's project's.
+	// The content directory and the active plugins were this editor's project's (D-118), and nothing that the next
+	// editor or test does is to find them. Without a project, the plugins are left as whoever activated them has them.
 	if (Project.has_value())
 	{
 		FAssetManager::SetContentDirectory(std::filesystem::path());
+		DeactivatePlugins();
 	}
 
 	FLog::RemoveSink(LogSink);
@@ -298,6 +349,9 @@ void FEditor::SetProject(FProject NewProject)
 	FAssetManager::SetContentDirectory(NewProject.GetContentDirectory());
 	Project = std::move(NewProject);
 	NoteContentChange();
+
+	// The active plugins are the project's, as the content directory is: a scene of the project finds their classes.
+	ActivateProjectPlugins(*Project);
 
 	// Another editor may have written the settings since this one read them: what it remembered is kept.
 	ReadSettings();

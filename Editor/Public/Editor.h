@@ -40,15 +40,15 @@ extern EDITOR_API FLogCategory LogEditor;
  * the whole of the editor's behaviour can be driven and tested unattended.
  *
  * An editor always has a scene: an empty one called "Untitled" to begin with. The editor keeps its scene alive.
- * It may have a project (FProject), which is where the assets that scenes refer to are. It knows which entities
- * of the scene are selected, the ones that the user is working on. It knows from where the scene is looked at:
- * the camera of the viewport, which is the user's eye and not something in the scene. It knows how the gizmo is
- * set that things are moved with in the viewport. It remembers the entities that were copied last, so that pasting
- * them finds what they refer to (FCopiedEntities). It remembers which projects were opened last, and how its user
- * interface was laid out (FEditorSettings), from one run to the next if it is given a file to keep that in. It keeps
- * what is logged while it exists, for the user and for an agent to read. And it has the one render device that
- * whatever draws for it draws with, which it opens only when something first draws (GetGraphics), and draws pictures
- * of assets with it (GetAssetPictures).
+ * It may have a project (FProject), which is where the assets that scenes refer to are, and which says which plugins
+ * are active. It knows which entities of the scene are selected, the ones that the user is working on. It knows from
+ * where the scene is looked at: the camera of the viewport, which is the user's eye and not something in the scene.
+ * It knows how the gizmo is set that things are moved with in the viewport. It remembers the entities that were
+ * copied last, so that pasting them finds what they refer to (FCopiedEntities). It remembers which projects were
+ * opened last, and how its user interface was laid out (FEditorSettings), from one run to the next if it is given a
+ * file to keep that in. It keeps what is logged while it exists, for the user and for an agent to read. And it has
+ * the one render device that whatever draws for it draws with, which it opens only when something first draws
+ * (GetGraphics), and draws pictures of assets with it (GetAssetPictures).
  *
  * Every change to the scene can be undone. After each command that can change the scene (ECommandEffect), the
  * editor writes the scene down, and if it differs from what it was, that is a step of the history; Undo and Redo
@@ -82,7 +82,8 @@ public:
 
 	/**
 	 * Stops a game that plays, gives up the assets that the editor keeps, as SetProject does, destroys the editor's
-	 * scene, and gives up the content directory of its project.
+	 * scene, and gives up the content directory of its project. An editor that has a project leaves no plugin active
+	 * (FPluginManager); one that has none leaves the active plugins as they are.
 	 */
 	EDITOR_API ~FEditor();
 
@@ -380,6 +381,12 @@ public:
 	 * (FAssetManager), and the scene is replaced by an empty one, with a history that starts anew. The editor gives
 	 * the content directory up again when it is destroyed. The project becomes the first of the projects that the
 	 * settings remember as opened last.
+	 *
+	 * The plugins that the project enables (FProject::GetPlugins) and this build has become exactly the active ones
+	 * (FPluginManager), in place of those that were active. A plugin that the project enables and this build does not
+	 * have, as one that it names in other capitals, is warned about and stays in the project's list. If the plugins
+	 * cannot all be activated, as where the system cannot load a library, none of them is active, and an error says
+	 * why. The editor makes no plugin active when it is destroyed with a project open (D-118).
 	 */
 	EDITOR_API void SetProject(FProject NewProject);
 
