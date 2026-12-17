@@ -389,6 +389,160 @@ TEST_SUITE("WAudioSourceComponent")
 		CHECK(WatchSources(ETestMixPace::NoEngine) == ByFrames);
 	}
 
+	TEST_CASE("An engine that mixes a frame after its step hears a sound shorter than the frame whole")
+	{
+		// An engine that the test advances stands for one with a device, which mixes a frame after its step.
+		const FAudioTest Test(EAudioAdvance::ByOwner);
+		const std::vector<float> Ramp = MakeTestRamp(100);
+		Test.AddListener();
+		const WAudioSourceComponent* const Source = Test.AddSource(MakeTestSound(Ramp));
+		Test.BeginPlay();
+
+		Test.StepFrame();
+		CHECK_FALSE(Source->IsPlaying());
+		Test.Engine->AdvanceOffline(TestAudioFrameSamples);
+
+		std::vector<float> Expected = Steady(800, 0.0f);
+		std::ranges::copy(Ramp, Expected.begin());
+		CHECK(Test.GetLeft() == Expected);
+		CHECK(Test.GetRight() == Expected);
+		CHECK(GetAudioWarnings(Test.Capture).empty());
+	}
+
+	TEST_CASE("An engine that mixes a frame after its step hears a sound to its last sample, and then lets it go")
+	{
+		const FAudioTest Test(EAudioAdvance::ByOwner);
+		const std::vector<float> Ramp = MakeTestRamp(1600);
+		Test.AddListener();
+		const WAudioSourceComponent* const Source = Test.AddSource(MakeTestSound(Ramp));
+		Test.BeginPlay();
+
+		Test.StepFrame();
+		Test.Engine->AdvanceOffline(TestAudioFrameSamples);
+		CHECK(Test.GetLeft() == Part(Ramp, 0, 800));
+		Test.StepFrame();
+		CHECK_FALSE(Source->IsPlaying());
+		Test.Engine->AdvanceOffline(TestAudioFrameSamples);
+		CHECK(Test.GetLeft() == Part(Ramp, 800, 800));
+
+		// The game counted its end at sample 1600 and lets go of it half a second later, at 25600, the end of frame 32.
+		for (int32 Frame = 3; Frame <= 31; ++Frame)
+		{
+			Test.StepFrame();
+			Test.Engine->AdvanceOffline(TestAudioFrameSamples);
+		}
+		CHECK(Test.GetLeft() == Steady(800, 0.0f));
+		CHECK(Test.Engine->GetSoundCount() == 1);
+		Test.StepFrame();
+		CHECK(Test.Engine->GetSoundCount() == 0);
+	}
+
+	TEST_CASE("Frames stepped together before their engine mixes them lose nothing of a sound that ends in them")
+	{
+		const FAudioTest Test(EAudioAdvance::ByOwner);
+		const std::vector<float> Ramp = MakeTestRamp(1600);
+		Test.AddListener();
+		Test.AddSource(MakeTestSound(Ramp));
+		Test.BeginPlay();
+
+		// As the editor's window plays several frames at once to catch up with the time, which its device mixes after.
+		Test.StepFrame();
+		Test.StepFrame();
+		Test.StepFrame();
+		Test.Engine->AdvanceOffline(3 * TestAudioFrameSamples);
+
+		std::vector<float> Expected = Steady(2400, 0.0f);
+		std::ranges::copy(Ramp, Expected.begin());
+		CHECK(Test.GetLeft() == Expected);
+	}
+
+	TEST_CASE("A sound that ends while its engine is paused is let go of at once, and not heard once it is resumed")
+	{
+		const FAudioTest Test(EAudioAdvance::ByOwner);
+		Test.AddListener();
+		Test.AddSource(MakeSteadyTestSound(1600));
+		// Ended in the first frame, before the engine is paused, and kept for the engine to mix its end.
+		Test.AddSource(MakeSteadyTestSound(100));
+		Test.BeginPlay();
+		Test.StepFrame();
+		Test.Engine->AdvanceOffline(TestAudioFrameSamples);
+		CHECK(Test.Engine->GetSoundCount() == 2);
+
+		// As a play session pauses an engine with a device, and Step Frame plays a frame meanwhile.
+		Test.Engine->Pause();
+		Test.StepFrame();
+		CHECK(Test.Engine->GetSoundCount() == 0);
+		Test.Engine->Resume();
+		Test.Engine->AdvanceOffline(TestAudioFrameSamples);
+		CHECK(Test.GetLeft() == Steady(800, 0.0f));
+	}
+
+	TEST_CASE("Stop, and the end of a source's play, silence its sound at once in an engine that mixes by itself")
+	{
+		const FAudioTest Test(EAudioAdvance::ByOwner);
+		Test.AddListener();
+		WAudioSourceComponent* const Stopped = Test.AddSource(MakeSteadyTestSound(1600, 0.5f));
+		WAudioSourceComponent* const Destroyed = Test.AddSource(MakeSteadyTestSound(1600, 0.25f));
+		Test.BeginPlay();
+		Test.StepFrame();
+		Test.Engine->AdvanceOffline(TestAudioFrameSamples);
+		CHECK(Test.GetLeft() == Steady(800, 0.75f));
+
+		Stopped->Stop();
+		Destroyed->GetOwner()->Destroy();
+		CHECK(Test.Engine->GetSoundCount() == 0);
+		Test.StepFrame();
+		Test.Engine->AdvanceOffline(TestAudioFrameSamples);
+		CHECK(Test.GetLeft() == Steady(800, 0.0f));
+	}
+
+	TEST_CASE("A sound that has looped is let go of at once at the end of its pass, whoever mixes its engine")
+	{
+		const FAudioTest Test(EAudioAdvance::ByOwner);
+		Test.AddListener();
+		WAudioSourceComponent* const Source = Test.AddSource(MakeSteadyTestSound(1000));
+		Source->bLoop = true;
+		Test.BeginPlay();
+		Test.StepFrame();
+		Test.Engine->AdvanceOffline(TestAudioFrameSamples);
+		Test.StepFrame();
+		Test.Engine->AdvanceOffline(TestAudioFrameSamples);
+
+		// The second pass began at sample 1000 and ends at 2000, in the third frame, by when miniaudio may have begun a
+		// third, which is not to be heard.
+		Source->bLoop = false;
+		Test.StepFrame();
+
+		CHECK_FALSE(Source->IsPlaying());
+		CHECK(Test.Engine->GetSoundCount() == 0);
+	}
+
+	TEST_CASE("A game that ends, or is collected, lets go of the sounds whose end its engine has yet to mix")
+	{
+		const FAudioTest Test(EAudioAdvance::ByOwner);
+		Test.AddListener();
+		Test.AddSource(MakeSteadyTestSound(100));
+		Test.BeginPlay();
+		Test.StepFrame();
+		REQUIRE(Test.Engine->GetSoundCount() == 1);
+		Test.Scene->EndPlay();
+		CHECK(Test.Engine->GetSoundCount() == 0);
+
+		WScene* const Scene = NewObject<WScene>();
+		Scene->AddToRoot();
+		AddTestListener(*Scene);
+		AddTestSource(*Scene, MakeSteadyTestSound(100));
+		Scene->BeginPlay(TestAudioFrameSeconds, Test.MakeServices());
+		Scene->StepFrame();
+		REQUIRE(Test.Engine->GetSoundCount() == 1);
+		const TWeakObjectPtr<WScene> Played = Scene;
+		Scene->RemoveFromRoot();
+		CollectGarbage();
+
+		CHECK_FALSE(Played.IsValid());
+		CHECK(Test.Engine->GetSoundCount() == 0);
+	}
+
 	TEST_CASE("A source destroyed during a game lets go of its sound, and the end of the game lets go of every sound")
 	{
 		const FAudioTest Test;

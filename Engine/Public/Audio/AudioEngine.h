@@ -97,7 +97,10 @@ public:
 	/** Returns how many samples of each channel AdvanceOffline has mixed since the engine was made. */
 	ENGINE_API int64 GetMixedSampleCount() const;
 
-	/** Returns how many sounds the engine has: those that games play in it now. */
+	/**
+	 * Returns how many sounds the engine has: those that games play in it now, and in an engine that mixes by itself
+	 * those that have ended in a game and whose end it may have yet to mix, for half a second of the game.
+	 */
 	ENGINE_API int32 GetSoundCount() const;
 
 	/**

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Audio/AudioEngine.h"
 #include "Math/Transform.h"
 #include "Math/Vector.h"
 #include "Object/WeakObjectPtr.h"
@@ -13,7 +14,6 @@
 #include <unordered_set>
 #include <vector>
 
-class FAudioEngine;
 class FPlayingSound;
 class WAudioListenerComponent;
 class WAudioSourceComponent;
@@ -43,6 +43,14 @@ class WScene;
  *  3. lets the frame's samples be mixed, if the engine is one that the frames of the game advance;
  *  4. lets go of the sounds that have ended.
  *
+ * An engine that the frames advance has mixed the end of a sound when the step lets go of it. One that mixes by
+ * itself, as one with a device does, mixes a frame after its step, so a sound that ends then has samples still to be
+ * heard: unless it has looped, it is kept in the engine, at the volume and the place that it was given last, and let
+ * go of HeardToEndSampleCount samples of the game later. Such a sound no longer plays as the game sees it. While the
+ * engine is paused, a sound that ends is let go of at once, and so are those that are kept, so that what the game
+ * stepped through is not heard once the engine is resumed. A sound that has looped is let go of at once, because
+ * miniaudio may have begun its next pass already, which is not to be heard.
+ *
  * A game without an engine, or whose frames are longer than MaxHeardFrameSeconds, keeps the time of its sounds as any
  * other and plays none of them. Such a game warns of nothing; one that is heard warns once in the game, to LogAudio,
  * of a source without a sound to play, of a volume that is not finite and at least zero, of a source whose place from
@@ -56,6 +64,14 @@ public:
 	static constexpr double MaxHeardFrameSeconds = 1.0;
 
 	/**
+	 * How many samples of the game a sound that has ended is kept in an engine that mixes by itself, for the engine to
+	 * mix its end: half a second. Such an engine runs behind the game by a frame, by the frames that the editor's
+	 * window plays at once to catch up with the time, five at most, and by a device's period, which come to far less.
+	 * The sound is silent once its samples are used up, so keeping it longer than needed costs nothing that is heard.
+	 */
+	static constexpr int64 HeardToEndSampleCount = FAudioEngine::SampleRate / 2;
+
+	/**
 	 * Begins the sound of a game. A fatal error if the engine is one that the frames of a game advance and another game
 	 * plays with it now, which would advance it too.
 	 *
@@ -65,7 +81,10 @@ public:
 	 */
 	FAudioWorld(FAudioEngine* InEngine, const WScene& Scene, double FrameSeconds);
 
-	/** Lets go of every sound of the game. It touches no object, so that a scene that is collected can free it. */
+	/**
+	 * Lets go of every sound of the game, also of those whose end the engine has yet to mix. It touches no object, so
+	 * that a scene that is collected can free it.
+	 */
 	~FAudioWorld();
 
 	FAudioWorld(const FAudioWorld&) = delete;
@@ -126,7 +145,20 @@ private:
 		/** Whether the sound loops, as its source said in the last step. */
 		bool bIsLooping = false;
 
+		/** Whether the sound looped in any step, so that miniaudio may have begun another pass of it. */
+		bool bHasLooped = false;
+
 		/** The sound in the engine, from the step in which it starts, for a game that is heard. */
+		std::unique_ptr<FPlayingSound> Sound;
+	};
+
+	/** A sound that has ended as the game counts it, which an engine that mixes by itself has yet to mix the end of. */
+	struct FEndingSound
+	{
+		/** The sample of the game from which the sound is let go of. */
+		int64 ReleaseSample = 0;
+
+		/** The sound in the engine, at the volume and the place that it was given last. */
 		std::unique_ptr<FPlayingSound> Sound;
 	};
 
@@ -159,6 +191,9 @@ private:
 
 	/** The playbacks of the game, by the identifiers of their sources, so that they are gone through in one order. */
 	std::map<int64, FPlayback> Playbacks;
+
+	/** The sounds that have ended and whose end the engine has yet to mix, in the order in which they ended. */
+	std::vector<FEndingSound> EndingSounds;
 
 	/** The sample of the engine at which the last step's frame ended: the start of the next frame. */
 	int64 PreviousFrameEnd = 0;

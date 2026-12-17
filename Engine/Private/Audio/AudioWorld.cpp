@@ -78,6 +78,7 @@ FAudioWorld::~FAudioWorld()
 {
 	// The sounds go while the engine still counts the game as its own.
 	Playbacks.clear();
+	EndingSounds.clear();
 	if (Engine != nullptr)
 	{
 		--Engine->Implementation->GameCount;
@@ -173,6 +174,7 @@ void FAudioWorld::Step(const WScene& Scene)
 				Playback.Sound->SetLooping(Playback.bIsLooping);
 			}
 		}
+		Playback.bHasLooped = Playback.bHasLooped || Playback.bIsLooping;
 
 		if (Playback.Sound != nullptr)
 		{
@@ -192,13 +194,26 @@ void FAudioWorld::Step(const WScene& Scene)
 	}
 
 	// Step 4: by the samples that the frames have counted, never by what the engine says, which a device mixes ahead
-	// of what it plays and behind the game.
-	std::erase_if(Playbacks,
-		[FrameEnd](const std::pair<const int64, FPlayback>& Entry)
+	// of what it plays and behind the game. An engine that mixes by itself has yet to mix the end of a sound that ends
+	// now, and a paused one would mix it after the game has gone on.
+	const bool bKeepsEndings = Engine != nullptr && !Engine->IsAdvancedByGameFrames() && !Engine->IsPaused();
+	std::erase_if(EndingSounds,
+		[FrameEnd, bKeepsEndings](const FEndingSound& Ending)
+		{ return !bKeepsEndings || FrameEnd >= Ending.ReleaseSample; });
+	for (auto Entry = Playbacks.begin(); Entry != Playbacks.end();)
+	{
+		FPlayback& Playback = Entry->second;
+		if (Playback.bIsLooping || FrameEnd < Playback.PassStart + Playback.Length)
 		{
-			const FPlayback& Playback = Entry.second;
-			return !Playback.bIsLooping && FrameEnd >= Playback.PassStart + Playback.Length;
-		});
+			++Entry;
+			continue;
+		}
+		if (bKeepsEndings && !Playback.bHasLooped && Playback.Sound != nullptr)
+		{
+			EndingSounds.push_back(FEndingSound{FrameEnd + HeardToEndSampleCount, std::move(Playback.Sound)});
+		}
+		Entry = Playbacks.erase(Entry);
+	}
 	PreviousFrameEnd = FrameEnd;
 }
 

@@ -2,8 +2,7 @@
 
 #include "CoreMinimal.h"
 
-/** What lets time pass for an audio engine without a device, which nothing plays (FAudioEngine::CreateOffline, D-129).
- */
+/** What lets time pass for an audio engine without a device (FAudioEngine::CreateOffline, D-129). */
 enum class EAudioAdvance : uint8
 {
 	/**
