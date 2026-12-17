@@ -18,9 +18,11 @@ class WSound;
  * A sound plays from its first sample to its last, from the frame in which it is played, or the next if it is played
  * after that frame's sound (FAudioWorld says which), and again from the first while bLoop is set. A sound that is
  * played while it plays begins again. The volume, the looping and the place of a sound that plays are read in every
- * frame, so that a sound follows its entity and a change of Volume is heard from the next frame. What plays is the
- * samples that the sound had when it was played: samples that the sound is given later are heard when it is played
- * next. IsPlaying follows the frames of the game alone, so that it is the same whether the game is heard or not.
+ * frame, so that a sound follows its entity, and a change of Volume is heard from the first sample of the frame whose
+ * sound comes after it: the current frame for a change in a tick or a callback, the next for one between frames. What
+ * plays is the samples that the sound had when it was played: samples that the sound is given later are heard when it
+ * is played next. IsPlaying follows the frames of the game alone, so that it is the same whether the game is heard or
+ * not.
  *
  * Outside a game, and in a game that has not begun for the component, Play and Stop do nothing and IsPlaying is false.
  * The sound ends with the component's play.

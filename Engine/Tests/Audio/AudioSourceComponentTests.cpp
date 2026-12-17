@@ -131,6 +131,31 @@ TEST_SUITE("WAudioSourceComponent")
 		CHECK(Test.GetRight() == Steady(800, 0.25f));
 	}
 
+	TEST_CASE("A volume set in a tick is heard from the first sample of that frame")
+	{
+		const FAudioTest Test;
+		Test.AddListener();
+		WAudioSourceComponent* const Source = Test.AddSource(MakeSteadyTestSound(4000));
+		WEntity* const Player = Test.Scene->CreateEntity("Player");
+		REQUIRE(Player != nullptr);
+		REQUIRE(Player->AddComponent<WTestPlayComponent>() != nullptr);
+		FTestComponentStats::Get().OnTick = [Source](WTestComponent& Component)
+		{
+			if (Component.GetScene()->GetPlayedFrameCount() == 2)
+			{
+				Source->Volume = 0.5f;
+			}
+		};
+		Test.BeginPlay();
+		Test.StepFrame();
+		CHECK(Test.GetLeft() == Steady(800, 0.5f));
+
+		Test.StepFrame();
+
+		CHECK(Test.GetLeft() == Steady(800, 0.25f));
+		CHECK(Test.GetRight() == Steady(800, 0.25f));
+	}
+
 	TEST_CASE("A volume that is not a number of zero or more makes the sound silent, and is warned of once")
 	{
 		const FAudioTest Test;

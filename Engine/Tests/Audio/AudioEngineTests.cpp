@@ -204,6 +204,28 @@ TEST_SUITE("FAudioEngine")
 		CHECK(Other->IsPlaying());
 	}
 
+	TEST_CASE("A game in frames longer than a second begins with an engine that another game's frames advance")
+	{
+		const FAudioTest Test;
+		Test.AddListener();
+		Test.AddSource(MakeSteadyTestSound(48000));
+		const FScopedTestScene Other;
+		Test.BeginPlay();
+
+		Other->BeginPlay(1.5, Test.MakeServices());
+		Other->StepFrame();
+		Test.Scene->StepFrame();
+
+		// The engine stays the first game's, whose frames mix it, and the second is not heard.
+		CHECK(Other->IsPlaying());
+		CHECK(Test.Engine->GetMixedSampleCount() == TestAudioFrameSamples);
+		CHECK(GetTestChannel(Test.Engine->GetRecentMix(), 0) == std::vector<float>(TestAudioFrameSamples, 0.5f));
+		CHECK(GetAudioWarnings(Test.Capture) ==
+			std::vector<std::string>{std::format("Scene '{}': its frames of 1.5 seconds are longer than the 1 second "
+												 "that a game is heard in at most, so the game plays no sound.",
+				Other->GetName())});
+	}
+
 	TEST_CASE("The time of a game beyond 2^62 samples is counted as 2^62, at which a sound begun before it has ended")
 	{
 		const FAudioTest Test;

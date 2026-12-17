@@ -29,8 +29,9 @@ public:
 	 * Begins the game of a scene: every component of the scene begins play, and the scene is kept alive from now on.
 	 *
 	 * A fatal error if the scene has been destroyed or plays already, if FrameSeconds is not a number of seconds above
-	 * zero, if the physics backend of the services is not a class of physics backend or is abstract, or if their audio
-	 * engine is one that game frames advance and another game plays with it.
+	 * zero, if the physics backend of the services is not a class of physics backend, is abstract or makes no physics
+	 * scene, or if their audio engine is one that game frames advance and another game plays with it, unless the frames
+	 * of this game are longer than a second, so that it is not heard and does not take the engine.
 	 *
 	 * @param InScene The scene to play, which becomes the game's.
 	 * @param FrameSeconds The game time that a frame stands for.

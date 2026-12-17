@@ -2,7 +2,7 @@
 # is on. A plugin that is off adds nothing to the build and downloads nothing of what only it needs.
 
 option(WW_PLUGIN_CHRONO_PHYSICS
-    "Build the ChronoPhysics plugin, physics on Project Chrono, which the first build downloads and builds (D-124)"
+    "Build ChronoPhysics, on Project Chrono, which the first configure downloads and the first build builds (D-124)"
     ON)
 if(WW_PLUGIN_CHRONO_PHYSICS)
     add_subdirectory(ChronoPhysics)

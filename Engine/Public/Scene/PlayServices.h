@@ -17,7 +17,7 @@ struct FPlayServices
 	/**
 	 * The class of the physics backend that moves the rigid bodies of the game (WPhysicsBackend), of which the scene
 	 * makes an object for the game, or null for a game without physics, whose rigid bodies do not move. A class that is
-	 * not a physics backend, or is abstract, is a fatal error when the game begins.
+	 * not a physics backend, is abstract or makes no physics scene is a fatal error when the game begins.
 	 */
 	WClass* PhysicsBackend = nullptr;
 
@@ -25,7 +25,8 @@ struct FPlayServices
 	 * The audio engine that the sounds of the game are played in (WAudioSourceComponent), or null for a game that is
 	 * not heard, whose sounds play all the same without a sample being mixed. It must outlive the game. An engine that
 	 * the frames of a game advance (EAudioAdvance::ByGameFrames) and that another game plays with already is a fatal
-	 * error when the game begins.
+	 * error when the game begins, unless the frames of the game are longer than a second: such a game is not heard and
+	 * does not take the engine.
 	 */
 	FAudioEngine* Audio = nullptr;
 };
