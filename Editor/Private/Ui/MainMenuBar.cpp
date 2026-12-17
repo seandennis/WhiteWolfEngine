@@ -450,6 +450,7 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 	NewMaterialDialog.Draw(Frame);
 	NewFolderDialog.Draw(Frame);
 	ImportDialog.Draw(Frame);
+	PluginsDialog.Draw(Frame);
 }
 
 void FMainMenuBar::Save(FUiFrame& Frame)
@@ -649,6 +650,13 @@ void FMainMenuBar::DrawEditMenu(FUiFrame& Frame)
 	if (MenuEntry(Frame, "Edit", "Stop", "Esc", State != EPlayState::Stopped))
 	{
 		CarryOutPlayAction(Frame.Editor, EUiPlayAction::Stop);
+	}
+
+	// Plugins are enabled for a project, which waits unchanged while a game plays.
+	ImGui::Separator();
+	if (MenuEntry(Frame, "Edit", "Plugins...", nullptr, Frame.Editor.GetProject() != nullptr && bIsEditing))
+	{
+		PluginsDialog.Open();
 	}
 	ImGui::EndMenu();
 }

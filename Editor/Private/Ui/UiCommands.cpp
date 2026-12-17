@@ -219,6 +219,20 @@ FCommandResult FUiCommands::OpenScene(FEditor& Editor, const std::string& Path)
 	return Editor.ExecuteCommand("Scene.Open", Arguments);
 }
 
+FCommandResult FUiCommands::EnablePlugin(FEditor& Editor, const std::string& Name)
+{
+	FJsonValue Arguments = FJsonValue::MakeObject();
+	Arguments.SetMember("Name", Name);
+	return Editor.ExecuteCommand("Plugin.Enable", Arguments);
+}
+
+FCommandResult FUiCommands::DisablePlugin(FEditor& Editor, const std::string& Name)
+{
+	FJsonValue Arguments = FJsonValue::MakeObject();
+	Arguments.SetMember("Name", Name);
+	return Editor.ExecuteCommand("Plugin.Disable", Arguments);
+}
+
 std::vector<std::string> FUiCommands::ListScenes(FEditor& Editor)
 {
 	std::vector<std::string> Scenes;

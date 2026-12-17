@@ -9,6 +9,7 @@
 #include "Ui/Dialogs/NotSavedDialog.h"
 #include "Ui/Dialogs/OpenProjectDialog.h"
 #include "Ui/Dialogs/OpenSceneDialog.h"
+#include "Ui/Dialogs/PluginsDialog.h"
 #include "Ui/Dialogs/SaveSceneDialog.h"
 
 #include <string>
@@ -78,4 +79,5 @@ private:
 	FNewFolderDialog NewFolderDialog;
 	FImportDialog ImportDialog;
 	FNotSavedDialog NotSavedDialog;
+	FPluginsDialog PluginsDialog;
 };

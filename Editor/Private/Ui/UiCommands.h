@@ -83,6 +83,20 @@ public:
 	/** Scene.Open: replaces the scene being edited with the one in a file. */
 	static FCommandResult OpenScene(FEditor& Editor, const std::string& Path);
 
+	/**
+	 * Plugin.Enable: enables a plugin for the project, with the plugins that it depends on, and loads the scene again
+	 * with their classes. The result says why if nothing was changed, which the user has to be told and not only the
+	 * log.
+	 */
+	static FCommandResult EnablePlugin(FEditor& Editor, const std::string& Name);
+
+	/**
+	 * Plugin.Disable: disables a plugin for the project, and loads the scene again without its classes. The result
+	 * says why if nothing was changed, as when another plugin that the project enables depends on it, which the user
+	 * has to be told and not only the log.
+	 */
+	static FCommandResult DisablePlugin(FEditor& Editor, const std::string& Name);
+
 	/** Scene.List: returns the scene files of the project, or none if no project is open. */
 	static std::vector<std::string> ListScenes(FEditor& Editor);
 
