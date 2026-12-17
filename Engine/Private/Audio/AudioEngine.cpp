@@ -42,15 +42,15 @@ namespace
 		}
 	}
 
-	/** Returns the configuration of miniaudio's engine that every audio engine has. */
+	/**
+	 * Returns the configuration of miniaudio's engine that every audio engine has, in which a sound that moves slides
+	 * to its new loudness in each channel over miniaudio's 8 ms.
+	 */
 	ma_engine_config MakeEngineConfig()
 	{
 		ma_engine_config Config = ma_engine_config_init();
 		Config.channels = static_cast<ma_uint32>(FAudioEngine::ChannelCount);
 		Config.sampleRate = static_cast<ma_uint32>(FAudioEngine::SampleRate);
-		// A sound that moves has its new loudness in each channel from its second sample on. miniaudio would otherwise
-		// slide to it over 8 ms, and how a sound moves within a frame would depend on the frames before.
-		Config.gainSmoothTimeInFrames = 1;
 		return Config;
 	}
 
@@ -69,6 +69,10 @@ std::unique_ptr<FAudioEngine> FAudioEngine::CreateOffline(EAudioAdvance Advance)
 	// Without a device, miniaudio starts no thread and asks nothing of the system: it mixes when it is read.
 	ma_engine_config Config = MakeEngineConfig();
 	Config.noDevice = MA_TRUE;
+	// A sound that moves has its new loudness in each channel from its second sample on, so that a test can check it in
+	// the frame in which the sound moved: miniaudio's slide over 8 ms comes exactly to its end only where the engine is
+	// read in pieces at least that long, so how a sound moves within a frame would depend on the frames before.
+	Config.gainSmoothTimeInFrames = 1;
 	const ma_result Result = ma_engine_init(&Config, &Created->Engine);
 	WW_CHECKF(
 		Result == MA_SUCCESS, "An audio engine without a device could not be made: {}", ma_result_description(Result));
@@ -101,7 +105,8 @@ std::unique_ptr<FAudioEngine> FAudioEngine::CreateWithDevice(EAudioDeviceBackend
 		return nullptr;
 	}
 
-	// The engine starts the device once it is ready to be read from.
+	// The engine starts the device once it is ready to be read from. It keeps miniaudio's slide of the loudness over
+	// 8 ms, without which a sound that a game moves would be heard to step in loudness sixty times a second.
 	ma_engine_config Config = MakeEngineConfig();
 	Config.pDevice = &Created->Device;
 	Result = ma_engine_init(&Config, &Created->Engine);

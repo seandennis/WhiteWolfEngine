@@ -48,7 +48,8 @@ public:
 
 	/**
 	 * Sets where the sound is from the listener, along the listener's own axes: +X to its right, +Y up and -Z in front.
-	 * The loudness of each channel slides to the new place over the first sample mixed after the call.
+	 * The loudness of each channel slides to the new place over the first sample mixed after the call in an engine
+	 * without a device, and over 8 ms in one with a device.
 	 */
 	void SetPosition(const FVector3f& Position);
 
