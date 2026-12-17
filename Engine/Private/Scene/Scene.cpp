@@ -7,8 +7,14 @@
 #include "Physics/PhysicsWorld.h"
 #include "Physics/RigidBodyComponent.h"
 
+#include <glm/geometric.hpp>
+
 #include <algorithm>
 #include <cmath>
+#include <format>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
 
 constinit FLogCategory LogScene("LogScene", ELogVerbosity::Log);
@@ -59,9 +65,19 @@ namespace
 		return Gathered;
 	}
 
+	/** Where the fatal errors of play calls made from inside a game say that they were made. */
+	constexpr std::string_view InsideGameWords =
+		"from inside a component's BeginPlay, Tick or EndPlay, or a collision or trigger callback";
+
+	/** Returns true if every component of a place is a finite number. */
+	bool IsFinite(const FVector& Vector)
+	{
+		return std::isfinite(Vector.x) && std::isfinite(Vector.y) && std::isfinite(Vector.z);
+	}
+
 	/**
-	 * Counts a call of a component's BeginPlay, Tick or EndPlay for as long as it runs, also when it ends in a fatal
-	 * error that a test has turned into an exception.
+	 * Counts a call of a component's BeginPlay, Tick or EndPlay, or a collision or trigger callback, for as long as it
+	 * runs, also when it ends in a fatal error that a test has turned into an exception.
 	 */
 	class FPlayCallScope
 	{
@@ -205,8 +221,7 @@ void WScene::DestroyAllEntities()
 
 void WScene::BeginPlay(double FrameSeconds, const FPlayServices& Services)
 {
-	WW_CHECKF(
-		PlayCallDepth == 0, "Scene '{}' cannot begin play from inside a component's BeginPlay, Tick or EndPlay", Name);
+	WW_CHECKF(PlayCallDepth == 0, "Scene '{}' cannot begin play {}", Name, InsideGameWords);
 	WW_CHECKF(IsValid(this), "Scene '{}' cannot begin play: it has been destroyed", Name);
 	WW_CHECKF(!bIsPlaying, "Scene '{}' cannot begin play: it plays already", Name);
 	WW_CHECKF(std::isfinite(FrameSeconds) && FrameSeconds > 0.0,
@@ -254,9 +269,7 @@ void WScene::BeginPlay(double FrameSeconds, const FPlayServices& Services)
 
 void WScene::StepFrame()
 {
-	WW_CHECKF(PlayCallDepth == 0,
-		"Scene '{}' cannot play a frame from inside a component's BeginPlay, Tick or EndPlay",
-		Name);
+	WW_CHECKF(PlayCallDepth == 0, "Scene '{}' cannot play a frame {}", Name, InsideGameWords);
 	WW_CHECKF(bIsPlaying, "Scene '{}' cannot play a frame: it does not play", Name);
 
 	// The count goes up first, so that what ticks sees the time that its frame brings the game to.
@@ -286,14 +299,14 @@ void WScene::StepFrame()
 	}
 
 	// After the ticks, so that what the components did in the frame, the places they gave and the pushes, is in the
-	// step, and what ticks in the next frame finds the bodies where the step put them.
+	// step, and what ticks in the next frame finds the bodies where the step put them. The step ends by telling
+	// components of what began and stopped touching in it.
 	PhysicsWorld->Step(*this, PlayFrameSeconds);
 }
 
 void WScene::EndPlay()
 {
-	WW_CHECKF(
-		PlayCallDepth == 0, "Scene '{}' cannot end play from inside a component's BeginPlay, Tick or EndPlay", Name);
+	WW_CHECKF(PlayCallDepth == 0, "Scene '{}' cannot end play {}", Name, InsideGameWords);
 	if (!bIsPlaying)
 	{
 		return;
@@ -344,13 +357,63 @@ WPhysicsBackend* WScene::GetPhysicsBackend() const
 	return PhysicsBackend;
 }
 
+bool WScene::RayCastPhysics(const FVector& Start,
+	const FVector3f& Direction,
+	double MaxDistance,
+	TObjectPtr<WEntity>& OutEntity,
+	FVector& OutPoint,
+	FVector3f& OutNormal) const
+{
+	// The arguments are looked at whether or not the scene plays, so that a mistake in them is named wherever it is
+	// made. The length is taken in double precision, in which every direction of finite components, not all of them
+	// zero, has one: in single precision the squares of very small or very large components would not.
+	const FVector DirectionInDouble(Direction);
+	const double Length = glm::length(DirectionInDouble);
+	std::string Problem;
+	if (!IsFinite(Start))
+	{
+		Problem = std::format("the start ({}, {}, {}), which is not finite", Start.x, Start.y, Start.z);
+	}
+	else if (!std::isfinite(Length))
+	{
+		Problem = std::format("the direction ({}, {}, {}), which is not finite", Direction.x, Direction.y, Direction.z);
+	}
+	else if (Length == 0.0)
+	{
+		Problem = std::format("the direction ({}, {}, {}), which has no length", Direction.x, Direction.y, Direction.z);
+	}
+	else if (!(std::isfinite(MaxDistance) && MaxDistance > 0.0))
+	{
+		Problem = std::format("the distance {}, which is not finite and above zero", MaxDistance);
+	}
+	if (!Problem.empty())
+	{
+		WW_LOG(LogPhysics, Warning, "Scene '{}': RayCastPhysics was given {}, and meets nothing.", Name, Problem);
+		return false;
+	}
+
+	// As the game ends, its components are told that it is over before its physics goes.
+	if (!bIsPlaying || PhysicsWorld == nullptr)
+	{
+		return false;
+	}
+	const std::optional<FPhysicsWorld::FRayHit> Hit =
+		PhysicsWorld->RayCast(Start, FVector3f(DirectionInDouble / Length), MaxDistance);
+	if (!Hit.has_value() || Hit->Entity == nullptr)
+	{
+		return false;
+	}
+	OutEntity = Hit->Entity;
+	OutPoint = Hit->Point;
+	OutNormal = Hit->Normal;
+	return true;
+}
+
 void WScene::OnDestroyed()
 {
 	Super::OnDestroyed();
 
-	WW_CHECKF(PlayCallDepth == 0,
-		"Scene '{}' cannot be destroyed from inside a component's BeginPlay, Tick or EndPlay",
-		Name);
+	WW_CHECKF(PlayCallDepth == 0, "Scene '{}' cannot be destroyed {}", Name, InsideGameWords);
 	// A game that is going on ends before the entities go, so that its components are told that the game ended,
 	// in the order in which a game ends, rather than one by one that they were destroyed.
 	EndPlay();
@@ -403,6 +466,31 @@ void WScene::EndComponentPlay(WComponent& Component, EEndPlayReason Reason)
 	// Cleared before the call, so that the component is told only once, whatever it destroys in EndPlay.
 	Component.bHasBegunPlay = false;
 	Component.EndPlay(Reason);
+}
+
+void WScene::BeginComponentCollision(
+	WComponent& Component, WEntity* Other, const FVector& Point, const FVector3f& Normal)
+{
+	const FPlayCallScope CallScope(PlayCallDepth);
+	Component.OnCollisionBegin(Other, Point, Normal);
+}
+
+void WScene::EndComponentCollision(WComponent& Component, WEntity* Other)
+{
+	const FPlayCallScope CallScope(PlayCallDepth);
+	Component.OnCollisionEnd(Other);
+}
+
+void WScene::EnterComponentTrigger(WComponent& Component, WEntity* Other)
+{
+	const FPlayCallScope CallScope(PlayCallDepth);
+	Component.OnTriggerEnter(Other);
+}
+
+void WScene::LeaveComponentTrigger(WComponent& Component, WEntity* Other)
+{
+	const FPlayCallScope CallScope(PlayCallDepth);
+	Component.OnTriggerLeave(Other);
 }
 
 int64 WScene::AllocateId()

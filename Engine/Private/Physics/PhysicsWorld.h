@@ -9,24 +9,28 @@
 #include "Physics/PhysicsShape.h"
 
 #include <array>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 class IPhysicsScene;
 class WComponent;
+class WEntity;
 class WRigidBodyComponent;
 class WScene;
+struct FPhysicsContact;
 
 /**
  * The physics of one game (D-122): what a scene that plays keeps from its BeginPlay to its EndPlay, between its rigid
  * bodies (WRigidBodyComponent) and the physics scene of its backend (IPhysicsScene), which nothing else speaks to.
  *
- * Its step comes after the ticks of every frame (WScene::StepFrame), and does six things in order:
+ * Its step comes after the ticks of every frame (WScene::StepFrame), and does seven things in order:
  *  1. makes the bodies of the rigid bodies that have begun play and have none, in the order of the scene, from their
  *     motion, mass and colliders and the world scale of their entities as they are then, and warns once about a body
  *     whose rigid body, colliders or scale changed after it was made, which it does not change;
@@ -36,7 +40,18 @@ class WScene;
  *  4. gives the dynamic bodies the velocities, impulses and forces that their rigid bodies were given;
  *  5. lets the physics scene step;
  *  6. writes the place of every dynamic body to its entity, in the order of the scene, so that a parent is written
- *     before its child, and gives every rigid body its body's velocities.
+ *     before its child, and gives every rigid body its body's velocities;
+ *  7. tells the components of the entities whose bodies began or stopped touching what happened (D-123).
+ *
+ * What touches is kept as two sets of pairs of bodies, which the contacts of each step make anew: a pair touches
+ * through a trigger while a contact that involves a trigger joins its bodies (FPhysicsContact::bInvolvesTrigger), and
+ * collides while a contact without one does, so that one pair can do both. A pair that is in a set after a step and
+ * was not after the step before begins; one that was and is not, because its bodies parted or one of them was taken
+ * out of the physics, ends. The ends come first, then the beginnings, each in the order of the pairs, by the lower
+ * identifier of their two entities and then by the higher, and for one pair the trigger before the collision. Of a
+ * pair, the entity with the lower identifier is told first, each of its components that has begun play in the order
+ * of the entity, and then the other. Every call goes through weak references, so that an entity or component that a
+ * call before it destroyed is not called, and the other entity is given as null from then on.
  *
  * The physics origin, from which every location that the physics scene is given is measured, is the place of the
  * first body that the game makes, rounded to whole metres. A game without a backend makes no body, and warns once,
@@ -65,16 +80,42 @@ public:
 	FPhysicsWorld(const FPhysicsWorld&) = delete;
 	FPhysicsWorld& operator=(const FPhysicsWorld&) = delete;
 
+	/** Where a ray through the physics meets a body first, in the world (RayCast). */
+	struct FRayHit
+	{
+		/** The entity whose body the ray meets, or null where it is being destroyed and its body is still there. */
+		WEntity* Entity = nullptr;
+
+		/** Where the ray meets the body, in the world. */
+		FVector Point = FVector(0.0);
+
+		/** Which way the surface faces there, towards where the ray comes from. */
+		FVector3f Normal = FVector3f(0.0f, 1.0f, 0.0f);
+	};
+
 	/**
-	 * Plays the physics of one frame of a scene: the six things that the class comment names.
+	 * Plays the physics of one frame of a scene: the seven things that the class comment names.
 	 *
 	 * @param Scene The scene whose game this is, after its components ticked in the frame.
 	 * @param Seconds How long the frame is, finite and above zero.
 	 */
-	void Step(const WScene& Scene, double Seconds);
+	void Step(WScene& Scene, double Seconds);
 
-	/** Takes the body of a rigid body out of the physics scene, if it has one. */
+	/**
+	 * Takes the body of a rigid body out of the physics scene, if it has one. The pairs of bodies that it is one of end
+	 * in the next step, as the physics scene reports it in no contact from now on.
+	 */
 	void RemoveBody(const WRigidBodyComponent& RigidBody);
+
+	/**
+	 * Returns where a ray first meets a body, as the physics scene says, or nothing in a game without a backend or
+	 * before the game has made a body.
+	 *
+	 * @param Start Where the ray begins, in the world, finite.
+	 * @param Direction Which way the ray goes, of unit length.
+	 * @param MaxDistance How far along the ray to look, finite and above zero.
+	 */
+	std::optional<FRayHit> RayCast(const FVector& Start, const FVector3f& Direction, double MaxDistance) const;
 
 	/**
 	 * Returns how a warning of the physics names a component: "Entity 'Crate', WBoxColliderComponent 7", or
@@ -132,6 +173,10 @@ private:
 		/** The number by which the physics scene names the body. */
 		int64 Number = 0;
 
+		/** The entity of the rigid body, and its identifier, which the contacts and rays of the body are given to. */
+		TWeakObjectPtr<WEntity> Entity;
+		int64 EntityId = 0;
+
 		/** What the body was made from. */
 		FBodyInputs Inputs;
 
@@ -149,6 +194,49 @@ private:
 		bool bHasWarnedOfChange = false;
 	};
 
+	/** One of the two entities of a pair of bodies that touch. */
+	struct FTouchSide
+	{
+		/** The entity whose body it is. */
+		TWeakObjectPtr<WEntity> Entity;
+
+		/** The identifier of the entity, which orders the pairs also once the entity is destroyed. */
+		int64 EntityId = 0;
+	};
+
+	/** Two bodies that touch, through a trigger or otherwise, as the step after which they touched reported them. */
+	struct FTouch
+	{
+		/** The two entities, that with the lower identifier first. */
+		std::array<FTouchSide, 2> Sides;
+
+		/** Where the bodies touched, in the world: the first point of the pair that the step reported. */
+		FVector Point = FVector(0.0);
+
+		/** The direction in which the second side pushes the first there, of unit length. */
+		FVector3f Normal = FVector3f(0.0f, 1.0f, 0.0f);
+	};
+
+	/** Pairs of bodies that touch, by their numbers, the lower first. */
+	using FTouches = std::map<std::pair<int64, int64>, FTouch>;
+
+	/** What step 7 tells the components of a pair, in the order in which it is told of one pair. */
+	enum class ETouchChange : uint8
+	{
+		TriggerLeft,
+		CollisionEnded,
+		TriggerEntered,
+		CollisionBegan,
+	};
+
+	/** A change of one pair that step 7 tells the components of its entities. */
+	struct FTouchEvent
+	{
+		ETouchChange Change = ETouchChange::TriggerLeft;
+		std::pair<int64, int64> Numbers;
+		FTouch Touch;
+	};
+
 	/**
 	 * Returns the rigid bodies of a scene that have begun play and are the first of their entities, in the order of
 	 * the scene. Drops the forces and impulses that every other rigid body was given, and, with a backend, warns once
@@ -159,7 +247,11 @@ private:
 	/** Step 1: makes the bodies that are missing, and warns once about each body whose inputs changed. */
 	void MakeBodies(const std::vector<WRigidBodyComponent*>& RigidBodies);
 
-	/** Makes the body of a rigid body, unless its entity is not at a finite place. */
+	/**
+	 * Makes the body of a rigid body, unless its entity is not at a finite place. A number that the physics scene gave
+	 * a body of the game before, also one that has been taken out since, is a fatal error: the scene broke its
+	 * contract.
+	 */
 	void MakeBody(const WRigidBodyComponent& RigidBody);
 
 	/** Warns once if what a body would be made from now is not what it was made from. */
@@ -181,8 +273,41 @@ private:
 	/** Step 6: writes where the dynamic bodies are to their entities, and every body's velocities to its rigid body. */
 	void WriteBodies(const std::vector<WRigidBodyComponent*>& RigidBodies);
 
+	/**
+	 * Step 7: makes the two sets of pairs anew from the contacts of the step, and tells the components of the pairs
+	 * that ended and began. A contact that names a body that the game does not have, or the same body twice, is a
+	 * fatal error: the physics scene broke its contract.
+	 */
+	void TellTouches(WScene& Scene, const std::vector<FPhysicsContact>& Contacts);
+
+	/** Adds a contact to the pairs of a set, unless its pair has a point already. */
+	void AddTouch(FTouches& Touches, const FPhysicsContact& Contact) const;
+
+	/** Adds to OutEvents a change for every pair that is in From and not in Without. */
+	static void CollectChanges(
+		const FTouches& From, const FTouches& Without, ETouchChange Change, std::vector<FTouchEvent>& OutEvents);
+
+	/**
+	 * Tells the components of one side of a pair of a change, each that has begun play, in the order of the entity.
+	 * Does nothing if the side's entity has been destroyed.
+	 *
+	 * @param Normal The direction in which the other side pushes this one, for a collision that began.
+	 */
+	static void TellSide(WScene& Scene,
+		ETouchChange Change,
+		const FTouchSide& Side,
+		const FTouchSide& OtherSide,
+		const FVector& Point,
+		const FVector3f& Normal);
+
 	/** Returns the body of a rigid body, or null if it has none. */
 	FBody* FindBody(const WRigidBodyComponent& RigidBody);
+
+	/**
+	 * Returns the body that the physics scene names by a number. A number of no body of the game is a fatal error: the
+	 * physics scene reports only the bodies that it has.
+	 */
+	const FBody& GetBodyByNumber(int64 Number) const;
 
 	/**
 	 * Returns what a body of a rigid body would be made from now, with the colliders at a scale.
@@ -208,6 +333,21 @@ private:
 
 	/** The bodies of the game, by the identifiers of their rigid bodies. */
 	std::unordered_map<int64, FBody> Bodies;
+
+	/** The identifiers of the rigid bodies of the bodies of the game, by the numbers of the bodies. */
+	std::unordered_map<int64, int64> RigidBodyIdsByNumber;
+
+	/**
+	 * Every number that the physics scene has given a body of the game, also of a body that has been taken out since:
+	 * a number given twice would carry a pair of the sets over to a body that never touched anything.
+	 */
+	std::unordered_set<int64> GivenNumbers;
+
+	/** The pairs of bodies that collided, through shapes that are no trigger, after the last step. */
+	FTouches Collisions;
+
+	/** The pairs of bodies that touched through a trigger after the last step. */
+	FTouches Triggers;
 
 	/** The rigid bodies that were warned about as not the first of their entities. */
 	std::unordered_set<int64> ExtraRigidBodies;

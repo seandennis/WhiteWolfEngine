@@ -44,6 +44,23 @@ void WComponent::EndPlay([[maybe_unused]] EEndPlayReason Reason)
 {
 }
 
+void WComponent::OnCollisionBegin(
+	[[maybe_unused]] WEntity* Other, [[maybe_unused]] const FVector& Point, [[maybe_unused]] const FVector3f& Normal)
+{
+}
+
+void WComponent::OnCollisionEnd([[maybe_unused]] WEntity* Other)
+{
+}
+
+void WComponent::OnTriggerEnter([[maybe_unused]] WEntity* Other)
+{
+}
+
+void WComponent::OnTriggerLeave([[maybe_unused]] WEntity* Other)
+{
+}
+
 void WComponent::OnDestroyed()
 {
 	Super::OnDestroyed();

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Math/Vector.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/ObjectMacros.h"
 #include "Object/ObjectPtr.h"
@@ -35,15 +36,16 @@ extern ENGINE_API FLogCategory LogScene;
  * Destroy() destroys the scene together with everything in it, and asks the garbage collector to start a
  * collection on its next tick instead of waiting for its timer, so that the memory of the old scene is on its way
  * out before a new one is loaded. A scene that plays ends its game first; destroying it from inside a component's
- * BeginPlay, Tick or EndPlay is a fatal error.
+ * BeginPlay, Tick or EndPlay, or a collision or trigger callback, is a fatal error.
  *
  * A scene is also what plays a game. Between BeginPlay and EndPlay it plays in frames (StepFrame), each of which
  * stands for the same length of game time, and in which its components begin play and tick (WComponent::BeginPlay
  * and Tick) in the order of the scene: each root entity followed by its descendants, parents before children, and
  * the components of an entity in the order they were added. They end play (WComponent::EndPlay) when they leave the
- * game or it ends. After the ticks of a frame, the physics of the game steps, and moves the entities of its dynamic
- * rigid bodies (WRigidBodyComponent, D-122). Nothing in a frame reads a clock, so the same scene played for the same
- * number of frames comes out the same.
+ * game or it ends. After the ticks of a frame, the physics of the game steps, moves the entities of its dynamic
+ * rigid bodies (WRigidBodyComponent, D-122), and tells the components of entities whose bodies began or stopped
+ * touching (WComponent::OnCollisionBegin and the others, D-123). Nothing in a frame reads a clock, so the same scene
+ * played for the same number of frames comes out the same.
  */
 WCLASS()
 class ENGINE_API WScene : public WObject
@@ -132,7 +134,7 @@ public:
 	 *
 	 * A fatal error if the scene plays already or has been destroyed, if FrameSeconds is not a number of seconds
 	 * above zero, if the physics backend is not a class of physics backend, is abstract or makes no physics scene, or
-	 * if it is called from inside a component's BeginPlay, Tick or EndPlay.
+	 * if it is called from inside a component's BeginPlay, Tick or EndPlay, or a collision or trigger callback.
 	 *
 	 * @param FrameSeconds The game time that a frame stands for.
 	 * @param Services What the game is given from outside the scene.
@@ -143,11 +145,12 @@ public:
 	 * Plays one frame. First the components that were attached since the last frame begin play, now that whoever
 	 * attached them has set them up; then every component whose class ticks (WComponent::bCanEverTick) ticks; then
 	 * the physics of the game steps through the frame, and writes where its dynamic rigid bodies are to their
-	 * entities, so that what ticks in the next frame finds them there (D-122). A component attached during the frame
-	 * begins at the start of the next one. A component destroyed during the frame ends play at once and does not tick.
+	 * entities, so that what ticks in the next frame finds them there (D-122); and last the components of the entities
+	 * whose bodies began or stopped touching in the step are told (D-123). A component attached during the frame begins
+	 * at the start of the next one. A component destroyed during the frame ends play at once and does not tick.
 	 *
 	 * A fatal error if the scene does not play, or if it is called from inside a component's BeginPlay, Tick or
-	 * EndPlay.
+	 * EndPlay, or a collision or trigger callback.
 	 */
 	void StepFrame();
 
@@ -155,11 +158,13 @@ public:
 	 * Ends the game: every component that began play ends it (EEndPlayReason::PlayEnded), in the reverse of the order
 	 * of the scene as it is now, the last component of the last entity first. That is the reverse of the order in
 	 * which they began, unless the game attached components or moved entities. A component that was attached since
-	 * the last frame has not begun, and is not told. Then the physics scene of the game is destroyed. The frame count
-	 * is kept until the scene begins play again, which it can. Destroying a scene that plays ends its game first. Does
-	 * nothing if the scene does not play.
+	 * the last frame has not begun, and is not told. Then the physics scene of the game is destroyed, which ends no
+	 * collision and leaves no trigger: the components have ended play. The frame count is kept until the scene begins
+	 * play again, which it can. Destroying a scene that plays ends its game first. Does nothing if the scene does not
+	 * play.
 	 *
-	 * A fatal error if it is called from inside a component's BeginPlay, Tick or EndPlay.
+	 * A fatal error if it is called from inside a component's BeginPlay, Tick or EndPlay, or a collision or trigger
+	 * callback.
 	 */
 	void EndPlay();
 
@@ -184,6 +189,34 @@ public:
 	 */
 	WPhysicsBackend* GetPhysicsBackend() const;
 
+	/**
+	 * Returns whether a ray through the physics of the game meets the shape of a rigid body, a trigger as well as any
+	 * other, and where it meets the first (D-123), as the physics of the backend says: the bodies are those that the
+	 * game has made, each with the shapes that it was made with, in the first step after its rigid body began play
+	 * (D-122), so that a rigid body that began play in this frame has no body yet. Outside a game, as the game ends, in
+	 * a game without physics and before the game has made a body, it meets nothing, and so does a ray that meets the
+	 * body of an entity that is being destroyed and whose rigid body has yet to end play.
+	 *
+	 * A start that is not finite, a direction that is not finite or has no length, and a distance that is not finite
+	 * and above zero are refused with a warning to LogPhysics, and the ray meets nothing.
+	 *
+	 * @param Start Where the ray begins, in the world.
+	 * @param Direction Which way the ray goes, along the world's axes, of any length but zero.
+	 * @param MaxDistance How far along the ray to look, in metres.
+	 * @param OutEntity Receives the entity whose body the ray meets first. It is left as it was where the ray meets
+	 * nothing, and so are OutPoint and OutNormal.
+	 * @param OutPoint Receives where the ray meets that body, in the world.
+	 * @param OutNormal Receives which way the surface faces there, of unit length, towards where the ray comes from.
+	 * @return True if the ray meets a body.
+	 */
+	WFUNCTION(BlueprintCallable, Category = "Physics")
+	bool RayCastPhysics(const FVector& Start,
+		const FVector3f& Direction,
+		double MaxDistance,
+		TObjectPtr<WEntity>& OutEntity,
+		FVector& OutPoint,
+		FVector3f& OutNormal) const;
+
 protected:
 	void OnDestroyed() override;
 
@@ -194,6 +227,7 @@ protected:
 	void BeginDestroy() override;
 
 private:
+	friend class FPhysicsWorld;
 	friend class FSceneSerializer;
 	friend class WEntity;
 	friend class WRigidBodyComponent;
@@ -209,6 +243,30 @@ private:
 
 	/** Has a component that began play end it, counting the call in PlayCallDepth. Does nothing for any other. */
 	void EndComponentPlay(WComponent& Component, EEndPlayReason Reason);
+
+	/**
+	 * Tells a component that a collision of its entity began (WComponent::OnCollisionBegin), counting the call in
+	 * PlayCallDepth.
+	 */
+	void BeginComponentCollision(WComponent& Component, WEntity* Other, const FVector& Point, const FVector3f& Normal);
+
+	/**
+	 * Tells a component that a collision of its entity ended (WComponent::OnCollisionEnd), counting the call in
+	 * PlayCallDepth.
+	 */
+	void EndComponentCollision(WComponent& Component, WEntity* Other);
+
+	/**
+	 * Tells a component that its entity entered a trigger (WComponent::OnTriggerEnter), counting the call in
+	 * PlayCallDepth.
+	 */
+	void EnterComponentTrigger(WComponent& Component, WEntity* Other);
+
+	/**
+	 * Tells a component that its entity left a trigger (WComponent::OnTriggerLeave), counting the call in
+	 * PlayCallDepth.
+	 */
+	void LeaveComponentTrigger(WComponent& Component, WEntity* Other);
 
 	/** Creates an entity with a given identifier. ParentEntity, if not null, must be a valid entity of this scene. */
 	WEntity* CreateEntityWithId(const std::string& EntityName, WEntity* ParentEntity, int64 EntityId);
@@ -245,7 +303,10 @@ private:
 	/** The number of frames played since the game began. */
 	int64 PlayedFrameCount = 0;
 
-	/** How many calls of components' BeginPlay, Tick and EndPlay are running, one inside another. */
+	/**
+	 * How many calls of components' BeginPlay, Tick and EndPlay, and of their collision and trigger callbacks, are
+	 * running, one inside another.
+	 */
 	int32 PlayCallDepth = 0;
 
 	/** The object of the physics backend of the game, from BeginPlay until EndPlay, or null without one. */

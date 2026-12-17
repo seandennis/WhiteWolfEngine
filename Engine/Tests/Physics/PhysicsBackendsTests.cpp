@@ -10,6 +10,7 @@
 #include "Physics/PhysicsBodyDescription.h"
 #include "Physics/PhysicsBodyState.h"
 #include "Physics/PhysicsContact.h"
+#include "Physics/PhysicsRayHit.h"
 #include "Physics/PhysicsScene.h"
 #include "Physics/TestPhysics.h"
 #include "Plugins/PluginManager.h"
@@ -22,6 +23,7 @@
 #include <initializer_list>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -342,5 +344,94 @@ TEST_SUITE("WTestPhysicsBackend")
 				"Step 0.5",
 				"RemoveBody 1",
 				"DestroyScene"});
+	}
+
+	TEST_CASE(
+		"The tests' own scene reports the contacts and the ray hits that a test sets, leaving out a removed body's")
+	{
+		const FScopedObjectTest ObjectTest;
+		const FScopedPhysicsRecord Record;
+		const std::unique_ptr<IPhysicsScene> Scene = CreateTestScene();
+		const int64 First = Scene->AddBody(DescribeBody(EBodyMotion::Dynamic, FVector(0.0)));
+		const int64 Second = Scene->AddBody(DescribeBody(EBodyMotion::Static, FVector(0.0, -1.0, 0.0)));
+		const int64 Third = Scene->AddBody(DescribeBody(EBodyMotion::Static, FVector(0.0, 1.0, 0.0)));
+		FTestPhysicsRecord& Physics = FTestPhysicsRecord::Get();
+		FPhysicsContact Collision;
+		Collision.FirstBody = First;
+		Collision.SecondBody = Second;
+		Collision.Point = FVector(0.0, -0.5, 0.0);
+		Collision.Normal = FVector3f(0.0f, 1.0f, 0.0f);
+		FPhysicsContact Trigger;
+		Trigger.FirstBody = Third;
+		Trigger.SecondBody = First;
+		Trigger.bInvolvesTrigger = true;
+		// A body that the scene never made is reported, so that a test can see the engine refuse it.
+		FPhysicsContact Unknown;
+		Unknown.FirstBody = First;
+		Unknown.SecondBody = 9;
+		Physics.Contacts = {Collision, Trigger, Unknown};
+		FPhysicsRayHit Hit;
+		Hit.Body = Second;
+		Hit.Point = FVector(0.0, -0.5, 0.0);
+		Hit.Normal = FVector3f(0.0f, 1.0f, 0.0f);
+		Hit.Distance = 2.5;
+		Physics.RayHit = Hit;
+		Physics.Calls.clear();
+
+		const FVector RayStart(0.0, 2.0, 0.0);
+		const FVector3f Down(0.0f, -1.0f, 0.0f);
+
+		std::vector<FPhysicsContact> FirstContacts;
+		Scene->Step(0.5, FirstContacts);
+		std::vector<FPhysicsContact> SecondContacts{Unknown};
+		Scene->Step(0.5, SecondContacts);
+		const std::optional<FPhysicsRayHit> BeforeRemoval = Scene->RayCast(RayStart, Down, 10.0);
+		Scene->RemoveBody(Second);
+		std::vector<FPhysicsContact> AfterRemoval;
+		Scene->Step(0.5, AfterRemoval);
+		const std::optional<FPhysicsRayHit> OfRemoved = Scene->RayCast(RayStart, Down, 10.0);
+		// A body that the scene never made is met, so that a test can see the engine refuse it.
+		FPhysicsRayHit UnknownHit = Hit;
+		UnknownHit.Body = 9;
+		Physics.RayHit = UnknownHit;
+		const std::optional<FPhysicsRayHit> OfUnknown = Scene->RayCast(RayStart, Down, 10.0);
+		Physics.RayHit.reset();
+		const std::optional<FPhysicsRayHit> Miss = Scene->RayCast(FVector(1.0), FVector3f(1.0f, 0.0f, 0.0f), 0.5);
+
+		CHECK(FirstContacts == std::vector<FPhysicsContact>{Collision, Trigger, Unknown});
+		CHECK(SecondContacts == FirstContacts);
+		CHECK(AfterRemoval == std::vector<FPhysicsContact>{Trigger, Unknown});
+		CHECK(BeforeRemoval == Hit);
+		CHECK_FALSE(OfRemoved.has_value());
+		CHECK(OfUnknown == UnknownHit);
+		CHECK_FALSE(Miss.has_value());
+		CHECK(Physics.Calls ==
+			std::vector<std::string>{"Step 0.5",
+				"Step 0.5",
+				"RayCast (0, 2, 0) (0, -1, 0) 10",
+				"RemoveBody 2",
+				"Step 0.5",
+				"RayCast (0, 2, 0) (0, -1, 0) 10",
+				"RayCast (0, 2, 0) (0, -1, 0) 10",
+				"RayCast (1, 1, 1) (1, 0, 0) 0.5"});
+	}
+
+	TEST_CASE("A scene of the tests' own backend gives the next body the number that a test sets, and then its own")
+	{
+		const FScopedObjectTest ObjectTest;
+		const FScopedPhysicsRecord Record;
+		const std::unique_ptr<IPhysicsScene> Scene = CreateTestScene();
+		FTestPhysicsRecord& Physics = FTestPhysicsRecord::Get();
+
+		const int64 First = Scene->AddBody(DescribeBody(EBodyMotion::Dynamic, FVector(0.0)));
+		Physics.NextBodyNumber = First;
+		const int64 Again = Scene->AddBody(DescribeBody(EBodyMotion::Static, FVector(0.0, -1.0, 0.0)));
+		const int64 Next = Scene->AddBody(DescribeBody(EBodyMotion::Static, FVector(0.0, 1.0, 0.0)));
+
+		CHECK(First == 1);
+		CHECK(Again == 1);
+		CHECK(Next == 2);
+		CHECK_FALSE(Physics.NextBodyNumber.has_value());
+		CHECK(Physics.FindCalls({"AddBody"}) == std::vector<std::string>{"AddBody 1", "AddBody 1", "AddBody 2"});
 	}
 }

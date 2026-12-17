@@ -5,11 +5,13 @@
 #include "Object/GarbageCollector.h"
 #include "Physics/PhysicsContact.h"
 #include "Physics/PhysicsRayHit.h"
+#include "Scene/Entity.h"
 #include "TestSupport/ScopedLogCapture.h"
 
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <optional>
 #include <utility>
 
 FTestPhysicsRecord& FTestPhysicsRecord::Get()
@@ -75,22 +77,32 @@ FTestPhysicsScene::~FTestPhysicsScene()
 
 int64 FTestPhysicsScene::AddBody(const FPhysicsBodyDescription& Description)
 {
-	++LastBody;
-	FBody& Body = Bodies[LastBody];
+	FTestPhysicsRecord& Record = FTestPhysicsRecord::Get();
+	int64 Number = 0;
+	if (Record.NextBodyNumber.has_value())
+	{
+		Number = *Record.NextBodyNumber;
+		Record.NextBodyNumber.reset();
+	}
+	else
+	{
+		Number = ++LastBody;
+	}
+	FBody& Body = Bodies[Number];
 	Body.Motion = Description.Motion;
 	Body.State.Location = Description.Location;
 	Body.State.Rotation = Description.Rotation;
 
-	FTestPhysicsRecord& Record = FTestPhysicsRecord::Get();
-	Record.Calls.push_back(std::format("AddBody {}", LastBody));
+	Record.Calls.push_back(std::format("AddBody {}", Number));
 	Record.MadeBodies.push_back(Description);
-	return LastBody;
+	return Number;
 }
 
 void FTestPhysicsScene::RemoveBody(int64 Body)
 {
 	FindBody(Body);
 	Bodies.erase(Body);
+	RemovedBodies.insert(Body);
 	FTestPhysicsRecord::Get().Calls.push_back(std::format("RemoveBody {}", Body));
 }
 
@@ -181,15 +193,31 @@ void FTestPhysicsScene::Step(double Seconds, std::vector<FPhysicsContact>& OutCo
 		}
 	}
 	Record.StatesAfterNextStep.clear();
+
 	OutContacts.clear();
+	for (const FPhysicsContact& Contact : Record.Contacts)
+	{
+		const bool bNamesRemovedBody =
+			RemovedBodies.contains(Contact.FirstBody) || RemovedBodies.contains(Contact.SecondBody);
+		if (!bNamesRemovedBody)
+		{
+			OutContacts.push_back(Contact);
+		}
+	}
 }
 
-std::optional<FPhysicsRayHit> FTestPhysicsScene::RayCast([[maybe_unused]] const FVector& Start,
-	[[maybe_unused]] const FVector3f& Direction,
-	[[maybe_unused]] double MaxDistance) const
+std::optional<FPhysicsRayHit> FTestPhysicsScene::RayCast(
+	const FVector& Start, const FVector3f& Direction, double MaxDistance) const
 {
-	// A ray meets nothing in this scene.
-	return std::nullopt;
+	// Written down, though it changes nothing, so that a test sees what the scene was asked.
+	FTestPhysicsRecord& Record = FTestPhysicsRecord::Get();
+	Record.Calls.push_back(std::format(
+		"RayCast {} {} {}", FTestPhysicsRecord::Describe(Start), FTestPhysicsRecord::Describe(Direction), MaxDistance));
+	if (Record.RayHit.has_value() && RemovedBodies.contains(Record.RayHit->Body))
+	{
+		return std::nullopt;
+	}
+	return Record.RayHit;
 }
 
 int32 FTestPhysicsScene::GetBodyCount() const
@@ -219,6 +247,48 @@ std::unique_ptr<IPhysicsScene> WTestPhysicsBackend::CreateScene() const
 std::unique_ptr<IPhysicsScene> WTestBrokenPhysicsBackend::CreateScene() const
 {
 	return nullptr;
+}
+
+void WTestTouchComponent::OnCollisionBegin(WEntity* Other, const FVector& Point, const FVector3f& Normal)
+{
+	Super::OnCollisionBegin(Other, Point, Normal);
+	WriteDown("CollisionBegin",
+		Other,
+		std::format("{} {}", FTestPhysicsRecord::Describe(Point), FTestPhysicsRecord::Describe(Normal)));
+}
+
+void WTestTouchComponent::OnCollisionEnd(WEntity* Other)
+{
+	Super::OnCollisionEnd(Other);
+	WriteDown("CollisionEnd", Other, {});
+}
+
+void WTestTouchComponent::OnTriggerEnter(WEntity* Other)
+{
+	Super::OnTriggerEnter(Other);
+	WriteDown("TriggerEnter", Other, {});
+}
+
+void WTestTouchComponent::OnTriggerLeave(WEntity* Other)
+{
+	Super::OnTriggerLeave(Other);
+	WriteDown("TriggerLeave", Other, {});
+}
+
+void WTestTouchComponent::WriteDown(std::string_view Change, WEntity* Other, std::string_view Details)
+{
+	FTestPhysicsRecord& Record = FTestPhysicsRecord::Get();
+	std::string Line = std::format("{} {} {}", Label, Change, Other != nullptr ? Other->GetName() : "null");
+	if (!Details.empty())
+	{
+		Line += ' ';
+		Line += Details;
+	}
+	Record.Calls.push_back(std::move(Line));
+	if (Record.OnTouch)
+	{
+		Record.OnTouch(*this, Change, Other);
+	}
 }
 
 std::vector<std::string> GetPhysicsWarnings(const FScopedLogCapture& Capture)

@@ -10,6 +10,7 @@
 #include "Physics/PhysicsBodyState.h"
 #include "Physics/PhysicsContact.h"
 #include "Physics/PhysicsMassProperties.h"
+#include "Physics/PhysicsRayHit.h"
 #include "Physics/PhysicsScene.h"
 #include "Physics/PhysicsShapeKind.h"
 #include "Physics/RigidBodyComponent.h"
@@ -18,10 +19,12 @@
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstddef>
 #include <format>
+#include <tuple>
 #include <utility>
 
 namespace
@@ -70,7 +73,7 @@ FPhysicsWorld::FPhysicsWorld(std::unique_ptr<IPhysicsScene> InPhysicsScene)
 
 FPhysicsWorld::~FPhysicsWorld() = default;
 
-void FPhysicsWorld::Step(const WScene& Scene, double Seconds)
+void FPhysicsWorld::Step(WScene& Scene, double Seconds)
 {
 	const std::vector<WRigidBodyComponent*> RigidBodies = GatherRigidBodies(Scene);
 	if (PhysicsScene == nullptr)
@@ -102,6 +105,9 @@ void FPhysicsWorld::Step(const WScene& Scene, double Seconds)
 	PhysicsScene->Step(Seconds, Contacts);
 
 	WriteBodies(RigidBodies);
+	// Last, so that what a component is told of finds every entity where the step put it, and what it does then, as
+	// moving or destroying entities, comes after everything that the step did.
+	TellTouches(Scene, Contacts);
 }
 
 void FPhysicsWorld::RemoveBody(const WRigidBodyComponent& RigidBody)
@@ -112,7 +118,25 @@ void FPhysicsWorld::RemoveBody(const WRigidBodyComponent& RigidBody)
 		return;
 	}
 	PhysicsScene->RemoveBody(Found->second.Number);
+	RigidBodyIdsByNumber.erase(Found->second.Number);
 	Bodies.erase(Found);
+}
+
+std::optional<FPhysicsWorld::FRayHit> FPhysicsWorld::RayCast(
+	const FVector& Start, const FVector3f& Direction, double MaxDistance) const
+{
+	// Without an origin the game has made no body, and there is nothing to meet.
+	if (PhysicsScene == nullptr || !Origin.has_value())
+	{
+		return std::nullopt;
+	}
+	const std::optional<FPhysicsRayHit> Hit = PhysicsScene->RayCast(Start - *Origin, Direction, MaxDistance);
+	if (!Hit.has_value())
+	{
+		return std::nullopt;
+	}
+	const FBody& Body = GetBodyByNumber(Hit->Body);
+	return FRayHit{Body.Entity.Get(), Hit->Point + *Origin, Hit->Normal};
 }
 
 std::string FPhysicsWorld::DescribeComponent(const WComponent& Component)
@@ -247,9 +271,16 @@ void FPhysicsWorld::MakeBody(const WRigidBodyComponent& RigidBody)
 
 	FBody Body;
 	Body.Number = PhysicsScene->AddBody(Description);
+	Body.Entity = RigidBody.GetOwner();
+	Body.EntityId = Entity->GetId();
 	Body.Inputs = ReadInputs(RigidBody, World.Scale);
 	Body.Scale = World.Scale;
 	Body.ReadBack = World;
+	const bool bIsNewNumber = GivenNumbers.insert(Body.Number).second;
+	WW_CHECKF(bIsNewNumber,
+		"The physics scene gave a new body the number {}, which it gave a body of the game before",
+		Body.Number);
+	RigidBodyIdsByNumber.emplace(Body.Number, RigidBody.GetId());
 	Bodies.emplace(RigidBody.GetId(), std::move(Body));
 }
 
@@ -406,10 +437,151 @@ void FPhysicsWorld::WriteBodies(const std::vector<WRigidBodyComponent*>& RigidBo
 	}
 }
 
+void FPhysicsWorld::TellTouches(WScene& Scene, const std::vector<FPhysicsContact>& Contacts)
+{
+	FTouches NewCollisions;
+	FTouches NewTriggers;
+	for (const FPhysicsContact& Contact : Contacts)
+	{
+		AddTouch(Contact.bInvolvesTrigger ? NewTriggers : NewCollisions, Contact);
+	}
+
+	std::vector<FTouchEvent> Events;
+	CollectChanges(Triggers, NewTriggers, ETouchChange::TriggerLeft, Events);
+	CollectChanges(Collisions, NewCollisions, ETouchChange::CollisionEnded, Events);
+	CollectChanges(NewTriggers, Triggers, ETouchChange::TriggerEntered, Events);
+	CollectChanges(NewCollisions, Collisions, ETouchChange::CollisionBegan, Events);
+	// Kept before anything is told: a body that a component takes out of the physics when it is told is in no contact
+	// of the next step, which ends its pairs then.
+	Triggers = std::move(NewTriggers);
+	Collisions = std::move(NewCollisions);
+
+	const auto OrderOf = [](const FTouchEvent& Event)
+	{
+		const bool bIsBeginning =
+			Event.Change == ETouchChange::TriggerEntered || Event.Change == ETouchChange::CollisionBegan;
+		return std::tuple(
+			bIsBeginning, Event.Touch.Sides[0].EntityId, Event.Touch.Sides[1].EntityId, Event.Numbers, Event.Change);
+	};
+	std::ranges::sort(Events,
+		[&OrderOf](const FTouchEvent& First, const FTouchEvent& Second) { return OrderOf(First) < OrderOf(Second); });
+
+	for (const FTouchEvent& Event : Events)
+	{
+		const FTouch& Touch = Event.Touch;
+		TellSide(Scene, Event.Change, Touch.Sides[0], Touch.Sides[1], Touch.Point, Touch.Normal);
+		TellSide(Scene, Event.Change, Touch.Sides[1], Touch.Sides[0], Touch.Point, -Touch.Normal);
+	}
+}
+
+void FPhysicsWorld::AddTouch(FTouches& Touches, const FPhysicsContact& Contact) const
+{
+	WW_CHECKF(Contact.FirstBody != Contact.SecondBody,
+		"The physics scene reported a contact of body {} with itself",
+		Contact.FirstBody);
+	const FBody& First = GetBodyByNumber(Contact.FirstBody);
+	const FBody& Second = GetBodyByNumber(Contact.SecondBody);
+	const std::pair<int64, int64> Numbers(
+		std::min(Contact.FirstBody, Contact.SecondBody), std::max(Contact.FirstBody, Contact.SecondBody));
+	if (Touches.contains(Numbers))
+	{
+		return;
+	}
+
+	// The normal is the way the second body of the contact pushes the first, and is turned round where the entity of
+	// the second body is the one that a pair has first.
+	const bool bIsFirstLower = First.EntityId < Second.EntityId;
+	const FBody& Lower = bIsFirstLower ? First : Second;
+	const FBody& Higher = bIsFirstLower ? Second : First;
+	FTouch Touch;
+	Touch.Sides[0] = FTouchSide{Lower.Entity, Lower.EntityId};
+	Touch.Sides[1] = FTouchSide{Higher.Entity, Higher.EntityId};
+	Touch.Point = Contact.Point + *Origin;
+	Touch.Normal = bIsFirstLower ? Contact.Normal : -Contact.Normal;
+	Touches.emplace(Numbers, std::move(Touch));
+}
+
+void FPhysicsWorld::CollectChanges(
+	const FTouches& From, const FTouches& Without, ETouchChange Change, std::vector<FTouchEvent>& OutEvents)
+{
+	for (const auto& [Numbers, Touch] : From)
+	{
+		if (!Without.contains(Numbers))
+		{
+			OutEvents.push_back(FTouchEvent{Change, Numbers, Touch});
+		}
+	}
+}
+
+void FPhysicsWorld::TellSide(WScene& Scene,
+	ETouchChange Change,
+	const FTouchSide& Side,
+	const FTouchSide& OtherSide,
+	const FVector& Point,
+	const FVector3f& Normal)
+{
+	const WEntity* const Entity = Side.Entity.Get();
+	if (Entity == nullptr)
+	{
+		return;
+	}
+
+	// Gathered first and weakly, as what one component does when it is told may add or destroy components.
+	std::vector<TWeakObjectPtr<WComponent>> Components;
+	for (const TObjectPtr<WComponent>& Component : Entity->GetComponents())
+	{
+		if (Component != nullptr && Component->HasBegunPlay())
+		{
+			Components.emplace_back(Component);
+		}
+	}
+
+	for (const TWeakObjectPtr<WComponent>& WeakComponent : Components)
+	{
+		// A component that a call before destroyed, alone or with its entity, is passed over. Nothing else ends the
+		// play of a component during the telling: the end of the game is a fatal error from inside a callback.
+		WComponent* const Component = WeakComponent.Get();
+		if (Component == nullptr)
+		{
+			continue;
+		}
+		// Asked for every call, as a call before may have destroyed the other entity.
+		WEntity* const Other = OtherSide.Entity.Get();
+		switch (Change)
+		{
+			case ETouchChange::TriggerLeft:
+				Scene.LeaveComponentTrigger(*Component, Other);
+				break;
+			case ETouchChange::CollisionEnded:
+				Scene.EndComponentCollision(*Component, Other);
+				break;
+			case ETouchChange::TriggerEntered:
+				Scene.EnterComponentTrigger(*Component, Other);
+				break;
+			case ETouchChange::CollisionBegan:
+				Scene.BeginComponentCollision(*Component, Other, Point, Normal);
+				break;
+			default:
+				WW_CHECKF(false, "A change of touch {} is not known", static_cast<int32>(Change));
+				break;
+		}
+	}
+}
+
 FPhysicsWorld::FBody* FPhysicsWorld::FindBody(const WRigidBodyComponent& RigidBody)
 {
 	const auto Found = Bodies.find(RigidBody.GetId());
 	return Found != Bodies.end() ? &Found->second : nullptr;
+}
+
+const FPhysicsWorld::FBody& FPhysicsWorld::GetBodyByNumber(int64 Number) const
+{
+	const auto FoundId = RigidBodyIdsByNumber.find(Number);
+	WW_CHECKF(
+		FoundId != RigidBodyIdsByNumber.end(), "The physics scene named body {}, which the game does not have", Number);
+	const auto Found = Bodies.find(FoundId->second);
+	WW_CHECKF(Found != Bodies.end(), "The body {} has no rigid body", Number);
+	return Found->second;
 }
 
 FPhysicsWorld::FBodyInputs FPhysicsWorld::ReadInputs(const WRigidBodyComponent& RigidBody, const FVector3f& Scale)

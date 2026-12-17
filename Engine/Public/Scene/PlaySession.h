@@ -15,7 +15,8 @@
  * its end, after its components have ended play. The game goes on by itself as real time passes (Advance), unless it
  * is paused; Step plays frames whether it is paused or not.
  *
- * Create and destroy a session on the main thread, and never from inside a component's BeginPlay, Tick or EndPlay.
+ * Create and destroy a session on the main thread, and never from inside a component's BeginPlay, Tick or EndPlay, or
+ * a collision or trigger callback.
  */
 class FPlaySession
 {

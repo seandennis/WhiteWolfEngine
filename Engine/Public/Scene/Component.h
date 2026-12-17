@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Math/Vector.h"
 #include "Object/ObjectMacros.h"
 #include "Object/ObjectPtr.h"
 #include "Scene/EndPlayReason.h"
@@ -20,6 +21,11 @@ class WScene;
  * if its class sets bCanEverTick, and EndPlay once. A scene that is only edited never plays, so OnAttached and
  * OnDetached are for what a component is in a scene, shown and edited, and BeginPlay, Tick and EndPlay for what it
  * does in a game. The scene being edited and a copy of it that plays can exist at the same time.
+ *
+ * In a game, a component of any class is told when the rigid body of its entity begins and stops touching that of
+ * another (D-123): when a collision begins and ends (OnCollisionBegin, OnCollisionEnd), and when a trigger is entered
+ * and left (OnTriggerEnter, OnTriggerLeave). These are the collision and trigger callbacks, which do nothing unless a
+ * class overrides them.
  */
 WCLASS()
 class ENGINE_API WComponent : public WObject
@@ -80,6 +86,50 @@ protected:
 	 * @param Reason Whether the game ended or the component left it.
 	 */
 	virtual void EndPlay(EEndPlayReason Reason);
+
+	/**
+	 * Called in a frame of the game in which the rigid body of the component's entity began to touch that of another
+	 * entity, where no trigger is one of the two shapes that touch (D-123). It comes after the physics has stepped and
+	 * written where the bodies are, to every component of both entities that has begun play. The collision then goes
+	 * on while the bodies touch so, until OnCollisionEnd says that it ended. Overrides call Super::OnCollisionBegin.
+	 *
+	 * @param Other The other entity, or null where it has been destroyed by the time of the call, as by a callback
+	 * before this one.
+	 * @param Point Where the two bodies touched, in the world.
+	 * @param Normal The direction in which the other entity pushes this one there, of unit length, along the world's
+	 * axes.
+	 */
+	virtual void OnCollisionBegin(WEntity* Other, const FVector& Point, const FVector3f& Normal);
+
+	/**
+	 * Called in the first frame of the game after a collision that OnCollisionBegin told of ended: in the step of the
+	 * physics after which the two bodies no longer touch, or the first one after one of them was taken out of the
+	 * physics, with its rigid body or its entity (D-123). It comes to every component of both entities that has begun
+	 * play, and to no component of an entity that has been destroyed. The end of a game ends no collision: the
+	 * components end play instead. Overrides call Super::OnCollisionEnd.
+	 *
+	 * @param Other The other entity, or null where it has been destroyed.
+	 */
+	virtual void OnCollisionEnd(WEntity* Other);
+
+	/**
+	 * Called in a frame of the game in which the rigid body of the component's entity began to touch that of another
+	 * entity where a trigger is one of the two shapes that touch (WColliderComponent::bIsTrigger, D-123), as
+	 * OnCollisionBegin is for other shapes. A trigger pushes nothing: it only says that something is in it. Two bodies
+	 * can touch through a trigger and through other shapes at once, and are then told of both, each beginning and
+	 * ending on its own. Overrides call Super::OnTriggerEnter.
+	 *
+	 * @param Other The other entity, or null where it has been destroyed by the time of the call.
+	 */
+	virtual void OnTriggerEnter(WEntity* Other);
+
+	/**
+	 * Called in the first frame of the game after the two bodies that OnTriggerEnter told of no longer touch through a
+	 * trigger, as OnCollisionEnd is after a collision (D-123). Overrides call Super::OnTriggerLeave.
+	 *
+	 * @param Other The other entity, or null where it has been destroyed.
+	 */
+	virtual void OnTriggerLeave(WEntity* Other);
 
 	void OnDestroyed() override;
 
