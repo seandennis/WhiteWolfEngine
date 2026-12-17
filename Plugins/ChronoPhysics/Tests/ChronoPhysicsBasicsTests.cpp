@@ -145,6 +145,44 @@ TEST_SUITE("FChronoPhysicsScene")
 		CHECK(CountProblems(Game.GetMessages()) == 0);
 	}
 
+	TEST_CASE("A dynamic body lighter than a microgram is warned about once in a game, and rests on a box all the same")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		const FChronoGame Game;
+		Game.AddFloor();
+		// Chrono holds up a body down to about 2.4e-13 kg, below which it drops the impulses that would (D-125).
+		constexpr float LightMass = 1.0e-12f;
+		const WRigidBodyComponent* const First = Game.AddBody(FVector(-2.0, 1.0, 0.0), EBodyMotion::Dynamic, LightMass);
+		FChronoGame::AddBall(*First, BallRadius);
+		const WRigidBodyComponent* const Second = Game.AddBody(FVector(2.0, 1.0, 0.0), EBodyMotion::Dynamic, LightMass);
+		FChronoGame::AddBall(*Second, BallRadius);
+
+		Game.BeginPlay();
+		Game.StepFrames(120);
+
+		CHECK(CountWarnings(Game.GetMessages(), "is lighter than 1e-09 kg, the lightest that ChronoPhysics") == 1);
+		CHECK(CountProblems(Game.GetMessages()) == 1);
+		CheckNear(GetLocation(*First), FVector(-2.0, FloorTop + BallRadius, 0.0), 1.0e-3);
+		CheckNear(GetLocation(*Second), FVector(2.0, FloorTop + BallRadius, 0.0), 1.0e-3);
+	}
+
+	TEST_CASE("A dynamic body of a milligram and a kinematic body lighter than a microgram are not warned about")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		const FChronoGame Game;
+		Game.AddFloor();
+		const WRigidBodyComponent* const Dynamic = Game.AddBody(FVector(-2.0, 1.0, 0.0), EBodyMotion::Dynamic, 1.0e-6f);
+		FChronoGame::AddBall(*Dynamic, BallRadius);
+		const WRigidBodyComponent* const Kinematic =
+			Game.AddBody(FVector(2.0, 1.0, 0.0), EBodyMotion::Kinematic, 1.0e-12f);
+		FChronoGame::AddBall(*Kinematic, BallRadius);
+
+		Game.BeginPlay();
+		Game.StepFrames(60);
+
+		CHECK(CountProblems(Game.GetMessages()) == 0);
+	}
+
 	TEST_CASE("A static box does not move when a sphere lands on it")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;
@@ -801,16 +839,7 @@ TEST_SUITE("FChronoPhysicsScene")
 		AddBad("product of inertia not a number",
 			MassError,
 			[&](FPhysicsBodyDescription& Bad) { Bad.MassProperties.InertiaOffDiagonal.z = NotANumber; });
-		AddBad("dynamic with a mesh",
-			MeshError,
-			[](FPhysicsBodyDescription& Bad)
-			{
-				FPhysicsShape Mesh;
-				Mesh.Kind = EPhysicsShapeKind::Mesh;
-				Mesh.Vertices = {FVector3f(0.0f), FVector3f(1.0f, 0.0f, 0.0f), FVector3f(0.0f, 0.0f, 1.0f)};
-				Mesh.Indices = {0, 1, 2};
-				Bad.Shapes.push_back(Mesh);
-			});
+		AddBad("dynamic with a mesh", MeshError, [&](FPhysicsBodyDescription& Bad) { Bad.Shapes.push_back(Mesh); });
 		AddBad("box of no depth", ShapeError, [](FPhysicsBodyDescription& Bad) { Bad.Shapes[0].HalfExtents.z = 0.0f; });
 		AddBad("box infinite",
 			ShapeError,

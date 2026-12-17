@@ -259,6 +259,85 @@ TEST_SUITE("FChronoPhysicsScene")
 		CHECK(CountProblems(Game.GetMessages()) == 0);
 	}
 
+	TEST_CASE("A ball rests on a static plate a centimetre or a millimetre thick at its radius above it, unturned")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		const FChronoGame Game;
+		float HalfThickness = 0.0f;
+		SUBCASE("A centimetre")
+		{
+			HalfThickness = 0.005f;
+		}
+		SUBCASE("A millimetre")
+		{
+			HalfThickness = 0.0005f;
+		}
+		const WRigidBodyComponent* const Plate =
+			Game.AddBody(FVector(0.0, FloorTop - HalfThickness, 0.0), EBodyMotion::Static);
+		FChronoGame::AddBox(*Plate, FVector3f(3.0f, HalfThickness, 3.0f));
+		const WRigidBodyComponent* const Ball = Game.AddBody(FVector(0.0, 0.6, 0.0), EBodyMotion::Dynamic);
+		FChronoGame::AddBall(*Ball, BallRadius);
+
+		Game.BeginPlay();
+		Game.StepFrames(300);
+
+		// A margin of a centimetre turned the plate's box inside out, on which the ball rested 5 and 9 mm
+		// too high (D-125).
+		CheckNear(GetLocation(*Ball), FVector(0.0, FloorTop + BallRadius, 0.0), 1.0e-5);
+		CheckNear(std::abs(glm::dot(GetRotation(*Ball), FQuat(1.0f, 0.0f, 0.0f, 0.0f))), 1.0, 1.0e-6);
+		CHECK(CountProblems(Game.GetMessages()) == 0);
+	}
+
+	TEST_CASE("A capsule of 5 mm radius lying on its side rests on a box and on a mesh at its radius above them")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		const FChronoGame Game;
+		SUBCASE("A box")
+		{
+			Game.AddFloor();
+		}
+		SUBCASE("A mesh")
+		{
+			AddPlaneFloor(Game);
+		}
+		constexpr float ThinRadius = 0.005f;
+		const WRigidBodyComponent* const Capsule =
+			Game.AddBody(FVector(0.0, 0.1, 0.0), EBodyMotion::Dynamic, 1.0f, Turn(90.0f, FVector3f(1.0f, 0.0f, 0.0f)));
+		FChronoGame::AddCapsule(*Capsule, ThinRadius, 0.2f);
+
+		Game.BeginPlay();
+		Game.StepFrames(300);
+
+		// Its cylinder, turned inside out by a margin of a centimetre, threw it to where no number is (D-125).
+		CheckNear(GetLocation(*Capsule).y, FloorTop + ThinRadius, 1.0e-4);
+		CheckNear(GetUpAxis(*Capsule).y, 0.0, 1.0e-3);
+		CHECK(CountProblems(Game.GetMessages()) == 0);
+	}
+
+	TEST_CASE("A box whose half extents are above half the largest float collides, and a ball does not fall through")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		const FChronoGame Game;
+		// Twice the half extent is beyond the largest number of single precision, 3.4e38.
+		constexpr float HugeHalfExtent = 2.0e38f;
+		const WRigidBodyComponent* const Floor = Game.AddBody(FVector(0.0, FloorTop - 0.5, 0.0), EBodyMotion::Static);
+		FChronoGame::AddBox(*Floor, FVector3f(HugeHalfExtent, 0.5f, 1.0f));
+		const WRigidBodyComponent* const Ball = Game.AddBody(FVector(0.0, 1.0, 0.0), EBodyMotion::Dynamic);
+		FChronoGame::AddBall(*Ball, BallRadius);
+
+		Game.BeginPlay();
+		Game.StepFrames(120);
+
+		// Its whole lengths were infinite in single precision, and the ball fell through it as through air. Bullet
+		// finds where a shape of that size touches another only roughly, so the ball rests on it, but lower than on a
+		// box of a size that a game has.
+		const FVector Location = GetLocation(*Ball);
+		CHECK(std::isfinite(Location.y));
+		CHECK(Location.y > FloorTop - 0.5);
+		CHECK(Location.y < FloorTop + BallRadius + 1.0e-3);
+		CHECK(CountProblems(Game.GetMessages()) == 0);
+	}
+
 	TEST_CASE("A mesh collider whose mesh has no triangles is left out with a warning, and nothing reaches Chrono")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;

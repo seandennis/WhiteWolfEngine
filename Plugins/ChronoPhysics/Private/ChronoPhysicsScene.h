@@ -46,7 +46,10 @@ namespace chrono
  *
  * A capsule is two balls and a cylinder between them, along the body's Y axis, because Chrono's own algorithm for a
  * capsule against a box takes the capsule to lie along another axis than every other algorithm does. A mesh is one
- * triangle shape of Chrono for each of its triangles, whose corners the scene puts into the body's space itself.
+ * triangle shape of Chrono for each of its triangles, whose corners the scene puts into the body's space itself. The
+ * safe margin of a body, by which Chrono's collision detection rounds its boxes and cylinders, is a centimetre or a
+ * fifth of the thinnest of them, whichever is less, so that a thin plate or a small cube keeps an inside. A dynamic
+ * body lighter than Chrono is sure to hold up, a microgram, is warned about once in a game, to LogPhysics.
  *
  * A trigger collides with nothing: every contact of a trigger shape is dropped before Chrono's solver sees it, and
  * one whose shapes overlap is reported, where one of its two bodies is not static. A step reports every pair of
@@ -193,4 +196,7 @@ private:
 
 	/** The number that named the body made last, or 0 before the first. */
 	int64 LastBody = 0;
+
+	/** Whether a dynamic body lighter than Chrono holds up was warned about, which is done once in a game. */
+	bool bHasWarnedOfLightBody = false;
 };

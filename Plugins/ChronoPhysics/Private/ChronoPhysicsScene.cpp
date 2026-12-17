@@ -1,6 +1,8 @@
 #include "ChronoPhysicsScene.h"
 
 #include "ChronoConversions.h"
+#include "Logging/Log.h"
+#include "Physics/PhysicsBackend.h"
 #include "Physics/PhysicsBodyDescription.h"
 #include "Physics/PhysicsBodyState.h"
 #include "Physics/PhysicsMassProperties.h"
@@ -52,10 +54,25 @@ namespace
 	constexpr float CollisionEnvelope = 0.03f;
 
 	/**
-	 * How far inside its shapes a body's collision model keeps its margin, in metres: the safe margin that Chrono
-	 * suggests, which rounds a box's edges and corners by as much.
+	 * How far inside its shapes a body's collision model keeps its margin at most, in metres: the safe margin that
+	 * Chrono suggests, which rounds a box's edges and corners by as much (D-125).
 	 */
 	constexpr float CollisionSafeMargin = 0.01f;
+
+	/**
+	 * The share of the smallest half size of a box, and of the radius and half the straight part of a capsule, that the
+	 * safe margin of its body is at most: Bullet shrinks a box by the margin and the envelope and grows it again by the
+	 * envelope alone, so a margin of more than its half size turns it inside out (D-125).
+	 */
+	constexpr float SafeMarginShareOfSize = 0.2f;
+
+	/**
+	 * The mass in kilograms below which a dynamic body is warned about: Chrono drops a contact impulse below 1e-14
+	 * newton seconds (ChConstraintContactNormal::Project), which a body below about 2.4e-13 kg needs to rest against
+	 * gravity in a sub-step of a 240th of a second, so a body under this mass may fall through what it rests on
+	 * (D-125).
+	 */
+	constexpr double LightestHeldMass = 1.0e-9;
 
 	/** Tells ChBody::AccumulateForce that a force and the point that it acts at are along the world's axes. */
 	constexpr bool bIsAlongBodyAxes = false;
@@ -187,8 +204,7 @@ namespace
 				IsFinite(MassProperties.InertiaOffDiagonal);
 			WW_CHECKF(bHasMass,
 				"A dynamic or kinematic physics body needs a mass, a centre of mass and an inertia that are finite, "
-				"with "
-				"a mass and moments of inertia above zero: its mass is {}",
+				"with a mass and moments of inertia above zero: its mass is {}",
 				MassProperties.Mass);
 		}
 		for (const FPhysicsShape& Shape : Description.Shapes)
@@ -223,6 +239,33 @@ namespace
 	}
 
 	/**
+	 * Returns the safe margin of the collision model of a body of shapes: Chrono's suggestion, or SafeMarginShareOfSize
+	 * of the smallest half size of its boxes and of the smallest radius and half straight part of its capsules where
+	 * that is less. Chrono's ChCollisionModelBullet::Populate reads the margin of a model once, before its shapes, and
+	 * gives every box and cylinder that margin, so it has to fit the thinnest of them; a ball's margin is its radius,
+	 * and a triangle's is none, whatever the model's.
+	 */
+	float FindSafeMargin(const std::vector<FPhysicsShape>& Shapes)
+	{
+		float Margin = CollisionSafeMargin;
+		for (const FPhysicsShape& Shape : Shapes)
+		{
+			if (Shape.Kind == EPhysicsShapeKind::Box)
+			{
+				const float SmallestHalfSize =
+					std::min({Shape.HalfExtents.x, Shape.HalfExtents.y, Shape.HalfExtents.z});
+				Margin = std::min(Margin, SafeMarginShareOfSize * SmallestHalfSize);
+			}
+			else if (Shape.Kind == EPhysicsShapeKind::Capsule)
+			{
+				// Its cylinder is shrunk along its length and across it alike.
+				Margin = std::min(Margin, SafeMarginShareOfSize * std::min(Shape.Radius, Shape.Height / 2.0f));
+			}
+		}
+		return Margin;
+	}
+
+	/**
 	 * Adds Chrono's shapes of a shape of the engine to a collision model, each with the shape's material, and returns
 	 * them: one for a box and a ball, three for a capsule, and one for a mesh, which Chrono makes a shape of each of
 	 * its triangles of.
@@ -237,9 +280,10 @@ namespace
 		{
 			case EPhysicsShapeKind::Box:
 			{
-				// Whole lengths along X, Y and Z, in that order. Never a ChBox made of three lengths, whose constructor
-				// takes the third for X.
-				const FVector3f Lengths = Shape.HalfExtents * 2.0f;
+				// Whole lengths along X, Y and Z, in that order, in double precision, in which twice a half extent of
+				// the largest single-precision numbers is still finite. Never a ChBox made of three lengths, whose
+				// constructor takes the third for X.
+				const FVector Lengths = FVector(Shape.HalfExtents) * 2.0;
 				Added.push_back(
 					chrono_types::make_shared<chrono::ChCollisionShapeBox>(Material, Lengths.x, Lengths.y, Lengths.z));
 				Model.AddShape(Added.back(), chrono::ChFramed(Offset));
@@ -308,8 +352,10 @@ namespace
 				std::ranges::find(TriggerShapes, Shape->GetParentShape()) != TriggerShapes.end());
 	}
 
-	/** Chrono's narrowphase callback, which asks a function whether to keep each contact that the collision system
-	 * finds. */
+	/**
+	 * Chrono's narrowphase callback, which asks a function whether to keep each contact that the collision system
+	 * finds.
+	 */
 	class FNarrowphaseCallback final : public chrono::ChCollisionSystem::NarrowphaseCallback
 	{
 	public:
@@ -327,7 +373,8 @@ namespace
 		std::function<bool(const chrono::ChCollisionInfo&)> Accept;
 	};
 
-	/** What is noted of a contact of the contact container: its points, its normal from A to B, its distance and force.
+	/**
+	 * What is noted of a contact of the contact container: its points, its normal from A to B, its distance and force.
 	 */
 	using FContactFunction = std::function<void(const chrono::ChVector3d& PointA,
 		const chrono::ChVector3d& PointB,
@@ -407,15 +454,27 @@ int64 FChronoPhysicsScene::AddBody(const FPhysicsBodyDescription& Description)
 		if (Description.Motion == EBodyMotion::Dynamic)
 		{
 			Body.ForceAccumulator = ChronoBody->AddAccumulator();
+			if (MassProperties.Mass < LightestHeldMass && !bHasWarnedOfLightBody)
+			{
+				bHasWarnedOfLightBody = true;
+				WW_LOG(LogPhysics,
+					Warning,
+					"A dynamic physics body of {} kg is lighter than {} kg, "
+					"the lightest that ChronoPhysics is sure to hold up: "
+					"Chrono drops the contact impulses that hold up a body far lighter, "
+					"which may fall through what it rests on",
+					MassProperties.Mass,
+					LightestHeldMass);
+			}
 		}
 	}
 	ChronoBody->SetFrameRefToAbs(MakeFrame(Description.Location, Description.Rotation));
 
 	// A model takes its envelope and margin from statics of the process, which every system's constructor sets, so
-	// each model is given its own, before its shapes.
+	// each model is given its own, before its shapes, a margin that its thinnest shape keeps an inside with.
 	const std::shared_ptr<chrono::ChCollisionModel> Model = chrono_types::make_shared<chrono::ChCollisionModel>();
 	Model->SetEnvelope(CollisionEnvelope);
-	Model->SetSafeMargin(CollisionSafeMargin);
+	Model->SetSafeMargin(FindSafeMargin(Description.Shapes));
 	for (const FPhysicsShape& Shape : Description.Shapes)
 	{
 		for (const std::shared_ptr<chrono::ChCollisionShape>& Added : AddCollisionShapes(*Model, Shape))
