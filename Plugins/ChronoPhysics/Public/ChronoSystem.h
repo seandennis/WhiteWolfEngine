@@ -15,10 +15,11 @@ namespace chrono
  * (D-124).
  *
  * Chrono's own defaults are not relied on: the system collides with Chrono's Bullet collision system, falls with a
- * gravity of 9.81 m/s^2 down the Y axis, runs on the thread that steps it, solves its contacts with the PSOR solver
- * in 50 iterations (D-125), integrates with the time stepper EULER_IMPLICIT_LINEARIZED, lets a contact bounce from
- * 0.15 m/s on, recovers from penetration at 0.6 m/s at most and lets no body sleep. Chrono is built without OpenMP and
- * SIMD, so nothing on its path starts a thread.
+ * gravity of 9.81 m/s^2 down the Y axis, runs on the thread that steps it, solves its contacts with the
+ * Barzilai-Borwein solver in at most 50 iterations, each island of bodies that touch on its own (D-125), integrates
+ * with the time stepper EULER_IMPLICIT_LINEARIZED, lets a contact bounce from 0.15 m/s on, recovers from penetration at
+ * 0.6 m/s at most and lets no body sleep. Chrono is built without OpenMP and SIMD, so nothing on its path starts a
+ * thread.
  *
  * Chrono's system is reached with GetSystem, for whoever adds bodies to it and reads them back, which includes Chrono's
  * headers: this header includes none. A body that is added after the first step is not known to the collision system

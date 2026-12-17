@@ -13,14 +13,18 @@
 #include <chrono/collision/ChCollisionShapeSphere.h>
 #include <chrono/collision/ChCollisionSystem.h>
 #include <chrono/collision/bullet/ChCollisionSystemBullet.h>
+#include <chrono/core/ChFrame.h>
 #include <chrono/core/ChTypes.h>
 #include <chrono/core/ChVector3.h>
 #include <chrono/physics/ChBody.h>
 #include <chrono/physics/ChContactContainerNSC.h>
 #include <chrono/physics/ChContactMaterialNSC.h>
+#include <chrono/physics/ChLinkMate.h>
 #include <chrono/physics/ChSystemNSC.h>
-#include <chrono/solver/ChIterativeSolverVI.h>
 #include <chrono/solver/ChSolver.h>
+#include <chrono/solver/ChSolverBB.h>
+#include <chrono/solver/ChSystemDescriptor.h>
+#include <chrono/solver/ChVariables.h>
 #include <chrono/timestepper/ChTimestepper.h>
 #include <doctest/doctest.h>
 
@@ -71,6 +75,27 @@ namespace
 		return Ball;
 	}
 
+	/**
+	 * Adds a cube of a metre and of a mass, which collides, to a system, at rest with its centre at a place.
+	 *
+	 * @return The cube's body.
+	 */
+	std::shared_ptr<chrono::ChBody> AddCube(
+		chrono::ChSystemNSC& System, const chrono::ChVector3d& Location, double Mass)
+	{
+		const std::shared_ptr<chrono::ChBody> Cube = chrono_types::make_shared<chrono::ChBody>();
+		Cube->SetMass(Mass);
+		// A solid cube's: a sixth of its mass times the square of its side.
+		const double Inertia = Mass / 6.0;
+		Cube->SetInertiaXX(chrono::ChVector3d(Inertia, Inertia, Inertia));
+		Cube->SetPos(Location);
+		Cube->EnableCollision(true);
+		Cube->AddCollisionShape(chrono_types::make_shared<chrono::ChCollisionShapeBox>(
+			chrono_types::make_shared<chrono::ChContactMaterialNSC>(), 1.0, 1.0, 1.0));
+		System.AddBody(Cube);
+		return Cube;
+	}
+
 	/** Steps a system for a number of frames of a game. */
 	void StepFrames(FChronoSystem& System, int32 FrameCount)
 	{
@@ -82,6 +107,12 @@ namespace
 
 	/** What the fatal error of a step that lasts no number of seconds above zero says. */
 	constexpr std::string_view NoSecondsError = "a step lasts a number of seconds above zero";
+
+	/** What the fatal error of a solve of a system that has a block of stiffness, damping or mass says. */
+	constexpr std::string_view BlocksError = "has stiffness, damping or mass blocks to solve";
+
+	/** What the fatal error of a solve of a constraint that acts on no body that moves says. */
+	constexpr std::string_view NothingMovesError = "acts on no body that moves";
 
 	/** What the fatal error of a step of more sub-steps than an int32 counts says. */
 	constexpr std::string_view TooManySubStepsError = "more sub-steps than can be counted";
@@ -122,7 +153,7 @@ TEST_SUITE("FChronoSystem")
 		CHECK(Chrono.GetGravitationalAcceleration().z() == 0.0);
 	}
 
-	TEST_CASE("A system steps on one thread with the PSOR solver and the linearized implicit Euler time stepper")
+	TEST_CASE("A system steps on one thread with the Barzilai-Borwein solver and the linearized implicit Euler stepper")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;
 		const FChronoSystem System;
@@ -131,21 +162,147 @@ TEST_SUITE("FChronoSystem")
 		CHECK(Chrono.GetNumThreadsChrono() == 1U);
 		CHECK(Chrono.GetNumThreadsCollision() == 1U);
 		CHECK(Chrono.GetNumThreadsEigen() == 1U);
-		CHECK(Chrono.GetSolverType() == chrono::ChSolver::Type::PSOR);
+		CHECK(Chrono.GetSolverType() == chrono::ChSolver::Type::BARZILAIBORWEIN);
 		CHECK(Chrono.GetTimestepperType() == chrono::ChTimestepper::Type::EULER_IMPLICIT_LINEARIZED);
 	}
 
-	TEST_CASE("A system's solver goes over the contacts 50 times in every sub-step")
+	TEST_CASE("A system's solver goes over the contacts at most 50 times a sub-step, with Chrono's line search")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;
 		FChronoSystem System;
-		const std::shared_ptr<chrono::ChIterativeSolverVI> Solver =
-			std::dynamic_pointer_cast<chrono::ChIterativeSolverVI>(System.GetSystem().GetSolver());
+		const std::shared_ptr<chrono::ChSolverBB> Solver =
+			std::dynamic_pointer_cast<chrono::ChSolverBB>(System.GetSystem().GetSolver());
 
 		REQUIRE(Solver != nullptr);
 		CHECK(Solver->GetMaxIterations() == 50);
-		// With a tolerance of 0, no sub-step ends its iterations early.
-		CHECK(Solver->GetTolerance() == 0.0);
+		CHECK(Solver->GetTolerance() == 1.0e-6);
+		CHECK(Solver->GetMaxStepsArmijoLineSearch() == 10);
+		CHECK(Solver->GetMaxStepsArmijoBacktrace() == 3);
+	}
+
+	TEST_CASE("A system's solver stops before its 50th iteration where a ball rests alone on the ground")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		FChronoSystem System;
+		AddGround(System.GetSystem());
+		const std::shared_ptr<chrono::ChBody> Ball = AddBall(System.GetSystem(), BallRadius);
+		const std::shared_ptr<chrono::ChSolverBB> Solver =
+			std::dynamic_pointer_cast<chrono::ChSolverBB>(System.GetSystem().GetSolver());
+		REQUIRE(Solver != nullptr);
+
+		StepFrames(System, 60);
+
+		// What the last sub-step took: the residual of one contact comes down to a millionth of where it began within
+		// a few iterations, which is what makes many bodies at rest apart cheap (D-125).
+		CAPTURE(Solver->GetIterations());
+		CHECK(Solver->GetIterations() > 0);
+		CHECK(Solver->GetIterations() < 50);
+		CHECK(Solver->GetError() > 0.0);
+		CHECK(Solver->GetError() < 1.0e-6);
+		CHECK(std::abs(Ball->GetPos().y() - BallRadius) < 1.0e-3);
+	}
+
+	TEST_CASE("A system's solver solves each island alone: a ball falls the same beside a tonne on a kilogram")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		// A ball dropped onto the ground and a cube of a tonne on one of a kilogram, which the solver does not solve
+		// within its iterations, each alone, and together, the ball's island solved first and solved last.
+		FChronoSystem BallAlone;
+		FChronoSystem CubesAlone;
+		FChronoSystem BallFirst;
+		FChronoSystem BallLast;
+		std::vector<std::shared_ptr<chrono::ChBody>> Balls;
+		for (FChronoSystem* const System : {&BallAlone, &CubesAlone, &BallFirst, &BallLast})
+		{
+			AddGround(System->GetSystem());
+			if (System == &BallAlone || System == &BallFirst)
+			{
+				Balls.push_back(AddBall(System->GetSystem(), 1.0));
+			}
+			if (System != &BallAlone)
+			{
+				AddCube(System->GetSystem(), chrono::ChVector3d(3.0, 0.5, 0.0), 1.0);
+				AddCube(System->GetSystem(), chrono::ChVector3d(3.0, 1.5, 0.0), 1000.0);
+			}
+			if (System == &BallLast)
+			{
+				Balls.push_back(AddBall(System->GetSystem(), 1.0));
+			}
+			StepFrames(*System, 60);
+		}
+		const auto GetSolver = [](FChronoSystem& System)
+		{
+			const std::shared_ptr<chrono::ChSolverBB> Solver =
+				std::dynamic_pointer_cast<chrono::ChSolverBB>(System.GetSystem().GetSolver());
+			REQUIRE(Solver != nullptr);
+			return Solver;
+		};
+
+		// Solved together, the steps that the solver takes and the answer that it falls back to were those of every
+		// contact, and the cubes moved the ball (D-125).
+		for (const std::shared_ptr<chrono::ChBody>& Ball : {Balls[1], Balls[2]})
+		{
+			CHECK(Ball->GetPos() == Balls[0]->GetPos());
+			CHECK(Ball->GetRot() == Balls[0]->GetRot());
+			CHECK(Ball->GetPosDt() == Balls[0]->GetPosDt());
+		}
+		// The cubes' island takes more iterations and the ball's is left with the larger residual, so that the most
+		// and the largest of the last sub-step are of different islands, the first in one order and the last in the
+		// other.
+		const int MostIterations = GetSolver(CubesAlone)->GetIterations();
+		const double LargestError = GetSolver(BallAlone)->GetError();
+		REQUIRE(MostIterations > GetSolver(BallAlone)->GetIterations());
+		REQUIRE(LargestError > GetSolver(CubesAlone)->GetError());
+		for (FChronoSystem* const System : {&BallFirst, &BallLast})
+		{
+			CHECK(GetSolver(*System)->GetIterations() == MostIterations);
+			CHECK(GetSolver(*System)->GetError() == LargestError);
+
+			// The variables are left numbered for the whole system, one after another, as Chrono numbered them and
+			// reads the forces on a body by them.
+			unsigned int Offset = 0;
+			for (const chrono::ChVariables* const Variable : System->GetSystem().GetSystemDescriptor()->GetVariables())
+			{
+				if (Variable->IsActive())
+				{
+					CHECK(Variable->GetOffset() == Offset);
+					Offset += Variable->GetDOF();
+				}
+			}
+			CHECK(Offset == 18U);
+		}
+	}
+	TEST_CASE(
+		"A system's solver takes a link with a block of stiffness for a fatal error, which no link of the plugin has")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		const FScopedLogCapture LogCapture;
+		FChronoSystem System;
+		const std::shared_ptr<chrono::ChBody> Ground = AddGround(System.GetSystem());
+		const std::shared_ptr<chrono::ChBody> Ball = AddBall(System.GetSystem(), 1.0);
+		const std::shared_ptr<chrono::ChLinkMateFix> Link = chrono_types::make_shared<chrono::ChLinkMateFix>();
+		Link->Initialize(Ball, Ground, chrono::ChFramed(chrono::ChVector3d(0.0, 1.0, 0.0)));
+		Link->SetUseTangentStiffness(true);
+		System.GetSystem().AddLink(Link);
+
+		CHECK_THROWS_AS(System.Step(FrameSeconds), FFatalErrorException);
+		CHECK(IsLastFatalError(LogCapture, BlocksError));
+	}
+
+	TEST_CASE("A system's solver takes a link of two fixed bodies, which acts on nothing that moves, for a fatal error")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		const FScopedLogCapture LogCapture;
+		FChronoSystem System;
+		const std::shared_ptr<chrono::ChBody> Ground = AddGround(System.GetSystem());
+		const std::shared_ptr<chrono::ChBody> Ball = AddBall(System.GetSystem(), 1.0);
+		Ball->SetFixed(true);
+		const std::shared_ptr<chrono::ChLinkMateFix> Link = chrono_types::make_shared<chrono::ChLinkMateFix>();
+		Link->Initialize(Ball, Ground, chrono::ChFramed(chrono::ChVector3d(0.0, 1.0, 0.0)));
+		System.GetSystem().AddLink(Link);
+
+		CHECK_THROWS_AS(System.Step(FrameSeconds), FFatalErrorException);
+		CHECK(IsLastFatalError(LogCapture, NothingMovesError));
 	}
 
 	TEST_CASE("A system's contacts bounce from 0.15 m/s on, and none of its bodies falls asleep")

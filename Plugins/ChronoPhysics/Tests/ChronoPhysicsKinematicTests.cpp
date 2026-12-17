@@ -24,7 +24,7 @@ namespace
 {
 	/**
 	 * How far a kinematic body may be from where it was put at the end of a step, in metres, and how far turned from
-	 * it, in radians: the imposed-motion link is solved by PSOR with the contacts, as closely as its iterations allow.
+	 * it, in radians: the imposed-motion link is solved with the contacts, as closely as its iterations allow.
 	 * Measured with a crate ten thousand times as heavy that it carries round, it was 5e-15 metres and 3e-8 radians,
 	 * the rounding of a rotation in single precision (D-126).
 	 */

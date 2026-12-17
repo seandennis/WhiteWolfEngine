@@ -100,6 +100,14 @@ namespace
 
 	/** What the fatal error of a body that the scene does not have says. */
 	constexpr std::string_view NoBodyError = "The physics scene has no body";
+
+	/**
+	 * How far a kinematic body that is held where it is may be from there, in metres, and how fast it may move, in
+	 * metres or radians a second: the Barzilai-Borwein solver holds its link against gravity as closely as its
+	 * iterations allow, which with a tolerance of 0 was measured to be 1.4e-16 metres and 5e-14 metres a second after a
+	 * frame (D-125).
+	 */
+	constexpr double SolvedLinkTolerance = 1.0e-12;
 }
 
 TEST_SUITE("FChronoPhysicsScene")
@@ -150,8 +158,9 @@ TEST_SUITE("FChronoPhysicsScene")
 		const FScopedChronoPhysicsTest PhysicsTest;
 		const FChronoGame Game;
 		Game.AddFloor();
-		// Chrono holds up a body down to about 2.4e-13 kg, below which it drops the impulses that would (D-125).
-		constexpr float LightMass = 1.0e-12f;
+		// Chrono holds up a ball of 1e-11 kg, lets one of 1e-12 kg hop by a millimetre and drops one of 1e-13 kg
+		// (D-125).
+		constexpr float LightMass = 1.0e-11f;
 		const WRigidBodyComponent* const First = Game.AddBody(FVector(-2.0, 1.0, 0.0), EBodyMotion::Dynamic, LightMass);
 		FChronoGame::AddBall(*First, BallRadius);
 		const WRigidBodyComponent* const Second = Game.AddBody(FVector(2.0, 1.0, 0.0), EBodyMotion::Dynamic, LightMass);
@@ -693,9 +702,9 @@ TEST_SUITE("FChronoPhysicsScene")
 		for (const int64 Body : {Static, Kinematic})
 		{
 			const FPhysicsBodyState State = Scene->GetBodyState(Body);
-			CHECK(State.Location == (Body == Static ? FVector(0.0) : FVector(5.0, 0.0, 0.0)));
-			CHECK(State.LinearVelocity == FVector3f(0.0f));
-			CHECK(State.AngularVelocity == FVector3f(0.0f));
+			CheckNear(State.Location, Body == Static ? FVector(0.0) : FVector(5.0, 0.0, 0.0), SolvedLinkTolerance);
+			CheckNear(FVector(State.LinearVelocity), FVector(0.0), SolvedLinkTolerance);
+			CheckNear(FVector(State.AngularVelocity), FVector(0.0), SolvedLinkTolerance);
 		}
 		CheckNear(
 			Scene->GetBodyState(Dynamic).Location, FVector(10.0, FallDistance(0.0, SubStepsPerFrame), 0.0), 1.0e-9);
@@ -970,7 +979,7 @@ TEST_SUITE("FChronoPhysicsScene")
 		// None of it reached a body.
 		StepFrames(*Scene, 1);
 		CHECK(Scene->GetBodyState(Static).Location == FVector(0.0));
-		CHECK(Scene->GetBodyState(Kinematic).Location == FVector(5.0, 0.0, 0.0));
+		CheckNear(Scene->GetBodyState(Kinematic).Location, FVector(5.0, 0.0, 0.0), SolvedLinkTolerance);
 		const FPhysicsBodyState State = Scene->GetBodyState(Dynamic);
 		CheckNear(State.Location, FVector(10.0, FallDistance(0.0, SubStepsPerFrame), 0.0), 1.0e-9);
 		CheckNear(FVector(State.AngularVelocity), FVector(0.0), 1.0e-9);
