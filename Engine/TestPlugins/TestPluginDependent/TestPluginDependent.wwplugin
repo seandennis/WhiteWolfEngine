@@ -3,6 +3,6 @@
   "Version": 1,
   "Name": "TestPluginDependent",
   "PluginVersion": "0.4.0",
-  "Description": "A component class derived from that of TestPluginBase, for the tests of the plugin system.",
+  "Description": "A component class and a physics backend derived from those of TestPluginBase, for the tests of the plugin system and of physics.",
   "Dependencies": ["TestPluginBase"]
 }

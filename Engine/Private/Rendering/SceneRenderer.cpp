@@ -168,7 +168,8 @@ namespace
 
 	/**
 	 * Returns true if a scale turns a shape into its mirror image: it is below zero along one axis or along all
-	 * three. Below zero along two axes, it is a half turn and no mirror.
+	 * three. Below zero along two axes, it is a half turn and no mirror. A mesh collider turns its triangles by the
+	 * same rule (IsMirroring in MeshColliderComponent.cpp, D-122), and the two have to stay the same.
 	 */
 	bool IsMirroring(const FVector3f& Scale)
 	{

@@ -149,7 +149,8 @@ TEST_SUITE("FPluginManager")
 		REQUIRE(Available.size() == 2);
 		CHECK(Available[0].Name == BaseName);
 		CHECK(Available[0].Version == FVersion{1, 2, 3});
-		CHECK(Available[0].Description == "A component class, for the tests of the plugin system.");
+		CHECK(Available[0].Description ==
+			"A component class and physics backends, for the tests of the plugin system and of physics.");
 		CHECK(Available[0].Dependencies.empty());
 		CHECK(Available[1].Name == DependentName);
 		CHECK(Available[1].Version == FVersion{0, 4, 0});

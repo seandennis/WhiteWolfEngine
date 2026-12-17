@@ -3,6 +3,6 @@
   "Version": 1,
   "Name": "TestPluginBase",
   "PluginVersion": "1.2.3",
-  "Description": "A component class, for the tests of the plugin system.",
+  "Description": "A component class and physics backends, for the tests of the plugin system and of physics.",
   "Dependencies": []
 }

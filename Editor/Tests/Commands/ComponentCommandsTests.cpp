@@ -173,11 +173,17 @@ TEST_SUITE("Component commands")
 		CHECK(IsListed("WDirectionalLightComponent"));
 		CHECK(IsListed("WPointLightComponent"));
 		CHECK(IsListed("WSkyLightComponent"));
+		CHECK(IsListed("WRigidBodyComponent"));
+		CHECK(IsListed("WBoxColliderComponent"));
+		CHECK(IsListed("WSphereColliderComponent"));
+		CHECK(IsListed("WCapsuleColliderComponent"));
+		CHECK(IsListed("WMeshColliderComponent"));
 		CHECK(IsListed("WEditorTestComponent"));
 		CHECK(IsListed("WEditorTestDerivedComponent"));
 		// Nothing that an entity cannot be given.
 		CHECK_FALSE(IsListed("WComponent"));
 		CHECK_FALSE(IsListed("WMissingComponent"));
+		CHECK_FALSE(IsListed("WColliderComponent"));
 		CHECK_FALSE(IsListed("WEditorTestAbstractComponent"));
 		CHECK_FALSE(IsListed("WEntity"));
 		CHECK(std::ranges::is_sorted(Names));
