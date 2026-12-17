@@ -1,6 +1,11 @@
 #include "Scene/Scene.h"
 
+#include "Object/Class.h"
 #include "Object/GarbageCollector.h"
+#include "Physics/PhysicsBackend.h"
+#include "Physics/PhysicsScene.h"
+#include "Physics/PhysicsWorld.h"
+#include "Physics/RigidBodyComponent.h"
 
 #include <algorithm>
 #include <cmath>
@@ -79,6 +84,11 @@ namespace
 		int32& Depth;
 	};
 }
+
+// Here, where the physics world is a whole type, which the scene's unique pointer to it needs to be made and freed.
+WScene::WScene() = default;
+
+WScene::~WScene() = default;
 
 const std::string& WScene::GetName() const
 {
@@ -193,7 +203,7 @@ void WScene::DestroyAllEntities()
 	}
 }
 
-void WScene::BeginPlay(double FrameSeconds)
+void WScene::BeginPlay(double FrameSeconds, const FPlayServices& Services)
 {
 	WW_CHECKF(
 		PlayCallDepth == 0, "Scene '{}' cannot begin play from inside a component's BeginPlay, Tick or EndPlay", Name);
@@ -203,6 +213,28 @@ void WScene::BeginPlay(double FrameSeconds)
 		"Scene '{}' cannot begin play in frames of {} seconds: a frame lasts a number of seconds above zero",
 		Name,
 		FrameSeconds);
+	WClass* const BackendClass = Services.PhysicsBackend;
+	WW_CHECKF(BackendClass == nullptr || BackendClass->IsChildOf(WPhysicsBackend::StaticClass()),
+		"Scene '{}' cannot begin play with {} as its physics backend: it is not a class of physics backend",
+		Name,
+		BackendClass != nullptr ? BackendClass->GetName() : std::string());
+	WW_CHECKF(BackendClass == nullptr || !BackendClass->IsAbstract(),
+		"Scene '{}' cannot begin play with {} as its physics backend: the class is abstract",
+		Name,
+		BackendClass != nullptr ? BackendClass->GetName() : std::string());
+
+	// The physics is there before the first component begins, so that what a component gives its rigid body in
+	// BeginPlay is kept for a body.
+	std::unique_ptr<IPhysicsScene> PhysicsScene;
+	if (BackendClass != nullptr)
+	{
+		// Kept by the scene only once it has made a physics scene, so that a scene that does not play has no backend.
+		WPhysicsBackend* const Backend = NewObject<WPhysicsBackend>(BackendClass);
+		PhysicsScene = Backend->CreateScene();
+		WW_CHECKF(PhysicsScene != nullptr, "The physics backend {} made no physics scene", BackendClass->GetName());
+		PhysicsBackend = Backend;
+	}
+	PhysicsWorld = std::make_unique<FPhysicsWorld>(std::move(PhysicsScene));
 
 	bIsPlaying = true;
 	PlayFrameSeconds = FrameSeconds;
@@ -252,6 +284,10 @@ void WScene::StepFrame()
 			TickComponent(*Existing);
 		}
 	}
+
+	// After the ticks, so that what the components did in the frame, the places they gave and the pushes, is in the
+	// step, and what ticks in the next frame finds the bodies where the step put them.
+	PhysicsWorld->Step(*this, PlayFrameSeconds);
 }
 
 void WScene::EndPlay()
@@ -276,6 +312,10 @@ void WScene::EndPlay()
 			EndComponentPlay(*Existing, EEndPlayReason::PlayEnded);
 		}
 	}
+
+	// After the components, whose rigid bodies have taken their bodies out of it as they ended.
+	PhysicsWorld.reset();
+	PhysicsBackend = nullptr;
 }
 
 bool WScene::IsPlaying() const
@@ -299,6 +339,11 @@ double WScene::GetPlayedSeconds() const
 	return static_cast<double>(PlayedFrameCount) * PlayFrameSeconds;
 }
 
+WPhysicsBackend* WScene::GetPhysicsBackend() const
+{
+	return PhysicsBackend;
+}
+
 void WScene::OnDestroyed()
 {
 	Super::OnDestroyed();
@@ -314,6 +359,23 @@ void WScene::OnDestroyed()
 	// A whole scene has just become garbage. Collecting it soon, rather than when the timer next comes round,
 	// frees its memory and resources before the next scene needs them.
 	FGarbageCollector::RequestCollection();
+}
+
+void WScene::BeginDestroy()
+{
+	// A scene that is collected while it plays, without having been destroyed, still has the physics scene of its
+	// game, which holds what a plugin's library made. Its components are being collected with it, and are not told.
+	PhysicsWorld.reset();
+
+	Super::BeginDestroy();
+}
+
+void WScene::RemovePhysicsBody(const WRigidBodyComponent& RigidBody)
+{
+	if (PhysicsWorld != nullptr)
+	{
+		PhysicsWorld->RemoveBody(RigidBody);
+	}
 }
 
 void WScene::BeginComponentPlay(WComponent& Component)

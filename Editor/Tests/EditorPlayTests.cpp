@@ -7,9 +7,16 @@
 #include "Json/JsonValue.h"
 #include "Logging/LogMessage.h"
 #include "Logging/LogVerbosity.h"
+#include "Math/Transform.h"
+#include "Math/Vector.h"
+#include "Object/Class.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/WeakObjectPtr.h"
+#include "Physics/BoxColliderComponent.h"
+#include "Physics/PhysicsBackend.h"
+#include "Physics/RigidBodyComponent.h"
 #include "Play/PlayState.h"
+#include "Plugins/PluginManager.h"
 #include "Project/Project.h"
 #include "Rendering/Material.h"
 #include "Rendering/SceneViewMode.h"
@@ -21,6 +28,7 @@
 #include "TestEditorObjects.h"
 #include "TestSupport/ScopedLogCapture.h"
 #include "TestSupport/ScopedTempDirectory.h"
+#include "TestSupport/ScopedTestPlugins.h"
 #include "Viewport/GizmoMode.h"
 #include "Viewport/GizmoSettings.h"
 #include "Viewport/ViewportCamera.h"
@@ -100,6 +108,34 @@ namespace
 						   "the game stops: the scene being edited, its file, its history, the project or a material. "
 						   "Play.Stop stops the game.",
 			CommandName);
+	}
+
+	/** Returns the messages of the log that are warnings or worse, each as its category, a colon and its text. */
+	std::vector<std::string> GetProblems(const FScopedLogCapture& Capture)
+	{
+		std::vector<std::string> Problems;
+		for (const FLogMessage& Message : Capture.GetMessages())
+		{
+			if (Message.Verbosity <= ELogVerbosity::Warning)
+			{
+				Problems.push_back(std::format("{}: {}", Message.Category, Message.Text));
+			}
+		}
+		return Problems;
+	}
+
+	/** Creates an entity at a place with a dynamic rigid body and a box collider, in the scene that the editor shows.
+	 */
+	int64 CreateCrate(FEditor& Editor, const FVector& Location)
+	{
+		WEntity* const Crate = Editor.GetScene().CreateEntity("Crate");
+		REQUIRE(Crate != nullptr);
+		FTransform Transform = Crate->GetRelativeTransform();
+		Transform.Location = Location;
+		Crate->SetRelativeTransform(Transform);
+		REQUIRE(Crate->AddComponent<WRigidBodyComponent>() != nullptr);
+		REQUIRE(Crate->AddComponent<WBoxColliderComponent>() != nullptr);
+		return Crate->GetId();
 	}
 
 	/** Returns true if the log has a message of the category LogEditor that is exactly Text. */
@@ -686,5 +722,49 @@ TEST_SUITE("FEditor play")
 		CHECK(HasEditorMessage(Capture, ELogVerbosity::Log, "The game began, in a copy of the scene \"Level1\"."));
 		CHECK(HasEditorMessage(
 			Capture, ELogVerbosity::Log, "The game ended at frame 120, after 2 seconds of game time."));
+	}
+
+	TEST_CASE("A game that the editor starts without a physics plugin warns once that bodies do not move, and plays")
+	{
+		const FScopedEditorTest EditorTest;
+		const FScopedTestPlugins Plugins;
+		const FScopedLogCapture Capture;
+		FEditor Editor;
+		Editor.GetScene().SetName("Level1");
+		const int64 CrateId = CreateCrate(Editor, FVector(1.25, 2.5, -3.0));
+
+		Editor.StartPlay();
+		Editor.StepPlay(3);
+
+		CHECK(Editor.GetScene().GetPhysicsBackend() == nullptr);
+		CHECK(Editor.GetScene().GetPlayedFrameCount() == 3);
+		CHECK(GetLocation(Editor, CrateId) == FVector(1.25, 2.5, -3.0));
+		CHECK(GetProblems(Capture) ==
+			std::vector<std::string>{
+				"LogPhysics: The game of scene 'Level1' has rigid bodies, but no physics plugin is enabled: rigid "
+				"bodies do not move; enable ChronoPhysics with Edit > Plugins... or with the command Plugin.Enable."});
+		Editor.StopPlay();
+	}
+
+	TEST_CASE("A game that the editor starts plays with the backend of the active plugins, and nothing is warned")
+	{
+		const FScopedEditorTest EditorTest;
+		const FScopedTestPlugins Plugins;
+		const FScopedLogCapture Capture;
+		std::string Error;
+		REQUIRE_MESSAGE(FPluginManager::Activate({"TestPluginBase"}, Error), Error);
+		FEditor Editor;
+		const int64 CrateId = CreateCrate(Editor, FVector(1.25, 2.5, -3.0));
+
+		Editor.StartPlay();
+		Editor.StepPlay(10);
+
+		const WPhysicsBackend* const Backend = Editor.GetScene().GetPhysicsBackend();
+		REQUIRE(Backend != nullptr);
+		CHECK(Backend->GetClass()->GetName() == "WTestPluginStillBackend");
+		// The backend of TestPluginBase keeps every body where it was put, and so its entity stays there too.
+		CHECK(GetLocation(Editor, CrateId) == FVector(1.25, 2.5, -3.0));
+		CHECK(GetProblems(Capture).empty());
+		Editor.StopPlay();
 	}
 }

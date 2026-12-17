@@ -1,7 +1,5 @@
 #include "Physics/PhysicsBackends.h"
 
-#include "Logging/LogMessage.h"
-#include "Logging/LogVerbosity.h"
 #include "Math/Quat.h"
 #include "Math/Vector.h"
 #include "Object/Class.h"
@@ -34,20 +32,6 @@ namespace
 	{
 		std::string Error;
 		REQUIRE_MESSAGE(FPluginManager::Activate(Names, Error), Error);
-	}
-
-	/** Returns the texts of the warnings that were logged to LogPhysics while a capture was alive. */
-	std::vector<std::string> GetPhysicsWarnings(const FScopedLogCapture& Capture)
-	{
-		std::vector<std::string> Warnings;
-		for (const FLogMessage& Message : Capture.GetMessages())
-		{
-			if (Message.Category == "LogPhysics" && Message.Verbosity == ELogVerbosity::Warning)
-			{
-				Warnings.push_back(Message.Text);
-			}
-		}
-		return Warnings;
 	}
 
 	/**
@@ -300,6 +284,7 @@ TEST_SUITE("WTestPhysicsBackend")
 	TEST_CASE("A scene of the tests' own backend keeps its bodies where they were put, as that of TestPluginBase does")
 	{
 		const FScopedObjectTest ObjectTest;
+		const FScopedPhysicsRecord Record;
 		const std::unique_ptr<IPhysicsScene> Scene = CreateTestScene();
 
 		CheckKeepsBodiesStill(*Scene);
@@ -308,8 +293,54 @@ TEST_SUITE("WTestPhysicsBackend")
 	TEST_CASE("A scene of the tests' own backend takes an unknown body or a step of no time for a fatal error")
 	{
 		const FScopedObjectTest ObjectTest;
+		const FScopedPhysicsRecord Record;
 		const std::unique_ptr<IPhysicsScene> Scene = CreateTestScene();
 
 		CheckRefusesWhatItDoesNotHave(*Scene);
+	}
+
+	TEST_CASE("A scene of the tests' own backend writes down its calls, and a step leaves bodies where a test says")
+	{
+		const FScopedObjectTest ObjectTest;
+		const FScopedPhysicsRecord Record;
+		std::unique_ptr<IPhysicsScene> Scene = CreateTestScene();
+		FPhysicsBodyDescription Description;
+		Description.Location = FVector(1.0, 2.5, -3.0);
+		const int64 Body = Scene->AddBody(Description);
+		Scene->MoveBody(Body, FVector(0.5, 0.0, 0.0), FQuat(0.0f, 1.0f, 0.0f, 0.0f));
+		Scene->AddForce(Body, FVector3f(0.0f, 5.0f, 0.0f));
+		Scene->AddImpulse(Body, FVector3f(0.0f, 0.0f, -1.5f));
+		Scene->SetLinearVelocity(Body, FVector3f(2.0f, 0.0f, 0.0f));
+		Scene->SetAngularVelocity(Body, FVector3f(0.0f, 0.25f, 0.0f));
+		Scene->SetKinematicTarget(Body, FVector(1.0, 1.0, 1.0), FQuat(1.0f, 0.0f, 0.0f, 0.0f));
+		FPhysicsBodyState Given;
+		Given.Location = FVector(7.0, 8.0, 9.0);
+		FTestPhysicsRecord::Get().StatesAfterNextStep[Body] = Given;
+		std::vector<FPhysicsContact> Contacts;
+		Scene->Step(0.5, Contacts);
+		const FPhysicsBodyState AfterStep = Scene->GetBodyState(Body);
+		Scene->Step(0.5, Contacts);
+		const FPhysicsBodyState AfterNextStep = Scene->GetBodyState(Body);
+		Scene->RemoveBody(Body);
+		Scene.reset();
+
+		CHECK(AfterStep == Given);
+		CHECK(AfterNextStep == Given);
+		CHECK(FTestPhysicsRecord::Get().StatesAfterNextStep.empty());
+		CHECK(FTestPhysicsRecord::Get().MadeBodies == std::vector<FPhysicsBodyDescription>{Description});
+		CHECK(FTestPhysicsRecord::Get().LiveScenes.empty());
+		CHECK(FTestPhysicsRecord::Get().Calls ==
+			std::vector<std::string>{"CreateScene",
+				"AddBody 1",
+				"MoveBody 1 (0.5, 0, 0) (0, 1, 0, 0)",
+				"AddForce 1 (0, 5, 0)",
+				"AddImpulse 1 (0, 0, -1.5)",
+				"SetLinearVelocity 1 (2, 0, 0)",
+				"SetAngularVelocity 1 (0, 0.25, 0)",
+				"SetKinematicTarget 1 (1, 1, 1) (1, 0, 0, 0)",
+				"Step 0.5",
+				"Step 0.5",
+				"RemoveBody 1",
+				"DestroyScene"});
 	}
 }

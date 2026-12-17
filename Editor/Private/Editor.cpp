@@ -21,9 +21,11 @@
 #include "Json/JsonWriter.h"
 #include "Logging/Log.h"
 #include "Object/ObjectGlobals.h"
+#include "Physics/PhysicsBackends.h"
 #include "Plugins/PluginDescriptor.h"
 #include "Plugins/PluginManager.h"
 #include "Scene/Entity.h"
+#include "Scene/PlayServices.h"
 #include "Scene/PlaySession.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
@@ -279,7 +281,10 @@ void FEditor::StartPlay()
 	// The scene being edited stays in the root set, set aside; the session keeps the copy alive.
 	EditedScene = Scene;
 	Scene = Copy;
-	PlaySession = std::make_unique<FPlaySession>(*Copy);
+	// The physics comes from the active plugins, and a game without such a plugin plays without it.
+	FPlayServices Services;
+	Services.PhysicsBackend = FPhysicsBackends::FindActive();
+	PlaySession = std::make_unique<FPlaySession>(*Copy, WScene::DefaultFrameSeconds, Services);
 	WW_LOG(LogEditor, Log, "The game began, in a copy of the scene \"{}\".", Copy->GetName());
 }
 

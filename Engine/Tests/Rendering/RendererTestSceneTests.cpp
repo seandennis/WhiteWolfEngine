@@ -1,4 +1,8 @@
 #include "Core/FileHelper.h"
+#include "Physics/BodyMotion.h"
+#include "Physics/PhysicsBodyDescription.h"
+#include "Physics/RigidBodyComponent.h"
+#include "Physics/TestPhysics.h"
 #include "Rendering/DirectionalLightComponent.h"
 #include "Rendering/Image.h"
 #include "Rendering/ImageDifference.h"
@@ -8,6 +12,8 @@
 #include "Rendering/TestReferenceImages.h"
 #include "Rendering/TestRendering.h"
 #include "Rendering/TestSceneRendering.h"
+#include "Scene/PlayServices.h"
+#include "Scene/Scene.h"
 
 #include <doctest/doctest.h>
 
@@ -79,9 +85,13 @@ TEST_SUITE("Renderer test scene")
 
 	TEST_CASE("The test scene is drawn as its reference image shows it after it has played for a second")
 	{
+		// Before the scene, so that the record is emptied after the scene, and its game with it, are gone.
+		const FScopedPhysicsRecord PhysicsRecord;
 		FSceneRenderTest Test(ESceneViewMode::Lit);
 		BuildRendererTestScene(*Test.Scene.Get(), FVector(0.0));
-		Test.Scene->BeginPlay();
+		FPlayServices Services;
+		Services.PhysicsBackend = WTestPhysicsBackend::StaticClass();
+		Test.Scene->BeginPlay(WScene::DefaultFrameSeconds, Services);
 		for (int32 Frame = 0; Frame < 60; ++Frame)
 		{
 			Test.Scene->StepFrame();
@@ -94,6 +104,24 @@ TEST_SUITE("Renderer test scene")
 		CHECK(Test.Scene->GetPlayedSeconds() == 1.0);
 		CheckAgainstReference(Image, "RendererTestScene", "AfterPlay");
 		CHECK(CountLoggedErrors(Test.Capture) == 0);
+
+		// The game made a body for each rigid body, in the order of the scene, and found nothing to warn about.
+		std::vector<EBodyMotion> RigidBodyMotions;
+		for (const WRigidBodyComponent* const RigidBody : Test.Scene->GetComponents<WRigidBodyComponent>())
+		{
+			RigidBodyMotions.push_back(RigidBody->Motion);
+		}
+		std::vector<EBodyMotion> BodyMotions;
+		for (const FPhysicsBodyDescription& Body : FTestPhysicsRecord::Get().MadeBodies)
+		{
+			BodyMotions.push_back(Body.Motion);
+		}
+		CHECK(RigidBodyMotions ==
+			std::vector<EBodyMotion>{
+				EBodyMotion::Static, EBodyMotion::Dynamic, EBodyMotion::Kinematic, EBodyMotion::Dynamic});
+		CHECK(BodyMotions == RigidBodyMotions);
+		CHECK(FTestPhysicsRecord::Get().FindCalls({"Step"}).size() == 60);
+		CHECK(GetPhysicsWarnings(Test.Capture).empty());
 	}
 
 	TEST_CASE("The reference image would not match the test scene without its sky light, shadows or ambient occlusion")

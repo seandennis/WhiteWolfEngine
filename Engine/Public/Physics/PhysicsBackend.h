@@ -22,6 +22,12 @@ class ENGINE_API WPhysicsBackend : public WObject
 	WW_DECLARE_CLASS(WPhysicsBackend, WObject)
 
 public:
-	/** Makes a physics scene without bodies, for one game. Never null. */
+	/**
+	 * Makes a physics scene without bodies, for one game. Never null.
+	 *
+	 * The scene owns everything that it uses and needs nothing of the backend object after this returns: a game whose
+	 * scene is collected while it plays has its physics scene destroyed in the same collection as the backend object,
+	 * and its BeginDestroy may come first.
+	 */
 	virtual std::unique_ptr<IPhysicsScene> CreateScene() const = 0;
 };

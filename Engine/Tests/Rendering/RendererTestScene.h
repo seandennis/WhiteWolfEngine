@@ -5,6 +5,12 @@
 #include "Math/Color.h"
 #include "Math/LinearColor.h"
 #include "Object/ObjectGlobals.h"
+#include "Physics/BodyMotion.h"
+#include "Physics/BoxColliderComponent.h"
+#include "Physics/CapsuleColliderComponent.h"
+#include "Physics/MeshColliderComponent.h"
+#include "Physics/RigidBodyComponent.h"
+#include "Physics/SphereColliderComponent.h"
 #include "Rendering/CameraView.h"
 #include "Rendering/DirectionalLightComponent.h"
 #include "Rendering/EnvironmentMap.h"
@@ -27,6 +33,7 @@
 #include <cmath>
 #include <numbers>
 #include <string>
+#include <string_view>
 
 // The renderer's test scene: a small set that uses everything the renderer can do, drawn in tests and compared
 // with a reference image. A floor with a checkerboard texture carries three spheres (red plastic, gold, rough
@@ -34,6 +41,11 @@
 // lamp above it. A low sun shines from the right and lays the shadow of each thing across the floor beside it. A
 // sky lights the whole from all around: it fills the shadows, is mirrored in the gold sphere, shows behind the
 // scene, and is dimmed by ambient occlusion where the things stand on the floor.
+//
+// It holds the physics components too, which draw nothing (D-122): the floor is a static rigid body with a mesh
+// collider of its plane, the painted box a kinematic one with a box collider, and the red plastic sphere and the
+// grooved box are dynamic ones with a sphere and a capsule collider. A game that the tests play in it is given the
+// tests' recording physics, which leaves every body where it was put, so that the picture stays the same.
 //
 // Everything is placed relative to an origin, at offsets that are multiples of an eighth of a metre. Double
 // precision represents those exactly even ten billion kilometres from the world origin, so the scene is the same
@@ -151,6 +163,20 @@ inline WMaterial* AddTestSceneObject(
 	return Component->Material.Get();
 }
 
+/** Gives the entity of a name a rigid body of a motion and a collider of a kind, and returns the collider. */
+template <typename ColliderType>
+ColliderType* AddTestSceneBody(WScene& Scene, std::string_view EntityName, EBodyMotion Motion)
+{
+	WEntity* const Entity = Scene.FindEntityByName(EntityName);
+	REQUIRE(Entity != nullptr);
+	WRigidBodyComponent* const RigidBody = Entity->AddComponent<WRigidBodyComponent>();
+	REQUIRE(RigidBody != nullptr);
+	RigidBody->Motion = Motion;
+	ColliderType* const Collider = Entity->AddComponent<ColliderType>();
+	REQUIRE(Collider != nullptr);
+	return Collider;
+}
+
 /**
  * Builds the renderer's test scene.
  *
@@ -160,8 +186,8 @@ inline void BuildRendererTestScene(WScene& Scene, const FVector& Origin)
 {
 	const FQuat NoRotation(1.0f, 0.0f, 0.0f, 0.0f);
 
-	WMaterial* const Floor =
-		AddTestSceneObject(Scene, "Floor", MakeTransform(Origin), FMeshShapes::CreatePlane(8.0f, 8.0f));
+	WStaticMesh* const FloorPlane = FMeshShapes::CreatePlane(8.0f, 8.0f);
+	WMaterial* const Floor = AddTestSceneObject(Scene, "Floor", MakeTransform(Origin), FloorPlane);
 	Floor->BaseColorTexture = MakeTestSceneTexture(MakeTestSceneCheckerboard(), ETextureColorSpace::Srgb);
 	Floor->Roughness = 0.9f;
 
@@ -205,6 +231,17 @@ inline void BuildRendererTestScene(WScene& Scene, const FVector& Origin)
 		Scene, "Bulb", MakeTransform(Origin + FVector(0.75, 0.125, 0.75), NoRotation, FVector3f(0.25f)), Sphere);
 	Glowing->BaseColor = FLinearColor(0.0f, 0.0f, 0.0f);
 	Glowing->EmissiveColor = FLinearColor(4.0f, 2.0f, 0.5f);
+
+	// The colliders fit what the meshes show: the floor's plane, a ball as large as the sphere, a box as large as the
+	// painted box, and a capsule a metre high that stands in the grooved box.
+	AddTestSceneBody<WMeshColliderComponent>(Scene, "Floor", EBodyMotion::Static)->Mesh = FloorPlane;
+	AddTestSceneBody<WSphereColliderComponent>(Scene, "RedPlastic", EBodyMotion::Dynamic)->Radius = 0.5f;
+	AddTestSceneBody<WBoxColliderComponent>(Scene, "PaintedBox", EBodyMotion::Kinematic)->HalfExtents =
+		FVector3f(0.375f);
+	WCapsuleColliderComponent* const Capsule =
+		AddTestSceneBody<WCapsuleColliderComponent>(Scene, "GroovedBox", EBodyMotion::Dynamic);
+	Capsule->Radius = 0.25f;
+	Capsule->Height = 0.5f;
 
 	WEntity* const Lamp = Scene.CreateEntity("Lamp");
 	REQUIRE(Lamp != nullptr);

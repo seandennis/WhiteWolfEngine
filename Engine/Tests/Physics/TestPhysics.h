@@ -8,24 +8,107 @@
 #include "Object/ObjectMacros.h"
 #include "Physics/BodyMotion.h"
 #include "Physics/PhysicsBackend.h"
+#include "Physics/PhysicsBodyDescription.h"
 #include "Physics/PhysicsBodyState.h"
 #include "Physics/PhysicsScene.h"
 
+#include <initializer_list>
 #include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
+class FScopedLogCapture;
+class FTestPhysicsScene;
+
 /**
- * The physics scene of the tests' own backend (WTestPhysicsBackend), in which nothing moves by itself, as in the scene
- * of the plugin TestPluginBase: a body stays where it was made or last put, a kinematic body is at its target after
- * the next step, no body touches another, and a ray meets nothing. Forces, impulses and gravity move nothing, and the
- * velocities that a dynamic body is given are kept and said back, and move nothing either. Naming a body that it did
- * not make, or stepping for a time that is not finite and above zero, is a fatal error, as IPhysicsScene says.
+ * What the physics scenes of the tests' own backend were asked (FTestPhysicsScene), for the tests of the physics of a
+ * game to read, and the states that a test has them give back. There is one record for the test executable, which
+ * FScopedPhysicsRecord empties before and after a test.
+ */
+struct FTestPhysicsRecord
+{
+	/** Returns the one record. */
+	static FTestPhysicsRecord& Get();
+
+	/**
+	 * Every call that a scene was given, in order, but GetBodyState and RayCast, which change nothing: "CreateScene",
+	 * "AddBody 1", "MoveBody 1 (1, 2, 3) (1, 0, 0, 0)", "SetKinematicTarget 2 ...", "AddForce 1 (0, 5, 0)",
+	 * "AddImpulse ...", "SetLinearVelocity ...", "SetAngularVelocity ...", "Step 0.25", "RemoveBody 1" and
+	 * "DestroyScene", with the vectors and rotations written by Describe. A test may write lines of its own between
+	 * them, as a component's Tick does through the hooks of FTestComponentStats.
+	 */
+	std::vector<std::string> Calls;
+
+	/**
+	 * What each body was made from, in the order the bodies were made, by every scene: while one scene has been made
+	 * since the record was emptied, its body N is at N - 1.
+	 */
+	std::vector<FPhysicsBodyDescription> MadeBodies;
+
+	/**
+	 * The states that the next step of a scene leaves bodies in, by the numbers of the bodies, as the physics of a
+	 * plugin would move them: set by a test, and forgotten by the step that takes them.
+	 */
+	std::unordered_map<int64, FPhysicsBodyState> StatesAfterNextStep;
+
+	/** The scenes that exist, the last made last. */
+	std::vector<const FTestPhysicsScene*> LiveScenes;
+
+	/**
+	 * How many objects there were when a scene was destroyed last (FGarbageCollector::GetObjectCount), or nothing
+	 * before the first. A scene that a collection destroys in an object's BeginDestroy finds every object of the
+	 * collection still there; one that it destroys in a destructor finds fewer.
+	 */
+	std::optional<int32> ObjectCountWhenLastDestroyed;
+
+	/** Returns a vector as the calls write it: "(1, 2.5, -3)". */
+	static std::string Describe(const FVector& Vector);
+
+	/** Returns a vector as the calls write it: "(1, 2.5, -3)". */
+	static std::string Describe(const FVector3f& Vector);
+
+	/** Returns a rotation as the calls write it, w first: "(1, 0, 0, 0)". */
+	static std::string Describe(const FQuat& Rotation);
+
+	/** Returns the calls that begin with one of some texts, as "Step" or "AddBody ", in order. */
+	std::vector<std::string> FindCalls(std::initializer_list<std::string_view> Starts) const;
+};
+
+/** Empties the physics record of the tests when it is made and when it goes, so that tests cannot affect each other. */
+class FScopedPhysicsRecord
+{
+public:
+	FScopedPhysicsRecord();
+	~FScopedPhysicsRecord();
+
+	FScopedPhysicsRecord(const FScopedPhysicsRecord&) = delete;
+	FScopedPhysicsRecord& operator=(const FScopedPhysicsRecord&) = delete;
+};
+
+/**
+ * The physics scene of the tests' own backend (WTestPhysicsBackend), which writes down every call that it is given
+ * (FTestPhysicsRecord) and in which nothing moves by itself, as in the scene of the plugin TestPluginBase: a body
+ * stays where it was made or last put, a kinematic body is at its target after the next step, no body touches
+ * another, and a ray meets nothing. Forces, impulses and gravity move nothing, and the velocities that a dynamic body
+ * is given are kept and said back, and move nothing either. A test can still have a step leave bodies where it says
+ * (FTestPhysicsRecord::StatesAfterNextStep), as a plugin's physics would. Naming a body that it did not make, or
+ * stepping for a time that is not finite and above zero, is a fatal error, as IPhysicsScene says.
  */
 class FTestPhysicsScene : public IPhysicsScene
 {
 public:
+	/** Makes a scene without bodies, and writes it down as "CreateScene". */
+	FTestPhysicsScene();
+
+	/** Writes the scene down as "DestroyScene", with how many objects there are now. */
+	~FTestPhysicsScene() override;
+
+	FTestPhysicsScene(const FTestPhysicsScene&) = delete;
+	FTestPhysicsScene& operator=(const FTestPhysicsScene&) = delete;
+
 	int64 AddBody(const FPhysicsBodyDescription& Description) override;
 	void RemoveBody(int64 Body) override;
 	void MoveBody(int64 Body, const FVector& Location, const FQuat& Rotation) override;
@@ -38,6 +121,9 @@ public:
 	void Step(double Seconds, std::vector<FPhysicsContact>& OutContacts) override;
 	std::optional<FPhysicsRayHit> RayCast(
 		const FVector& Start, const FVector3f& Direction, double MaxDistance) const override;
+
+	/** Returns the number of bodies in the scene. */
+	int32 GetBodyCount() const;
 
 private:
 	/** A body of the scene. */
@@ -68,8 +154,8 @@ private:
 
 /**
  * A physics backend of the test executable, which belongs to no plugin, so that FPhysicsBackends::FindActive is seen
- * to pass it over, though its name comes before those of the test plugins' backends. Its scenes are
- * FTestPhysicsScene.
+ * to pass it over, though its name comes before those of the test plugins' backends, and so that a test can give a
+ * game physics that writes down what it is asked (FPlayServices). Its scenes are FTestPhysicsScene.
  */
 WCLASS()
 class WTestPhysicsBackend : public WPhysicsBackend
@@ -79,3 +165,20 @@ class WTestPhysicsBackend : public WPhysicsBackend
 public:
 	std::unique_ptr<IPhysicsScene> CreateScene() const override;
 };
+
+/**
+ * A physics backend of the test executable that breaks the contract of WPhysicsBackend: it makes no scene, which is a
+ * fatal error for a game that is given it. Like WTestPhysicsBackend, it belongs to no plugin.
+ */
+WCLASS()
+class WTestBrokenPhysicsBackend : public WPhysicsBackend
+{
+	WW_DECLARE_CLASS(WTestBrokenPhysicsBackend, WPhysicsBackend)
+
+public:
+	/** Returns null. */
+	std::unique_ptr<IPhysicsScene> CreateScene() const override;
+};
+
+/** Returns the warnings that were logged to LogPhysics while a capture was alive, oldest first. */
+std::vector<std::string> GetPhysicsWarnings(const FScopedLogCapture& Capture);

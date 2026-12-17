@@ -3,7 +3,10 @@
 #include "Object/GarbageCollector.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/WeakObjectPtr.h"
+#include "Physics/RigidBodyComponent.h"
+#include "Physics/TestPhysics.h"
 #include "Scene/Entity.h"
+#include "Scene/PlayServices.h"
 #include "Scene/Scene.h"
 #include "Scene/TestSceneObjects.h"
 #include "TestSupport/ScopedLogCapture.h"
@@ -221,6 +224,30 @@ TEST_SUITE("FPlaySession")
 		CHECK(Session.Advance(0.125) == 0);
 		Session.Resume();
 		CHECK(Session.Advance(0.125) == 1);
+	}
+
+	TEST_CASE("A session gives its game physics, which steps no further while paused and steps when stepped")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedPhysicsRecord Record;
+		WScene* const Scene = NewObject<WScene>();
+		WEntity* const Crate = Scene->CreateEntity("Crate");
+		REQUIRE(Crate != nullptr);
+		Crate->AddComponent<WRigidBodyComponent>();
+		FPlayServices Services;
+		Services.PhysicsBackend = WTestPhysicsBackend::StaticClass();
+		FPlaySession Session(*Scene, 0.25, Services);
+		CHECK(Session.Advance(0.25) == 1);
+		CHECK(FTestPhysicsRecord::Get().FindCalls({"AddBody", "Step"}) ==
+			std::vector<std::string>{"AddBody 1", "Step 0.25"});
+
+		Session.Pause();
+		CHECK(Session.Advance(1.0) == 0);
+		CHECK(FTestPhysicsRecord::Get().FindCalls({"Step"}).size() == 1);
+
+		Session.Step(2);
+		CHECK(FTestPhysicsRecord::Get().FindCalls({"Step"}).size() == 3);
+		CHECK(Session.IsPaused());
 	}
 
 	TEST_CASE("Playing fewer than one frame is a fatal error")

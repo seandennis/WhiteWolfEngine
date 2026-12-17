@@ -2,12 +2,12 @@
 
 #include <cmath>
 
-FPlaySession::FPlaySession(WScene& InScene, double FrameSeconds)
+FPlaySession::FPlaySession(WScene& InScene, double FrameSeconds, const FPlayServices& Services)
 	: Scene(&InScene)
 {
 	// The scene checks what it is asked to play. It is rooted only once its game has begun, so that a game that cannot
 	// begin leaves nothing in the root set.
-	InScene.BeginPlay(FrameSeconds);
+	InScene.BeginPlay(FrameSeconds, Services);
 	InScene.AddToRoot();
 }
 

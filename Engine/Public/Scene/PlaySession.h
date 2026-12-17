@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Object/WeakObjectPtr.h"
+#include "Scene/PlayServices.h"
 #include "Scene/Scene.h"
 
 /**
@@ -22,13 +23,15 @@ public:
 	/**
 	 * Begins the game of a scene: every component of the scene begins play, and the scene is kept alive from now on.
 	 *
-	 * A fatal error if the scene has been destroyed or plays already, or if FrameSeconds is not a number of seconds
-	 * above zero.
+	 * A fatal error if the scene has been destroyed or plays already, if FrameSeconds is not a number of seconds above
+	 * zero, or if the physics backend of the services is not a class of physics backend or is abstract.
 	 *
 	 * @param InScene The scene to play, which becomes the game's.
 	 * @param FrameSeconds The game time that a frame stands for.
+	 * @param Services What the game is given from outside the scene, as its physics backend (WScene::BeginPlay).
 	 */
-	ENGINE_API explicit FPlaySession(WScene& InScene, double FrameSeconds = WScene::DefaultFrameSeconds);
+	ENGINE_API explicit FPlaySession(
+		WScene& InScene, double FrameSeconds = WScene::DefaultFrameSeconds, const FPlayServices& Services = {});
 
 	/**
 	 * Ends the game, every component that began play told that it ended, and destroys the scene. Does nothing to a

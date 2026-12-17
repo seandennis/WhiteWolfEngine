@@ -141,10 +141,12 @@ public:
 
 	/**
 	 * Begins a game in a copy of the scene being edited, made from what the history keeps of it: what a saved file
-	 * of the scene would hold, with the same identifiers. Every component of the copy begins play. From now until
-	 * the game stops, GetScene is the copy, a change to it is no step of the history, and Undo and Redo do nothing.
-	 * A change made without a command before the game is a step first, and an open step is ended. Identifiers of
-	 * entities that are gone are dropped from what is selected, which carries into the game.
+	 * of the scene would hold, with the same identifiers. Every component of the copy begins play. The game's physics
+	 * comes from the backend of the active plugins (FPhysicsBackends::FindActive), and without one the game plays
+	 * without physics. From now until the game stops, GetScene is the copy, a change to it is no step of the
+	 * history, and Undo and Redo do nothing. A change made without a command before the game is a step first, and an
+	 * open step is ended. Identifiers of entities that are gone are dropped from what is selected, which carries into
+	 * the game.
 	 *
 	 * A fatal error while a game exists.
 	 */
