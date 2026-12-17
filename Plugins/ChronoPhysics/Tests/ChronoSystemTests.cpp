@@ -19,6 +19,7 @@
 #include <chrono/physics/ChContactContainerNSC.h>
 #include <chrono/physics/ChContactMaterialNSC.h>
 #include <chrono/physics/ChSystemNSC.h>
+#include <chrono/solver/ChIterativeSolverVI.h>
 #include <chrono/solver/ChSolver.h>
 #include <chrono/timestepper/ChTimestepper.h>
 #include <doctest/doctest.h>
@@ -154,6 +155,19 @@ TEST_SUITE("FChronoSystem")
 		CHECK(Chrono.GetNumThreadsEigen() == 1U);
 		CHECK(Chrono.GetSolverType() == chrono::ChSolver::Type::PSOR);
 		CHECK(Chrono.GetTimestepperType() == chrono::ChTimestepper::Type::EULER_IMPLICIT_LINEARIZED);
+	}
+
+	TEST_CASE("A system's solver goes over the contacts 50 times in every sub-step")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		FChronoSystem System;
+		const std::shared_ptr<chrono::ChIterativeSolverVI> Solver =
+			std::dynamic_pointer_cast<chrono::ChIterativeSolverVI>(System.GetSystem().GetSolver());
+
+		REQUIRE(Solver != nullptr);
+		CHECK(Solver->GetMaxIterations() == 50);
+		// With a tolerance of 0, no sub-step ends its iterations early.
+		CHECK(Solver->GetTolerance() == 0.0);
 	}
 
 	TEST_CASE("A system's contacts bounce from 0.15 m/s on, and none of its bodies falls asleep")

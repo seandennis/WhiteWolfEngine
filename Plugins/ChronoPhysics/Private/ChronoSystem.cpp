@@ -23,6 +23,13 @@ namespace
 	constexpr double MaxPenetrationRecoverySpeed = 0.6;
 
 	/**
+	 * How many times the solver goes over the contacts in each sub-step, all of them in every sub-step, as its
+	 * tolerance is 0. Chrono's default, which measuring found to be where a stack of boxes stops resting better
+	 * (D-125): fewer let it sink and slide further, more cost time and made it rest no better.
+	 */
+	constexpr int32 SolverIterations = 50;
+
+	/**
 	 * Chrono's Bullet collision system, which deletes what that of Chrono 10.0.0 leaves behind.
 	 *
 	 * ChCollisionSystemBullet's constructor makes the algorithm of segment against segment with new and its destructor
@@ -52,7 +59,10 @@ FChronoSystem::FChronoSystem()
 	// Chrono's defaults; with OpenMP compiled out, the numbers for collision and Eigen reach functions that do nothing.
 	System->SetNumThreads(1, 1, 1);
 	// Set as an object, never with the deprecated SetSolverType, which writes to standard output when it is misused.
-	System->SetSolver(chrono_types::make_shared<chrono::ChSolverPSOR>());
+	const std::shared_ptr<chrono::ChSolverPSOR> Solver = chrono_types::make_shared<chrono::ChSolverPSOR>();
+	// Set, not left to Chrono's default, so that an update of Chrono changes it only where the plugin says so.
+	Solver->SetMaxIterations(SolverIterations);
+	System->SetSolver(Solver);
 	System->SetTimestepperType(chrono::ChTimestepper::Type::EULER_IMPLICIT_LINEARIZED);
 	// Chrono never sets this, and its contact container leaves it uninitialized.
 	System->SetMinBounceSpeed(MinBounceSpeed);
