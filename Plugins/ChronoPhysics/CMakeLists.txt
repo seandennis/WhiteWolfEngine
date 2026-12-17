@@ -50,4 +50,7 @@ if(TARGET ChronoPhysicsTests)
     target_compile_definitions(ChronoPhysicsTests PRIVATE BT_USE_DOUBLE_PRECISION)
     # The engine's test support (TestSupport/), whose headers have no dependencies.
     target_include_directories(ChronoPhysicsTests PRIVATE "${PROJECT_SOURCE_DIR}/Engine/Tests")
+    # The editor, whose commands enable the plugin in a project and play a game with it, as a person and an agent
+    # do (D-127). The editor's own tests use only the plugins of the tests.
+    target_link_libraries(ChronoPhysicsTests PRIVATE Editor)
 endif()

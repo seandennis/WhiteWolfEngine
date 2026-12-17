@@ -1,0 +1,352 @@
+#include "ChronoPhysicsTestScene.h"
+
+#include "Math/Quat.h"
+#include "Math/Transform.h"
+#include "Math/Vector.h"
+#include "Object/Class.h"
+#include "Object/ObjectPtr.h"
+#include "Physics/BodyMotion.h"
+#include "Physics/ColliderComponent.h"
+#include "Physics/RigidBodyComponent.h"
+#include "Reflection/EnumValueName.h"
+#include "Scene/Entity.h"
+#include "Scene/Scene.h"
+#include "TestChronoPhysics.h"
+
+#include <doctest/doctest.h>
+#include <glm/common.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace
+{
+	/** How many frames the games of the test scene play: two seconds. */
+	constexpr int32 GameFrameCount = 120;
+
+	/** How far the rays through the test scene look, in metres. */
+	constexpr double RayLength = 20.0;
+
+	/** Returns whether each component of a vector is a whole number of eighths of a metre. */
+	bool IsOnEighths(const FVector& Vector)
+	{
+		const FVector Eighths = Vector * 8.0;
+		return std::trunc(Eighths.x) == Eighths.x && std::trunc(Eighths.y) == Eighths.y &&
+			std::trunc(Eighths.z) == Eighths.z;
+	}
+
+	/** Returns the step from a number of double precision to the next one up, at a distance from the origin. */
+	double GetStepAt(double Distance)
+	{
+		return std::nextafter(Distance, std::numeric_limits<double>::infinity()) - Distance;
+	}
+
+	/** A ray that the tests cast through the physics of the test scene once it has played, as a script casts one. */
+	struct FSceneRay
+	{
+		/** Where the ray begins, from the offset of the scene, on eighths of a metre. */
+		FVector Start = FVector(0.0);
+
+		/** Which way the ray goes. */
+		FVector3f Direction = FVector3f(0.0f);
+
+		/** The name of the body that the ray meets first where the scene ends a game at the origin. */
+		std::string_view Target;
+	};
+
+	/**
+	 * Returns the rays through the test scene, one onto each of its bodies, in their order: onto a static box, a static
+	 * mesh beside Capsule, a trigger above Ball, a kinematic box where Pusher ends, a dynamic ball across the floor
+	 * where Crate was before Pusher pushed it away, a dynamic capsule, and a dynamic box in front of Pusher.
+	 */
+	std::vector<FSceneRay> GetSceneRays()
+	{
+		const FVector3f Down(0.0f, -1.0f, 0.0f);
+		return {
+			{FVector(-5.0, 5.0, -5.0), Down, "Floor"},
+			{FVector(-3.0, 5.0, 0.875), Down, "Shelf"},
+			{FVector(3.0, 5.0, 0.0), Down, "Zone"},
+			{FVector(0.0, 5.0, 1.75), Down, "Pusher"},
+			{FVector(0.0, 0.5, 0.0), FVector3f(1.0f, 0.0f, 0.0f), "Ball"},
+			{FVector(-3.0, 5.0, 0.0), Down, "Capsule"},
+			{FVector(0.0, 0.25, 6.0), FVector3f(0.0f, 0.0f, -1.0f), "Crate"},
+		};
+	}
+
+	/** Where a body of the test scene ended a game, measured from the offset of its scene, and what it was told. */
+	struct FPlayedBody
+	{
+		/** The name of the body's entity. */
+		std::string Name;
+
+		/** Where the entity ended, from the offset. */
+		FVector Location = FVector(0.0);
+
+		/** How the entity ended turned. */
+		FQuat Rotation = FQuat(1.0f, 0.0f, 0.0f, 0.0f);
+
+		/** Where the last collision that began touched, from the offset, or nothing where none began. */
+		std::optional<FVector> LastPoint;
+
+		/** The normal of the last collision that began. */
+		FVector3f LastNormal = FVector3f(0.0f);
+
+		/** What the entity was told, oldest first. */
+		std::vector<std::string> Calls;
+	};
+
+	/** What a ray of GetSceneRays met at the end of a game of the test scene. */
+	struct FPlayedRay
+	{
+		/** The name of the entity that the ray met first, or nothing where it met none. */
+		std::string Name;
+
+		/** Where the ray met it, from the offset. */
+		FVector Point = FVector(0.0);
+
+		/** Which way the surface faces there. */
+		FVector3f Normal = FVector3f(0.0f);
+	};
+
+	/** How a game of the test scene ended. */
+	struct FPlayedScene
+	{
+		/** The bodies, in the order of the scene. */
+		std::vector<FPlayedBody> Bodies;
+
+		/** The rays of GetSceneRays, in their order. */
+		std::vector<FPlayedRay> Rays;
+	};
+
+	/**
+	 * Plays the test scene, placed from an offset, for GameFrameCount frames, casts the rays of GetSceneRays through
+	 * it, and returns where its bodies ended and what the rays met.
+	 */
+	FPlayedScene PlayTestScene(const FVector& Offset)
+	{
+		const FChronoGame Game;
+		FChronoPhysicsTestScene Scene(Game, Offset);
+		Game.BeginPlay();
+		Scene.PlayFrames(GameFrameCount);
+
+		FPlayedScene Played;
+		for (const WRigidBodyComponent* const Body : Scene.GetBodies())
+		{
+			const WEntity* const Entity = Body->GetOwner();
+			const WChronoTestTouchComponent* const Touch = Entity->FindComponent<WChronoTestTouchComponent>();
+			REQUIRE(Touch != nullptr);
+			const FTransform World = Entity->GetWorldTransform();
+			FPlayedBody& PlayedBody = Played.Bodies.emplace_back();
+			PlayedBody.Name = Entity->GetName();
+			PlayedBody.Location = World.Location - Offset;
+			PlayedBody.Rotation = World.Rotation;
+			PlayedBody.Calls = Touch->Calls;
+			const bool bHasCollided = std::ranges::any_of(
+				Touch->Calls, [](const std::string& Call) { return Call.starts_with("CollisionBegin "); });
+			if (bHasCollided)
+			{
+				PlayedBody.LastPoint = Touch->LastPoint - Offset;
+				PlayedBody.LastNormal = Touch->LastNormal;
+			}
+		}
+
+		for (const FSceneRay& Ray : GetSceneRays())
+		{
+			TObjectPtr<WEntity> HitEntity;
+			FPlayedRay& PlayedRay = Played.Rays.emplace_back();
+			const bool bHasHit = Game.GetScene().RayCastPhysics(
+				Offset + Ray.Start, Ray.Direction, RayLength, HitEntity, PlayedRay.Point, PlayedRay.Normal);
+			if (bHasHit)
+			{
+				REQUIRE(HitEntity != nullptr);
+				PlayedRay.Name = HitEntity->GetName();
+				PlayedRay.Point -= Offset;
+			}
+		}
+		CHECK(CountProblems(Game.GetMessages()) == 0);
+		return Played;
+	}
+
+	/** Returns the body of a name among those of a game of the test scene, which the test expects to be there. */
+	const FPlayedBody& FindPlayedBody(const FPlayedScene& Played, std::string_view Name)
+	{
+		const auto Found = std::ranges::find_if(
+			Played.Bodies, [Name](const FPlayedBody& PlayedBody) { return PlayedBody.Name == Name; });
+		REQUIRE(Found != Played.Bodies.end());
+		return *Found;
+	}
+
+	/**
+	 * Checks that the test scene, placed a distance from the origin along each axis, ends a game as it ends one at the
+	 * origin: the physics is given the same numbers in both, and gives back the same, so the places differ only by the
+	 * rounding of the physics origin added back, and the rotations, the normals and what the bodies are told not at
+	 * all.
+	 */
+	void CheckSameAsAtOrigin(double Distance)
+	{
+		const FPlayedScene AtOrigin = PlayTestScene(FVector(0.0));
+		const FPlayedScene FarAway = PlayTestScene(FVector(Distance, -Distance, Distance));
+		// A place with the physics origin added is the nearest number there, at most half a step from where it is.
+		const double Tolerance = GetStepAt(Distance);
+
+		REQUIRE(FarAway.Bodies.size() == AtOrigin.Bodies.size());
+		for (std::size_t Index = 0; Index < AtOrigin.Bodies.size(); ++Index)
+		{
+			const FPlayedBody& Near = AtOrigin.Bodies[Index];
+			const FPlayedBody& Far = FarAway.Bodies[Index];
+			CAPTURE(Near.Name);
+			CHECK(Far.Name == Near.Name);
+			CheckNear(Far.Location, Near.Location, Tolerance);
+			CHECK(Far.Rotation == Near.Rotation);
+			CHECK(Far.Calls == Near.Calls);
+			REQUIRE(Far.LastPoint.has_value() == Near.LastPoint.has_value());
+			if (Near.LastPoint.has_value())
+			{
+				CheckNear(*Far.LastPoint, *Near.LastPoint, Tolerance);
+				CHECK(Far.LastNormal == Near.LastNormal);
+			}
+		}
+
+		REQUIRE(FarAway.Rays.size() == AtOrigin.Rays.size());
+		for (std::size_t Index = 0; Index < AtOrigin.Rays.size(); ++Index)
+		{
+			const FPlayedRay& Near = AtOrigin.Rays[Index];
+			const FPlayedRay& Far = FarAway.Rays[Index];
+			CAPTURE(Index);
+			CHECK(Far.Name == Near.Name);
+			CheckNear(Far.Point, Near.Point, Tolerance);
+			CHECK(Far.Normal == Near.Normal);
+		}
+	}
+}
+
+TEST_SUITE("FChronoPhysicsTestScene")
+{
+	TEST_CASE("The test scene has a body of every motion and a collider of every kind, placed at eighths of a metre")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		const FChronoGame Game;
+		const FChronoPhysicsTestScene Scene(Game, FVector(0.0));
+
+		const std::vector<WRigidBodyComponent*> Bodies = Scene.GetBodies();
+		for (const TEnumValueName<EBodyMotion>& Motion : TEnumNames<EBodyMotion>::Values)
+		{
+			CAPTURE(Motion.Name);
+			CHECK(std::ranges::any_of(
+				Bodies, [&Motion](const WRigidBodyComponent* Body) { return Body->Motion == Motion.Value; }));
+		}
+		for (const WRigidBodyComponent* const Body : Bodies)
+		{
+			const WEntity* const Entity = Body->GetOwner();
+			CAPTURE(Entity->GetName());
+			CHECK(Entity->GetParent() == nullptr);
+			CHECK(IsOnEighths(Entity->GetWorldTransform().Location));
+		}
+		// The first body is where the physics origin is, at every offset of whole metres.
+		REQUIRE_FALSE(Bodies.empty());
+		const FVector First = Bodies.front()->GetOwner()->GetWorldTransform().Location;
+		CHECK(First == glm::round(First));
+		CHECK(IsOnEighths(Scene.GetCrateMovedLocation()));
+
+		// Every kind of collider that the engine has, found as the editor finds the classes of components.
+		const std::vector<WColliderComponent*> Colliders = Game.GetScene().GetComponents<WColliderComponent>();
+		for (const WClass* const Class : WClass::GetAllClasses())
+		{
+			if (Class->IsChildOf(WColliderComponent::StaticClass()) && !Class->IsAbstract())
+			{
+				CAPTURE(Class->GetName());
+				CHECK(std::ranges::any_of(
+					Colliders, [Class](const WColliderComponent* Collider) { return Collider->GetClass() == Class; }));
+			}
+		}
+		for (const WColliderComponent* const Collider : Colliders)
+		{
+			CHECK(IsOnEighths(FVector(Collider->Offset)));
+		}
+		CHECK(std::ranges::count_if(
+				  Colliders, [](const WColliderComponent* Collider) { return Collider->bIsTrigger; }) == 1);
+		for (const FSceneRay& Ray : GetSceneRays())
+		{
+			CHECK(IsOnEighths(Ray.Start));
+		}
+	}
+
+	TEST_CASE("The kinematic body of the test scene moves by a multiple of 2^-9 metres in each frame, also far out")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		for (const double Distance : {0.0, 1.0e13})
+		{
+			CAPTURE(Distance);
+			const FChronoGame Game;
+			FChronoPhysicsTestScene Scene(Game, FVector(Distance, -Distance, Distance));
+			Game.BeginPlay();
+
+			FVector Before = GetLocation(Scene.GetPusher());
+			for (int32 Frame = 1; Frame <= GameFrameCount; ++Frame)
+			{
+				Scene.PlayFrames(1);
+				const FVector After = GetLocation(Scene.GetPusher());
+				// Exactly so far, ten billion kilometres out too, where double precision has nothing between.
+				CAPTURE(Frame);
+				CHECK(After - Before == FVector(0.0, 0.0, FChronoPhysicsTestScene::PusherStep));
+				Before = After;
+			}
+			const double Steps = FChronoPhysicsTestScene::PusherStep / FChronoPhysicsTestScene::FarStep;
+			CHECK(Steps == std::trunc(Steps));
+			CHECK(CountProblems(Game.GetMessages()) == 0);
+		}
+		// The step that the scene names is that of double precision ten billion kilometres out.
+		CHECK(GetStepAt(1.0e13) == FChronoPhysicsTestScene::FarStep);
+	}
+
+	TEST_CASE("Played at the origin, the bodies of the test scene collide, go through the trigger and come to rest")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+
+		const FPlayedScene Played = PlayTestScene(FVector(0.0));
+
+		const FPlayedBody& Ball = FindPlayedBody(Played, "Ball");
+		CHECK(Ball.Calls == std::vector<std::string>{"TriggerEnter Zone", "TriggerLeave Zone", "CollisionBegin Floor"});
+		CheckNear(Ball.Location, FVector(3.0, BallRadius, 0.0), 1.0e-2);
+		CHECK(
+			FindPlayedBody(Played, "Zone").Calls == std::vector<std::string>{"TriggerEnter Ball", "TriggerLeave Ball"});
+		const FPlayedBody& Capsule = FindPlayedBody(Played, "Capsule");
+		CHECK(Capsule.Calls == std::vector<std::string>{"CollisionBegin Shelf"});
+		CheckNear(Capsule.Location, FVector(-3.0, 1.25, 0.0), 1.0e-2);
+		// Crate lands, is lifted off the floor by the move and lands again, in Pusher's way.
+		const FPlayedBody& Crate = FindPlayedBody(Played, "Crate");
+		REQUIRE(Crate.Calls.size() >= 4);
+		CHECK(std::vector<std::string>(Crate.Calls.begin(), Crate.Calls.begin() + 3) ==
+			std::vector<std::string>{"CollisionBegin Floor", "CollisionEnd Floor", "CollisionBegin Floor"});
+		CHECK(std::ranges::count(Crate.Calls, "CollisionBegin Pusher") >= 1);
+		// Pusher ends with its front at 2 metres along Z, and Crate before it.
+		CheckNear(Crate.Location.y, 0.25, 1.0e-2);
+		CHECK(Crate.Location.z >= 2.25 - 1.0e-2);
+
+		const std::vector<FSceneRay> Rays = GetSceneRays();
+		REQUIRE(Played.Rays.size() == Rays.size());
+		for (std::size_t Index = 0; Index < Rays.size(); ++Index)
+		{
+			CAPTURE(Rays[Index].Target);
+			CHECK(Played.Rays[Index].Name == Rays[Index].Target);
+		}
+	}
+
+	TEST_CASE("Played 120 frames 1,000 km from the origin, the test scene ends as at the origin, told the same")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		CheckSameAsAtOrigin(1.0e6);
+	}
+
+	TEST_CASE("Played 120 frames 10 billion km from the origin, the test scene ends as at the origin, told the same")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		CheckSameAsAtOrigin(1.0e13);
+	}
+}
