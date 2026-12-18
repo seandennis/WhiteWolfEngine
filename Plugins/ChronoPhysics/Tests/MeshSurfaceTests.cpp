@@ -27,6 +27,10 @@ namespace
 	 */
 	const std::vector<uint32> SquareIndices = {0, 1, 2, 0, 2, 3};
 
+	/** The middle of a shape half a metre above the square, and half a metre below it. */
+	const FVector Above(0.5, 0.5, 0.5);
+	const FVector Below(0.5, -0.5, 0.5);
+
 	/** The triangle 0 of the square and the triangle 1 with its far corner lifted by Height, both facing up. */
 	FMeshSurface MakeFold(double Height)
 	{
@@ -195,61 +199,141 @@ TEST_SUITE("FMeshSurface")
 		CHECK_FALSE(Flat.IsInnerCorner(2, 0, EMeshSide::Back));
 	}
 
-	TEST_CASE("Gives a contact at an inner edge the triangle's normal on the side that the contact's normal points to")
+	TEST_CASE("Gives a contact at an inner edge the triangle's normal on the side that the middle of the shape is on")
 	{
 		const FMeshSurface Surface(SquareCorners, SquareIndices);
 		// Half a centimetre beside the diagonal, inside the triangle 0.
 		const FVector AtEdge(0.5, 0.0, 0.507);
+		const FVector Up(0.0, 1.0, 0.0);
 
-		CheckNear(Surface.MendNormal(0, AtEdge, MakeNormal(0.6, 0.8, -0.6)), FVector(0.0, 1.0, 0.0), 1.0e-12);
-		CheckNear(Surface.MendNormal(0, AtEdge, MakeNormal(0.9, 0.2, -0.9)), FVector(0.0, 1.0, 0.0), 1.0e-12);
-		CheckNear(Surface.MendNormal(0, AtEdge, MakeNormal(0.6, -0.8, -0.6)), FVector(0.0, -1.0, 0.0), 1.0e-12);
-		// Of both sides, as it lies in the plane, it is mended where the edge is inner for both.
-		CheckNear(Surface.MendNormal(0, AtEdge, MakeNormal(0.7, 0.001, -0.7)), FVector(0.0, 1.0, 0.0), 1.0e-12);
+		CheckNear(Surface.MendNormal(0, AtEdge, MakeNormal(0.6, 0.8, -0.6), Above), Up, 1.0e-12);
+		CheckNear(Surface.MendNormal(0, AtEdge, MakeNormal(0.9, 0.2, -0.9), Above), Up, 1.0e-12);
+		CheckNear(Surface.MendNormal(0, AtEdge, MakeNormal(0.6, -0.8, -0.6), Below), -Up, 1.0e-12);
+		// A normal that points to the other side is of the side of the middle all the same, as Bullet gives a contact
+		// of a box that has sunk into the surface beside the edge the normal of the box's face, which lies in the
+		// triangle's plane and leans down a little or not at all, as rounding has it.
+		CheckNear(Surface.MendNormal(0, AtEdge, MakeNormal(-1.0, -0.0044, 0.0), Above), Up, 1.0e-12);
+		CheckNear(Surface.MendNormal(0, AtEdge, MakeNormal(-1.0, 0.0, 0.0), Above), Up, 1.0e-12);
+		CheckNear(Surface.MendNormal(0, AtEdge, MakeNormal(0.6, -0.8, -0.6), Above), Up, 1.0e-12);
+		CheckNear(Surface.MendNormal(0, AtEdge, MakeNormal(0.7, 0.001, -0.7), Below), -Up, 1.0e-12);
+		// A middle on the plane is in front.
+		CheckNear(Surface.MendNormal(0, AtEdge, MakeNormal(0.6, -0.8, -0.6), FVector(0.3, 0.0, 0.3)), Up, 1.0e-12);
 	}
 
-	TEST_CASE("Keeps the normal of a contact at a face, at an outer edge or corner, or square to the triangle's normal")
+	TEST_CASE("Gives a contact inside a triangle the triangle's normal on the side that the middle of the shape is on")
+	{
+		const FMeshSurface Surface(SquareCorners, SquareIndices);
+		const FVector Up(0.0, 1.0, 0.0);
+
+		// Two centimetres beside the diagonal, further than FeatureDistance, and well inside.
+		for (const FVector& Inside : {FVector(0.5, 0.0, 0.53), FVector(0.2, 0.0, 0.6)})
+		{
+			CAPTURE(Inside);
+			CheckNear(Surface.MendNormal(0, Inside, MakeNormal(0.6, 0.8, -0.6), Above), Up, 1.0e-12);
+			// Bullet gives a box that has sunk into the surface where the triangle reaches a little way under its face
+			// the normal of that face, which lies in the triangle's plane.
+			CheckNear(Surface.MendNormal(0, Inside, MakeNormal(-1.0, 0.0, 0.0), Above), Up, 1.0e-12);
+			CheckNear(Surface.MendNormal(0, Inside, MakeNormal(0.0, 0.001, 1.0), Below), -Up, 1.0e-12);
+		}
+	}
+
+	TEST_CASE("Keeps the normal of a contact at an outer edge or corner")
 	{
 		const FMeshSurface Surface(SquareCorners, SquareIndices);
 		const FVector Leaning = MakeNormal(0.6, 0.8, -0.6);
 
-		// Two centimetres beside the diagonal, further than FeatureDistance.
-		CHECK(Surface.MendNormal(0, FVector(0.5, 0.0, 0.53), Leaning) == Leaning);
-		CHECK(Surface.MendNormal(0, FVector(0.2, 0.0, 0.6), Leaning) == Leaning);
 		// At the border of the square, along X = 0.
 		const FVector Outward = MakeNormal(-0.6, 0.8, 0.0);
-		CHECK(Surface.MendNormal(0, FVector(0.003, 0.0, 0.5), Outward) == Outward);
+		CHECK(Surface.MendNormal(0, FVector(0.003, 0.0, 0.5), Outward, Above) == Outward);
 		// At the corner (0, 0, 1), on the border too.
-		CHECK(Surface.MendNormal(0, FVector(0.002, 0.0, 0.997), Leaning) == Leaning);
-		// At the diagonal, but square to the triangle's normal, so of no side.
-		const FVector Square = MakeNormal(0.7, 0.0, -0.7);
-		CHECK(Surface.MendNormal(0, FVector(0.5, 0.0, 0.507), Square) == Square);
+		CHECK(Surface.MendNormal(0, FVector(0.002, 0.0, 0.997), Leaning, Above) == Leaning);
 	}
 
-	TEST_CASE("Gives a contact at a hollow edge the triangle's normal on its hollow side only")
+	TEST_CASE("Gives a contact at a hollow edge the triangle's normal where the middle is in front of both triangles")
 	{
-		const FMeshSurface Hollow = MakeFold(1.0);
+		// The triangle 1 goes up from the diagonal by 45 degrees, seen from the front of the triangle 0.
+		const FMeshSurface Hollow = MakeFold(std::sqrt(0.5));
 		const FVector AtEdge(0.5, 0.0, 0.507);
+		const FVector Up(0.0, 1.0, 0.0);
+		const FVector Leaning = MakeNormal(0.6, 0.8, -0.6);
+		const FVector Downward = MakeNormal(0.6, -0.8, -0.6);
 
-		CheckNear(Hollow.MendNormal(0, AtEdge, MakeNormal(0.6, 0.8, -0.6)), FVector(0.0, 1.0, 0.0), 1.0e-12);
-		const FVector Below = MakeNormal(0.6, -0.8, -0.6);
-		CHECK(Hollow.MendNormal(0, AtEdge, Below) == Below);
+		// In front of both, in the hollow, whatever way Bullet's normal points.
+		CheckNear(Hollow.MendNormal(0, AtEdge, Leaning, FVector(0.4, 0.2, 0.6)), Up, 1.0e-12);
+		CheckNear(Hollow.MendNormal(0, AtEdge, Downward, FVector(0.4, 0.2, 0.6)), Up, 1.0e-12);
+		// Above the triangle 0 but behind the triangle 1, which is under the surface: of the back, where the edge is a
+		// ridge, so a normal turned past the triangle 1's back is that.
+		const FVector BehindOther(0.9, 0.2, 0.1);
+		CheckNear(Hollow.MendNormal(0, AtEdge, Leaning, BehindOther), FVector(0.5, -std::sqrt(0.5), -0.5), 1.0e-12);
+		// Below the triangle 0: of the back too, where a normal between the two triangles' is kept.
+		const FVector Between = MakeNormal(0.1, -0.9, -0.1);
+		CHECK(Hollow.MendNormal(0, AtEdge, Between, FVector(0.4, -0.2, 0.6)) == Between);
 	}
 
 	TEST_CASE("Keeps the normal of a contact beside an edge that is outer for one side, as of a box at a step")
 	{
-		// Seen from the front, the triangle 1 goes down from the diagonal: the edge is outer for the front, as the
-		// edge of the top of a step is, and inner for the back. A box beside the step touches the edge from the side,
-		// with a normal in the triangle's plane, a little toward either side as rounding has it.
-		const FMeshSurface Ridge = MakeFold(-1.0);
+		// Seen from the front, the triangle 1 goes straight down from the diagonal: the edge is outer for the front, as
+		// the edge of the top of a step is, and inner for the back. A box beside the step touches the edge from the
+		// side, with a normal in the triangle's plane, a little toward either side as rounding has it, and its middle
+		// below the top and in front of the step's face.
+		const FMeshSurface Step = MakeFold(-1.0e3);
 		const FVector AtEdge(0.5, 0.0, 0.507);
+		const FVector Beside(0.9, -0.3, 0.1);
 
 		const FVector TowardBack = MakeNormal(0.7, -0.001, -0.7);
-		CHECK(Ridge.MendNormal(0, AtEdge, TowardBack) == TowardBack);
+		CHECK(Step.MendNormal(0, AtEdge, TowardBack, Beside) == TowardBack);
 		const FVector TowardFront = MakeNormal(0.7, 0.001, -0.7);
-		CHECK(Ridge.MendNormal(0, AtEdge, TowardFront) == TowardFront);
-		// Further toward the back, the contact is of the back, where the edge is inner.
-		CheckNear(Ridge.MendNormal(0, AtEdge, MakeNormal(0.6, -0.8, -0.6)), FVector(0.0, -1.0, 0.0), 1.0e-12);
+		CHECK(Step.MendNormal(0, AtEdge, TowardFront, Beside) == TowardFront);
+		// A middle that is behind both planes, under the step's top and behind its face, is of the back, where the edge
+		// is inner.
+		const FVector Down(0.0, -1.0, 0.0);
+		CheckNear(Step.MendNormal(0, AtEdge, MakeNormal(0.6, -0.8, -0.6), FVector(0.3, -0.3, 0.7)), Down, 1.0e-12);
+	}
+
+	TEST_CASE(
+		"Keeps the normal of a contact beside a corner of a step's edge where the middle is in front of the riser")
+	{
+		// The top of a step at y = 0 for x up to 1, two cells along Z, and the riser down from x = 1 facing +X. The
+		// corner (1, 0, 1) is inside the surface: every edge that meets there is shared by two triangles.
+		const std::vector<FVector> Corners = {FVector(0.0, 0.0, 0.0),
+			FVector(0.0, 0.0, 1.0),
+			FVector(0.0, 0.0, 2.0),
+			FVector(1.0, 0.0, 0.0),
+			FVector(1.0, 0.0, 1.0),
+			FVector(1.0, 0.0, 2.0),
+			FVector(1.0, -1.0, 0.0),
+			FVector(1.0, -1.0, 1.0),
+			FVector(1.0, -1.0, 2.0)};
+		const std::vector<uint32> Indices = {0, 1, 3, 3, 1, 4, 1, 2, 4, 4, 2, 5, 3, 4, 6, 4, 7, 6, 4, 5, 7, 5, 8, 7};
+		const FMeshSurface Step(Corners, Indices);
+		// The corner 2 of the triangle 1, a top triangle, is that corner: outer for the top's front, as the step's edge
+		// is, and inner for its back.
+		REQUIRE_FALSE(Step.IsInnerCorner(1, 2, EMeshSide::Front));
+		REQUIRE(Step.IsInnerCorner(1, 2, EMeshSide::Back));
+		const FVector AtCorner(0.995, 0.0, 0.993);
+
+		// A box beside the riser, below the top, touches the corner from the side, with a normal that leans down a
+		// little: its middle is in front of the riser, so in front of the surface, where the corner is outer.
+		const FVector Beside(1.5, -0.3, 1.0);
+		const FVector Leaning = MakeNormal(1.0, -0.05, 0.0);
+		CHECK(Step.FindSide(1, AtCorner, Beside) == EMeshSide::Front);
+		CHECK(Step.MendNormal(1, AtCorner, Leaning, Beside) == Leaning);
+		// Behind the riser and under the top, inside the step, it is of the back, where the corner is inner.
+		const FVector Inside(0.7, -0.3, 1.0);
+		CHECK(Step.FindSide(1, AtCorner, Inside) == EMeshSide::Back);
+		CheckNear(Step.MendNormal(1, AtCorner, Leaning, Inside), FVector(0.0, -1.0, 0.0), 1.0e-12);
+		// Above the top, in front of it.
+		CHECK(Step.FindSide(1, AtCorner, FVector(0.7, 0.3, 1.0)) == EMeshSide::Front);
+	}
+
+	TEST_CASE("Takes the side at a corner of a hollow to be the front only in front of both planes")
+	{
+		// The triangle 1 goes up from the diagonal by 45 degrees: near the corner (1, 0, 1) of the triangle 0, at the
+		// diagonal and at the border, a middle above the triangle 0 but behind the triangle 1 is under the surface.
+		const FMeshSurface Hollow = MakeFold(std::sqrt(0.5));
+		const FVector AtCorner(0.993, 0.0, 0.997);
+		CHECK(Hollow.FindSide(0, AtCorner, FVector(0.4, 0.2, 0.6)) == EMeshSide::Front);
+		CHECK(Hollow.FindSide(0, AtCorner, FVector(0.9, 0.2, 0.1)) == EMeshSide::Back);
 	}
 
 	TEST_CASE("Holds the normal of a contact at a ridge between the normals of its two triangles")
@@ -269,34 +353,39 @@ TEST_SUITE("FMeshSurface")
 		const FVector AtEdge(0.5, 0.0, 0.507);
 
 		// Leaning back over the edge, as Bullet's normal may, it is the triangle's own.
-		CheckNear(Ridge.MendNormal(0, AtEdge, TurnedOutward(-20.0)), Up, 1.0e-12);
+		CheckNear(Ridge.MendNormal(0, AtEdge, TurnedOutward(-20.0), Above), Up, 1.0e-12);
 		// Between the two, it is kept.
 		const FVector Between = TurnedOutward(5.0);
-		CHECK(Ridge.MendNormal(0, AtEdge, Between) == Between);
+		CHECK(Ridge.MendNormal(0, AtEdge, Between, Above) == Between);
 		// Turned further than the bend, it is the other triangle's.
-		CheckNear(Ridge.MendNormal(0, AtEdge, TurnedOutward(30.0)), OtherNormal, 1.0e-12);
+		CheckNear(Ridge.MendNormal(0, AtEdge, TurnedOutward(30.0), Above), OtherNormal, 1.0e-12);
 		// From the triangle 1, whose edge it is too, a normal turned past the triangle 0's is the triangle 0's.
-		CheckNear(Ridge.MendNormal(1, FVector(0.505, 0.0, 0.495), TurnedOutward(-5.0)), Up, 1.0e-12);
-		CheckNear(Ridge.MendNormal(1, FVector(0.505, 0.0, 0.495), TurnedOutward(40.0)), OtherNormal, 1.0e-12);
-		// Of the back, where the edge is hollow, it is the back's normal, as before.
-		CheckNear(Ridge.MendNormal(0, AtEdge, -TurnedOutward(-20.0)), -Up, 1.0e-12);
+		CheckNear(Ridge.MendNormal(1, FVector(0.505, 0.0, 0.495), TurnedOutward(-5.0), Above), Up, 1.0e-12);
+		CheckNear(Ridge.MendNormal(1, FVector(0.505, 0.0, 0.495), TurnedOutward(40.0), Above), OtherNormal, 1.0e-12);
+		// A middle in front of the triangle 1 only, beyond the ridge and a little below the plane of the triangle 0, is
+		// in front of the surface: of a ridge, in front of either plane is in front.
+		const FVector BeyondRidge(0.8, -0.02, 0.2);
+		CheckNear(Ridge.MendNormal(0, AtEdge, TurnedOutward(-20.0), BeyondRidge), Up, 1.0e-12);
+		// Behind both, it is the back's normal, as the edge is hollow there, whatever way Bullet's normal points.
+		CheckNear(Ridge.MendNormal(0, AtEdge, TurnedOutward(-20.0), FVector(0.5, -0.5, 0.5)), -Up, 1.0e-12);
 
 		// A bend of less than FlatAngle is flat, where a contact is given the triangle's normal.
 		const FMeshSurface Slight = MakeFold(-std::sqrt(0.5) * std::tan(0.9 * FMeshSurface::FlatAngle));
-		CheckNear(Slight.MendNormal(0, AtEdge, TurnedOutward(5.0)), Up, 1.0e-12);
+		CheckNear(Slight.MendNormal(0, AtEdge, TurnedOutward(5.0), Above), Up, 1.0e-12);
 	}
 
-	TEST_CASE("Gives a contact at an inner corner the triangle's normal")
+	TEST_CASE("Gives a contact at an inner corner the triangle's normal on the side of the middle")
 	{
 		const FMeshSurface Flat(MakeGridCorners(0.0), GridIndices);
 		const FVector Leaning = MakeNormal(0.6, 0.8, -0.3);
+		const FVector Up(0.0, 1.0, 0.0);
 
 		// Near the middle corner of the grid, which is the corner 2 of the triangle 0, at both its edges there.
-		CheckNear(Flat.MendNormal(0, FVector(0.995, 0.0, 0.998), Leaning), FVector(0.0, 1.0, 0.0), 1.0e-12);
+		CheckNear(Flat.MendNormal(0, FVector(0.995, 0.0, 0.998), Leaning, FVector(1.0, 0.5, 1.0)), Up, 1.0e-12);
+		CheckNear(Flat.MendNormal(0, FVector(0.995, 0.0, 0.998), Leaning, FVector(1.0, -0.5, 1.0)), -Up, 1.0e-12);
 		// Near the corner 0 of the triangle 0, on the border of the grid.
-		CHECK(Flat.MendNormal(0, FVector(0.002, 0.0, 0.004), Leaning) == Leaning);
+		CHECK(Flat.MendNormal(0, FVector(0.002, 0.0, 0.004), Leaning, FVector(0.0, 0.5, 0.0)) == Leaning);
 	}
-
 	TEST_CASE("Takes a triangle without an area to have no normal, and keeps the normal of its contacts")
 	{
 		const FMeshSurface Surface(
@@ -306,7 +395,7 @@ TEST_SUITE("FMeshSurface")
 		CHECK(Surface.GetNormal(0) == FVector(0.0));
 		CHECK_FALSE(Surface.IsInnerEdge(0, 0, EMeshSide::Front));
 		CHECK_FALSE(Surface.IsInnerCorner(0, 0, EMeshSide::Back));
-		CHECK(Surface.MendNormal(0, FVector(0.0, 0.0, 0.5), Leaning) == Leaning);
+		CHECK(Surface.MendNormal(0, FVector(0.0, 0.0, 0.5), Leaning, FVector(0.5, 0.0, 0.5)) == Leaning);
 	}
 
 	TEST_CASE("Is a fatal error for indices that are not whole triangles or name a corner that there is not")
@@ -324,7 +413,7 @@ TEST_SUITE("FMeshSurface")
 
 		CHECK_THROWS_AS(Surface.GetNormal(2), FFatalErrorException);
 		CHECK_THROWS_AS(Surface.GetNormal(-1), FFatalErrorException);
-		CHECK_THROWS_AS(Surface.MendNormal(2, FVector(0.0), FVector(0.0, 1.0, 0.0)), FFatalErrorException);
+		CHECK_THROWS_AS(Surface.MendNormal(2, FVector(0.0), FVector(0.0, 1.0, 0.0), Above), FFatalErrorException);
 		CHECK_THROWS_AS(Surface.IsInnerEdge(0, 3, EMeshSide::Front), FFatalErrorException);
 		CHECK_THROWS_AS(Surface.IsInnerCorner(0, -1, EMeshSide::Front), FFatalErrorException);
 	}

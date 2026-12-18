@@ -1154,7 +1154,16 @@ void FChronoPhysicsScene::GatherMeshContact(const chrono::ChCollisionInfo& Info,
 	const chrono::ChFrameMoving<double>& Frame = MeshBody.ChronoBody->GetFrameRefToAbs();
 	const chrono::ChVector3d Point = Frame.TransformPointParentToLocal(Contact.vpB);
 	const FVector Normal = FChronoConversions::ToLocation(Frame.TransformDirectionParentToLocal(-Contact.vN));
-	const FVector Mended = Mesh.Surface.MendNormal(*Number, FChronoConversions::ToLocation(Point), Normal);
+	// The middle of the shape that touches the triangle, which says which side of the surface it is on.
+	const std::vector<chrono::ChCollisionShapeInstance>& Instances = Contact.modelA->GetShapeInstances();
+	const auto Instance = std::ranges::find_if(Instances,
+		[&Contact](const chrono::ChCollisionShapeInstance& Each) { return Each.shape.get() == Contact.shapeA; });
+	WW_CHECKF(Instance != Instances.end(), "Chrono's collision system found a contact of a shape that its model lacks");
+	const chrono::ChVector3d ShapeMiddle =
+		Contact.modelA->GetContactable()->GetCollisionModelFrame().TransformPointLocalToParent(
+			Instance->frame.GetPos());
+	const FVector LocalMiddle = FChronoConversions::ToLocation(Frame.TransformPointParentToLocal(ShapeMiddle));
+	const FVector Mended = Mesh.Surface.MendNormal(*Number, FChronoConversions::ToLocation(Point), Normal, LocalMiddle);
 	if (Mended != Normal)
 	{
 		Contact.vN = -Frame.TransformDirectionLocalToParent(FChronoConversions::ToChronoVector(Mended));

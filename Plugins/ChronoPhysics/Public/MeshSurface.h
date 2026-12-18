@@ -16,8 +16,9 @@
  *
  * Bullet finds the contacts of each triangle as if it were alone, so a box that slides across a flat mesh meets the
  * edge of the next triangle with a normal that leans along the way it goes, and catches on it. FChronoPhysicsScene
- * gives such a contact the triangle's own normal (MendNormal), which is what the surface pushes along there, and holds
- * the normal of a contact at a ridge, which leans as much, between the normals of the two triangles there.
+ * gives such a contact the triangle's own normal (MendNormal) on the side of the surface that the middle of the shape
+ * which touches it is on (FindSide), which is what the surface pushes along there, and holds the normal of a contact
+ * at a ridge, which leans as much, between the normals of the two triangles there.
  *
  * Corners are one corner where they are at the same place to the last bit, whatever their numbers: the engine's meshes
  * have a corner once for each of its normals and texture coordinates, which a model splits along its seams and the
@@ -41,7 +42,7 @@ public:
 	 * How near to an edge of a triangle a point of a contact is at that edge, in metres: a centimetre, as Bullet puts
 	 * the point of a contact at an edge millimetres beside it where the box that touches it is rounded by a centimetre
 	 * (D-125). A contact at a face that is taken for one at an edge keeps the normal that it has, or is given the
-	 * face's, which a contact at a face has anyway, so this may be larger than the error needs.
+	 * face's, which a contact at a face is given too, so this may be larger than the error needs.
 	 */
 	static constexpr double FeatureDistance = 1.0e-2;
 
@@ -88,27 +89,49 @@ public:
 	bool IsInnerCorner(int32 Triangle, int32 Corner, EMeshSide Side) const;
 
 	/**
-	 * Returns the normal that a contact of a triangle pushes along: the triangle's normal on the side of the contact
-	 * where the contact is at an inner edge or corner for that side; at an edge that exactly one other triangle shares
-	 * and where the surface bends away from that side by more than FlatAngle, as at a ridge, the contact's normal held
-	 * between the normals of the two triangles on that side, turned about the edge from this triangle's by no more than
-	 * the bend: this triangle's where it leans back over the edge, the other's where it is turned further; and the
-	 * contact's own normal otherwise, at a face or at an outer edge or corner. A fatal error where there is no such
-	 * triangle.
+	 * Returns the side of the surface that a shape which touches a triangle is on, where it touches it, which is the
+	 * side of a contact of the shape there (MendNormal): the side of the triangle's plane that the middle of the shape
+	 * is in front of or behind, a middle on the plane in front; at an edge that exactly one other triangle shares and
+	 * where the surface bends by more than FlatAngle, the side of the surface of the two: in front of a ridge where the
+	 * middle is in front of either plane, and of a hollow where it is in front of both. At a corner, the same of each
+	 * edge of the triangle that meets there: in front where the middle is in front of the triangle's plane or of the
+	 * other plane of a ridge among them, and in front of the other plane of every hollow among them. The front for a
+	 * triangle without an area. A fatal error where there is no such triangle.
 	 *
-	 * The side of the contact is the one that its normal points to. A normal that lies in the triangle's plane, within
-	 * FlatAngle, is of a contact beside the edge or corner, as of a box that is pushed against a step and touches the
-	 * edge of the step's top from the side: where that edge or corner is outer for the other side, the contact keeps
-	 * its normal, which the surface has there, and so does one at a ridge. A normal of no side at all, square to the
-	 * triangle's, is kept too.
+	 * @param Triangle The triangle.
+	 * @param Point Where the shape touches the triangle, in the space of the body: at an edge where it is no further
+	 * inside the triangle than FeatureDistance, and at a corner where it is at both edges that meet there.
+	 * @param Middle The middle of the shape, in the space of the body: of a box, of a ball, or of one of the balls or
+	 * the cylinder that a capsule is made of.
+	 */
+	EMeshSide FindSide(int32 Triangle, const FVector& Point, const FVector& Middle) const;
+
+	/**
+	 * Returns the normal that a contact of a triangle pushes along: the triangle's normal on the side of the contact
+	 * where the contact is inside the triangle, at its face, or at an inner edge or corner for that side; at an edge
+	 * that exactly one other triangle shares and where the surface bends away from that side by more than FlatAngle, as
+	 * at a ridge, the contact's normal held between the normals of the two triangles on that side, turned about the
+	 * edge from this triangle's by no more than the bend: this triangle's where it leans back over the edge, the
+	 * other's where it is turned further; and the contact's own normal otherwise, at an outer edge or corner. A fatal
+	 * error where there is no such triangle.
+	 *
+	 * The side of the contact is the side of the surface that the middle of the shape that touches is on, not the one
+	 * that the contact's normal points to, which Bullet takes from the shape and from how deep it is: the face of a box
+	 * that stands on a triangle beside the triangle's edge has a normal in the triangle's plane, which a rounding turns
+	 * to either side, and a shape that has sunk into a mesh is given normals of both sides (FindSide). A normal that
+	 * lies in the triangle's plane, within FlatAngle, is of a contact beside the edge or corner, as of a box that is
+	 * pushed against a step and touches the edge of the step's top from the side: where that edge or corner is outer
+	 * for the other side, the contact keeps its normal, which the surface has there, and so does one at a ridge.
 	 *
 	 * @param Triangle The triangle.
 	 * @param Point Where the contact touches the triangle, in the space of the body: at an edge where it is no further
 	 * inside the triangle than FeatureDistance, and at a corner where it is at both edges that meet there.
 	 * @param Normal The normal of the contact, from the triangle toward what it touches, of unit length.
+	 * @param Middle The middle of the shape that touches the triangle, in the space of the body: of a box, of a ball,
+	 * or of one of the balls or the cylinder that a capsule is made of.
 	 * @return A normal of unit length.
 	 */
-	FVector MendNormal(int32 Triangle, const FVector& Point, const FVector& Normal) const;
+	FVector MendNormal(int32 Triangle, const FVector& Point, const FVector& Normal, const FVector& Middle) const;
 
 private:
 	/** A triangle of the mesh. */
@@ -136,6 +159,12 @@ private:
 		 */
 		std::array<std::array<double, 2>, 3> RidgeAngles = {};
 
+		/**
+		 * For each edge that exactly one other triangle with an area shares, the normal of that triangle, of unit
+		 * length, on the side of this one's front; zero for every other edge.
+		 */
+		std::array<FVector, 3> OtherNormals = {FVector(0.0), FVector(0.0), FVector(0.0)};
+
 		/** For each corner, whether it is inner for the front and for the back. */
 		std::array<std::array<bool, 2>, 3> InnerCorners = {};
 	};
@@ -145,6 +174,10 @@ private:
 
 	/** Returns a triangle of the mesh, which it is a fatal error not to be. */
 	const FTriangle& FindByNumber(int32 Triangle) const;
+
+	/** Returns for each edge of a triangle whether a point is at it, no further inside the triangle than
+	 * FeatureDistance. */
+	std::array<bool, 3> FindEdgesAt(const FTriangle& Touched, const FVector& Point) const;
 
 	/** Works out which edges and corners of each triangle are inner, once its neighbours are known. */
 	void FindInnerFeatures(const FNeighbours& Neighbours);

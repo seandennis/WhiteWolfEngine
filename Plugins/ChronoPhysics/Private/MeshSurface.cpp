@@ -280,42 +280,86 @@ bool FMeshSurface::IsInnerCorner(int32 Triangle, int32 Corner, EMeshSide Side) c
 	return FindByNumber(Triangle).InnerCorners[static_cast<std::size_t>(Corner)][GetSideIndex(Side)];
 }
 
-FVector FMeshSurface::MendNormal(int32 Triangle, const FVector& Point, const FVector& Normal) const
+std::array<bool, 3> FMeshSurface::FindEdgesAt(const FTriangle& Touched, const FVector& Point) const
 {
-	const FTriangle& Touched = FindByNumber(Triangle);
-	const double NormalAlong = glm::dot(Normal, Touched.Normal);
-	// A triangle without an area has a normal of zero, which says no side either.
-	if (NormalAlong == 0.0 || !std::isfinite(NormalAlong))
-	{
-		return Normal;
-	}
-	const double SideSign = NormalAlong > 0.0 ? 1.0 : -1.0;
-	const std::size_t Side = NormalAlong > 0.0 ? FrontIndex : BackIndex;
-	const std::size_t OtherSide = NormalAlong > 0.0 ? BackIndex : FrontIndex;
-	// A normal that lies in the plane of the triangle is of a contact beside it as much as on either side.
-	const bool bIsInPlane = std::abs(NormalAlong) <= std::sin(FlatAngle);
-
 	std::array<bool, 3> bIsAtEdge = {false, false, false};
-	int32 EdgeCount = 0;
 	for (std::size_t Edge = 0; Edge < 3; ++Edge)
 	{
 		// Below zero beyond the edge, where a contact of the edge or of a corner on it is found too.
 		const double Inside = glm::dot(Point - Places[Touched.Places[Edge]], Touched.Inward[Edge]);
 		bIsAtEdge[Edge] = Inside <= FeatureDistance;
-		EdgeCount += bIsAtEdge[Edge] ? 1 : 0;
 	}
+	return bIsAtEdge;
+}
 
-	// Whether the feature that the point is at is inner for each side, the front first.
-	std::array<bool, 2> bIsInner = {false, false};
+EMeshSide FMeshSurface::FindSide(int32 Triangle, const FVector& Point, const FVector& Middle) const
+{
+	const FTriangle& Touched = FindByNumber(Triangle);
+	// The side of a shape is the side that its middle is on, not the one that the normal of its contact points to:
+	// Bullet gives a contact at the edge of a triangle beside a face of a box the normal of the box's face, which lies
+	// in the triangle's plane and points to either side by how it is rounded, and a shape that has sunk into a mesh a
+	// normal of either side as well. At an edge where the surface bends, the middle is on a side of the surface of the
+	// two triangles: of a ridge where it is in front of either plane, and of a hollow where in front of both. At a
+	// corner, of each edge of the triangle that meets there: in front of a ridge of them or of the triangle's own
+	// plane, and in front of every hollow, as beside the corner of a step's top, where the top meets the riser in a
+	// ridge and another triangle of the top flat.
+	bool bIsInFrontOfRidge = glm::dot(Middle - Places[Touched.Places[0]], Touched.Normal) >= 0.0;
+	bool bIsInFrontOfHollows = true;
+	const std::array<bool, 3> bIsAtEdge = FindEdgesAt(Touched, Point);
+	for (std::size_t Edge = 0; Edge < 3; ++Edge)
+	{
+		if (!bIsAtEdge[Edge] || Touched.OtherNormals[Edge] == FVector(0.0))
+		{
+			continue;
+		}
+		const bool bIsInFrontOfOther =
+			glm::dot(Middle - Places[Touched.Places[Edge]], Touched.OtherNormals[Edge]) >= 0.0;
+		if (Touched.RidgeAngles[Edge][FrontIndex] > 0.0)
+		{
+			bIsInFrontOfRidge = bIsInFrontOfRidge || bIsInFrontOfOther;
+		}
+		else if (Touched.RidgeAngles[Edge][BackIndex] > 0.0)
+		{
+			bIsInFrontOfHollows = bIsInFrontOfHollows && bIsInFrontOfOther;
+		}
+	}
+	return bIsInFrontOfRidge && bIsInFrontOfHollows ? EMeshSide::Front : EMeshSide::Back;
+}
+
+FVector FMeshSurface::MendNormal(
+	int32 Triangle, const FVector& Point, const FVector& Normal, const FVector& Middle) const
+{
+	const FTriangle& Touched = FindByNumber(Triangle);
+	const double NormalAlong = glm::dot(Normal, Touched.Normal);
+	// A triangle without an area has a normal of zero, which says no side.
+	if (Touched.Normal == FVector(0.0) || !std::isfinite(NormalAlong))
+	{
+		return Normal;
+	}
+	// A normal that lies in the plane of the triangle is of a contact beside it as much as on either side.
+	const bool bIsInPlane = std::abs(NormalAlong) <= std::sin(FlatAngle);
+
+	const std::array<bool, 3> bIsAtEdge = FindEdgesAt(Touched, Point);
+	const int32 EdgeCount = static_cast<int32>(std::ranges::count(bIsAtEdge, true));
+	const std::size_t AtEdge = static_cast<std::size_t>(std::ranges::find(bIsAtEdge, true) - bIsAtEdge.begin());
+
+	const bool bIsFront = FindSide(Triangle, Point, Middle) == EMeshSide::Front;
+	const double SideSign = bIsFront ? 1.0 : -1.0;
+	const std::size_t Side = bIsFront ? FrontIndex : BackIndex;
+	const std::size_t OtherSide = bIsFront ? BackIndex : FrontIndex;
+	// Whether the feature that the point is at is inner for each side, the front first. The inside of a triangle is
+	// inner for both, where the surface pushes along the triangle's normal whichever way Bullet's leans: it gives a box
+	// that has sunk into the surface where a triangle reaches a little way under its face the normal of that face,
+	// along which the box leaves the triangle soonest, which pushed it sideways or threw it.
+	std::array<bool, 2> bIsInner = {true, true};
 	// The angle by which the surface bends away from the contact's side at the edge that the point is at, if any.
 	double RidgeAngle = 0.0;
 	FVector Outward(0.0);
 	if (EdgeCount == 1)
 	{
-		const std::size_t Edge = static_cast<std::size_t>(std::ranges::find(bIsAtEdge, true) - bIsAtEdge.begin());
-		bIsInner = Touched.InnerEdges[Edge];
-		RidgeAngle = Touched.RidgeAngles[Edge][Side];
-		Outward = -Touched.Inward[Edge];
+		bIsInner = Touched.InnerEdges[AtEdge];
+		RidgeAngle = Touched.RidgeAngles[AtEdge][Side];
+		Outward = -Touched.Inward[AtEdge];
 	}
 	else if (EdgeCount == 2)
 	{
@@ -409,6 +453,8 @@ void FMeshSurface::FindInnerFeatures(const FNeighbours& Neighbours)
 			// Away from the front where the surface goes on toward the back, and the other way round.
 			Triangle.RidgeAngles[Edge][FrontIndex] = -Bend > FlatAngle ? -Bend : 0.0;
 			Triangle.RidgeAngles[Edge][BackIndex] = Bend > FlatAngle ? Bend : 0.0;
+			// The other triangle's normal on the side of this one's front: turned about the edge by the bend.
+			Triangle.OtherNormals[Edge] = Triangle.Normal * std::cos(Bend) + Triangle.Inward[Edge] * std::sin(Bend);
 		}
 	}
 
