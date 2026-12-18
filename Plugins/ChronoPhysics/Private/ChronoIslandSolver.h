@@ -57,8 +57,31 @@ private:
 	/** The variables and constraints of one island at a time, which Chrono's solver is given. */
 	chrono::ChSystemDescriptor IslandDescriptor;
 
-	/** One row, into which a constraint puts where it acts on the variables of the system. */
-	chrono::ChSparseMatrix JacobianRow;
+	/**
+	 * A row of the Jacobian that keeps no numbers, only the columns that a constraint puts numbers into, which are
+	 * where it acts on the variables of the system. Every constraint of Chrono puts its numbers in through SetElement,
+	 * which Chrono made virtual for such rows (its ChSparsityPatternLearner is one), where putting them into a sparse
+	 * matrix of Eigen cost the islands as much as Chrono's solver took for crates resting apart.
+	 */
+	class FJacobianColumns final : public chrono::ChSparseMatrix
+	{
+	public:
+		FJacobianColumns() = default;
+		FJacobianColumns(const FJacobianColumns&) = delete;
+		FJacobianColumns& operator=(const FJacobianColumns&) = delete;
+
+		/** Virtual, as a class with virtual functions has it, where Eigen's sparse matrix has none. */
+		virtual ~FJacobianColumns() = default;
+
+		/** Keeps the column that a constraint puts a number into, of the one row that it is given. */
+		void SetElement(int Row, int Column, double Value, bool bOverwrite) override;
+
+		/** The columns that the constraint put numbers into, in its order, some of them more than once. */
+		std::vector<int> Columns;
+	};
+
+	/** The columns of the constraint that is looked at. */
+	FJacobianColumns JacobianColumns;
 
 	/** The variables of the system that move, in the order of the descriptor. */
 	std::vector<chrono::ChVariables*> MovingVariables;

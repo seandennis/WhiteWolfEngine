@@ -86,19 +86,22 @@ void FChronoIslandSolver::GatherIslands(chrono::ChSystemDescriptor& Descriptor)
 	// A constraint joins the variables that it acts on, which it names by the columns that it puts numbers into.
 	ActiveConstraints.clear();
 	FirstVariableOfConstraint.clear();
-	JacobianRow.resize(1, static_cast<chrono::ChSparseMatrix::Index>(VariableOfColumn.size()));
 	for (chrono::ChConstraint* const Constraint : Descriptor.GetConstraints())
 	{
 		if (!Constraint->IsActive())
 		{
 			continue;
 		}
-		JacobianRow.setZero();
-		Constraint->PasteJacobianInto(JacobianRow, 0, 0);
+		JacobianColumns.Columns.clear();
+		Constraint->PasteJacobianInto(JacobianColumns, 0, 0);
 		std::size_t FirstVariable = None;
-		for (chrono::ChSparseMatrix::InnerIterator Entry(JacobianRow, 0); Entry; ++Entry)
+		for (const int Column : JacobianColumns.Columns)
 		{
-			const std::size_t Variable = VariableOfColumn[static_cast<std::size_t>(Entry.col())];
+			WW_CHECKF(Column >= 0 && static_cast<std::size_t>(Column) < VariableOfColumn.size(),
+				"A constraint of a ChronoPhysics system acts on column {} of {}",
+				Column,
+				VariableOfColumn.size());
+			const std::size_t Variable = VariableOfColumn[static_cast<std::size_t>(Column)];
 			if (FirstVariable == None)
 			{
 				FirstVariable = Variable;
@@ -154,6 +157,14 @@ void FChronoIslandSolver::GatherIslands(chrono::ChSystemDescriptor& Descriptor)
 		IslandConstraints[NextOfIsland[IslandOfVariable[FirstVariableOfConstraint[Index]]]++] =
 			ActiveConstraints[Index];
 	}
+}
+
+void FChronoIslandSolver::FJacobianColumns::SetElement(
+	const int Row, const int Column, [[maybe_unused]] const double Value, [[maybe_unused]] const bool bOverwrite)
+{
+	// Each constraint is given the row as its first, and puts its numbers into that one row.
+	WW_CHECKF(Row == 0, "A constraint of a ChronoPhysics system put a number into row {} of a single row", Row);
+	Columns.push_back(Column);
 }
 
 std::size_t FChronoIslandSolver::FindRepresentative(std::size_t VariableIndex)
