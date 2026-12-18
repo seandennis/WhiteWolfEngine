@@ -52,6 +52,14 @@ namespace
 		return MakeBody(EBodyMotion::Static, FVector(0.0), {MakeLatticeShape(10.0f, 0.5f)});
 	}
 
+	/** Returns a box shape of the half extents, a trigger or not. */
+	FPhysicsShape MakeBox(float HalfExtent, bool bIsTrigger)
+	{
+		FPhysicsShape Shape = MakeBoxShape(FVector3f(HalfExtent));
+		Shape.bIsTrigger = bIsTrigger;
+		return Shape;
+	}
+
 	/** Returns a dynamic cube resting on the top of MakeLevel, off the edges of its cells. */
 	FPhysicsBodyDescription MakeCubeOnLevel(float HalfSize)
 	{
@@ -98,6 +106,55 @@ TEST_SUITE("FChronoPhysicsScene")
 			StepFrames(Scene, 10);
 			CHECK(Scene.GetCollisionStatistics().NarrowphasePairCount == 1);
 			CHECK(Scene.GetCollisionStatistics().HeldBoxPairCount == (bIsCrateFirst ? 0 : 1));
+		}
+	}
+
+	TEST_CASE("Gives the narrowphase no pair of two static meshes a centimetre apart, and a pair of each with a crate "
+			  "on them")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		FChronoPhysicsScene Scene;
+		Scene.AddBody(MakeLevel());
+		Scene.AddBody(MakeBody(EBodyMotion::Static, FVector(0.0, 0.01, 0.0), {MakeLatticeShape(10.0f, 0.5f)}));
+		StepFrames(Scene, 2);
+		CHECK(Scene.GetCollisionStatistics().NarrowphasePairCount == 0);
+		// A dynamic body on them is paired with each.
+		Scene.AddBody(MakeCubeOnLevel(0.5f));
+		StepFrames(Scene, 2);
+		CHECK(Scene.GetCollisionStatistics().NarrowphasePairCount == 2);
+	}
+
+	TEST_CASE("Gives the narrowphase a kinematic box inside a static one only where one of the two is a trigger")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		struct FCase
+		{
+			EBodyMotion OuterMotion;
+			bool bIsOuterTrigger;
+			EBodyMotion InnerMotion;
+			bool bIsInnerTrigger;
+			int32 PairCount;
+		};
+		const FCase Cases[] = {
+			{EBodyMotion::Static, false, EBodyMotion::Kinematic, false, 0},
+			{EBodyMotion::Static, false, EBodyMotion::Kinematic, true, 1},
+			{EBodyMotion::Static, true, EBodyMotion::Kinematic, false, 1},
+			{EBodyMotion::Kinematic, false, EBodyMotion::Kinematic, false, 0},
+			{EBodyMotion::Kinematic, false, EBodyMotion::Kinematic, true, 1},
+			{EBodyMotion::Static, false, EBodyMotion::Static, true, 0},
+			{EBodyMotion::Static, true, EBodyMotion::Static, true, 0},
+		};
+		for (const FCase& Case : Cases)
+		{
+			CAPTURE(Case.OuterMotion);
+			CAPTURE(Case.bIsOuterTrigger);
+			CAPTURE(Case.InnerMotion);
+			CAPTURE(Case.bIsInnerTrigger);
+			FChronoPhysicsScene Scene;
+			Scene.AddBody(MakeBody(Case.OuterMotion, FVector(0.0, 5.0, 0.0), {MakeBox(1.0f, Case.bIsOuterTrigger)}));
+			Scene.AddBody(MakeBody(Case.InnerMotion, FVector(0.0, 5.0, 0.0), {MakeBox(0.25f, Case.bIsInnerTrigger)}));
+			StepFrames(Scene, 2);
+			CHECK(Scene.GetCollisionStatistics().NarrowphasePairCount == Case.PairCount);
 		}
 	}
 }

@@ -1,4 +1,4 @@
-#include "ChronoPhysicsScene.h"
+﻿#include "ChronoPhysicsScene.h"
 
 #include "ChronoConversions.h"
 #include "Logging/Log.h"
@@ -71,6 +71,66 @@ namespace
 	 * envelope alone, so a margin of more than its half size turns it inside out (D-125).
 	 */
 	constexpr float SafeMarginShareOfSize = 0.2f;
+
+	/** The collision family of dynamic bodies, a bit of Bullet's group of an object. */
+	constexpr int16 DynamicFamily = 1 << 0;
+
+	/** The collision family of static bodies without a trigger. */
+	constexpr int16 StaticFamily = 1 << 1;
+
+	/** The collision family of static bodies with a trigger. */
+	constexpr int16 StaticTriggerFamily = 1 << 2;
+
+	/** The collision family of kinematic bodies without a trigger. */
+	constexpr int16 KinematicFamily = 1 << 3;
+
+	/** The collision family of kinematic bodies with a trigger. */
+	constexpr int16 KinematicTriggerFamily = 1 << 4;
+
+	/** Every collision family of the plugin. */
+	constexpr int16 EveryFamily =
+		DynamicFamily | StaticFamily | StaticTriggerFamily | KinematicFamily | KinematicTriggerFamily;
+
+	/** The collision family of a body, and the families of the bodies that Bullet may pair it with. */
+	struct FCollisionFamily
+	{
+		/** The body's own family. */
+		int16 Group = DynamicFamily;
+
+		/** The families that the body may be paired with, which a pair needs of both its bodies. */
+		int16 Mask = EveryFamily;
+	};
+
+	/**
+	 * Returns the collision family of a body, which keeps Bullet's broadphase from pairing bodies that nothing could
+	 * come of: two static bodies, and a kinematic body with a static or kinematic one, unless one of the two has a
+	 * trigger. The narrowphase callback drops every solid contact of two bodies of which neither is dynamic, and a
+	 * touch of a trigger is noted only where one of the two bodies is not static (D-126), so a step reports what it
+	 * reported when they were paired. Bullet left such bodies paired whenever their bounds overlapped, and went through
+	 * their shapes in every sub-step: two static meshes of 20,000 triangles a centimetre apart cost a second a frame.
+	 *
+	 * @param Motion How the body moves.
+	 * @param bHasTrigger Whether the body has a trigger shape.
+	 */
+	FCollisionFamily FindCollisionFamily(EBodyMotion Motion, bool bHasTrigger)
+	{
+		switch (Motion)
+		{
+			case EBodyMotion::Static:
+				return bHasTrigger
+					? FCollisionFamily{StaticTriggerFamily, DynamicFamily | KinematicFamily | KinematicTriggerFamily}
+					: FCollisionFamily{StaticFamily, DynamicFamily | KinematicTriggerFamily};
+			case EBodyMotion::Kinematic:
+				return bHasTrigger
+					? FCollisionFamily{KinematicTriggerFamily, EveryFamily}
+					: FCollisionFamily{KinematicFamily, DynamicFamily | StaticTriggerFamily | KinematicTriggerFamily};
+			case EBodyMotion::Dynamic:
+				return FCollisionFamily{DynamicFamily, EveryFamily};
+			default:
+				WW_CHECKF(false, "A physics body has a motion that ChronoPhysics does not know");
+				return FCollisionFamily{};
+		}
+	}
 
 	/**
 	 * The mass in kilograms below which a dynamic body is warned about: Chrono drops a contact impulse below 1e-14
@@ -528,6 +588,10 @@ int64 FChronoPhysicsScene::AddBody(const FPhysicsBodyDescription& Description)
 			}
 		}
 	}
+	// Bullet's world takes the family when the model is given to it, so it is set before.
+	const FCollisionFamily Family = FindCollisionFamily(Description.Motion, !Body.TriggerShapes.empty());
+	Model->SetFamilyGroup(Family.Group);
+	Model->SetFamilyMask(Family.Mask);
 	// A body collides only once it is told to. A model without shapes is kept out of the world of Bullet by Chrono
 	// (ChCollisionSystemBullet::Add), and meets nothing.
 	ChronoBody->AddCollisionModel(Model);
