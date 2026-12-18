@@ -48,12 +48,8 @@ target_compile_definitions(ChronoPhysics PRIVATE BT_USE_DOUBLE_PRECISION)
 if(TARGET ChronoPhysicsTests)
     # The tests include Chrono's Bullet collision system to see that the system has it.
     target_compile_definitions(ChronoPhysicsTests PRIVATE BT_USE_DOUBLE_PRECISION)
-    # The engine's test support (TestSupport/), whose headers have no dependencies, and the plugin's own classes,
-    # which the tests use as they are without a game where that is the only way to see what they do: what chooses and
-    # mends the contacts of meshes works with numbers alone, and the scene says how many contacts its solver was given.
-    target_include_directories(ChronoPhysicsTests PRIVATE
-        "${PROJECT_SOURCE_DIR}/Engine/Tests"
-        "${CMAKE_CURRENT_SOURCE_DIR}/Private")
+    # The engine's test support (TestSupport/), whose headers have no dependencies.
+    target_include_directories(ChronoPhysicsTests PRIVATE "${PROJECT_SOURCE_DIR}/Engine/Tests")
     # The editor, whose commands enable the plugin in a project and play a game with it, as a person and an agent
     # do (D-127). The editor's own tests use only the plugins of the tests.
     target_link_libraries(ChronoPhysicsTests PRIVATE Editor)

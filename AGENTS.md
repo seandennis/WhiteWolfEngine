@@ -337,16 +337,16 @@ Plugins/                  The plugins of the product; CMakeLists.txt adds each b
     Public/               ChronoSystem.h (FChronoSystem: a Chrono system, set up as the plugin needs it, and stepped with
                           what is to be done before and after each of its sub-steps), ChronoCollisionStatistics.h
                           (FChronoCollisionStatistics: how much work its collision system has done, for the tests
-                          that measure it)
-    Private/              ChronoPhysicsBackend.h (WChronoPhysicsBackend: the physics backend), ChronoPhysicsScene.h
-                          (FChronoPhysicsScene: the bodies of a game, in a Chrono system of their own),
+                          that measure it), ChronoPhysicsScene.h (FChronoPhysicsScene: the bodies of a game, in a
+                          Chrono system of their own), MeshSurface.h (FMeshSurface: a mesh as one surface, which edges
+                          and corners are inside it and the normal of a contact there, with MeshSide.h) and
+                          MeshContactChoice.h (FMeshContactChoice: the contacts of a body with a mesh that the solver
+                          is given, with MeshContact.h), with numbers in and numbers out
+    Private/              ChronoPhysicsBackend.h (WChronoPhysicsBackend: the physics backend),
                           ChronoConversions.h (FChronoConversions: the engine's numbers as Chrono's, and back),
-                          ShapeRayCast.h (FShapeRayCast: where a ray meets a shape of the engine),
+                          ShapeRayCast.h (FShapeRayCast: where a ray meets a shape of the engine) and
                           ChronoIslandSolver.h (FChronoIslandSolver: Chrono's solver, given each island of bodies that
-                          touch on its own), MeshSurface.h (FMeshSurface: a mesh as one surface, which edges and
-                          corners are inside it and the normal of a contact there) and MeshContactChoice.h
-                          (FMeshContactChoice: the contacts of a body with a mesh that the solver is given), with
-                          numbers in and numbers out, which the tests include from Private/
+                          touch on its own)
     Tests/                Unit tests (ChronoPhysicsTests executable); TestChronoPhysics.h has FScopedChronoPhysicsTest
                           and FScopedStandardStreamsCapture (what is written to standard output and standard error),
                           games and bodies to test with (FChronoGame) and WChronoTestTouchComponent, which writes down

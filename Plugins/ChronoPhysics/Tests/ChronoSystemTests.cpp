@@ -272,6 +272,7 @@ TEST_SUITE("FChronoSystem")
 			CHECK(Offset == 18U);
 		}
 	}
+
 	TEST_CASE(
 		"A system's solver takes a link with a block of stiffness for a fatal error, which no link of the plugin has")
 	{
