@@ -1,4 +1,4 @@
-﻿#include "ChronoSystem.h"
+#include "ChronoSystem.h"
 
 #include "ChronoCollisionStatistics.h"
 #include "ChronoIslandSolver.h"

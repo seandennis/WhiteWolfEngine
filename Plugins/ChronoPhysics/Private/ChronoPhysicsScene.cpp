@@ -1,4 +1,4 @@
-﻿#include "ChronoPhysicsScene.h"
+#include "ChronoPhysicsScene.h"
 
 #include "ChronoConversions.h"
 #include "Logging/Log.h"

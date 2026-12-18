@@ -1,4 +1,4 @@
-﻿#include "ChronoCollisionStatistics.h"
+#include "ChronoCollisionStatistics.h"
 #include "ChronoPhysicsScene.h"
 #include "Math/Vector.h"
 #include "Physics/BodyMotion.h"
