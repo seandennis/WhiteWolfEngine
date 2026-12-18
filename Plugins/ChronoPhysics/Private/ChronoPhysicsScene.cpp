@@ -934,6 +934,11 @@ int32 FChronoPhysicsScene::GetSolverContactCount() const
 	return static_cast<int32>(System.GetSystem().GetContactContainer()->GetNumContacts());
 }
 
+const FChronoCollisionStatistics& FChronoPhysicsScene::GetCollisionStatistics() const
+{
+	return System.GetCollisionStatistics();
+}
+
 void FChronoPhysicsScene::NoteContact(const FVector& PointA,
 	const FVector& PointB,
 	const FVector& NormalFromAToB,

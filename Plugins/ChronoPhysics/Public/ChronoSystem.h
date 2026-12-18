@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 
+#include "ChronoCollisionStatistics.h"
+
 #include <functional>
 #include <memory>
 
@@ -80,6 +82,12 @@ public:
 	CHRONOPHYSICS_API void Step(
 		double Seconds, const FSubStepFunction& BeforeSubStep, const FSubStepFunction& AfterSubStep);
 
+	/** Returns how much work the collision system has done, for the tests that measure what bodies cost it. */
+	CHRONOPHYSICS_API const FChronoCollisionStatistics& GetCollisionStatistics() const;
+
 private:
+	/** What the collision system counts, which outlives Chrono's system and its collision system. */
+	FChronoCollisionStatistics CollisionStatistics;
+
 	std::unique_ptr<chrono::ChSystemNSC> System;
 };

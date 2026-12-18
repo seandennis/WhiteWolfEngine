@@ -1,11 +1,13 @@
-#include "ChronoSystem.h"
+﻿#include "ChronoSystem.h"
 
+#include "ChronoCollisionStatistics.h"
 #include "ChronoIslandSolver.h"
 
 #include <chrono/collision/bullet/BulletCollision/BroadphaseCollision/cbtBroadphaseProxy.h>
 #include <chrono/collision/bullet/BulletCollision/CollisionDispatch/cbtCollisionConfiguration.h>
 #include <chrono/collision/bullet/BulletCollision/CollisionDispatch/cbtCollisionDispatcher.h>
 #include <chrono/collision/bullet/BulletCollision/CollisionDispatch/cbtCollisionObject.h>
+#include <chrono/collision/bullet/BulletCollision/CollisionDispatch/cbtCollisionWorld.h>
 #include <chrono/collision/bullet/BulletCollision/CollisionDispatch/cbtConvexConvexAlgorithm.h>
 #include <chrono/collision/bullet/BulletCollision/CollisionShapes/cbtBoxShape.h>
 #include <chrono/collision/bullet/BulletCollision/CollisionShapes/cbtCollisionShape.h>
@@ -16,7 +18,6 @@
 #include <chrono/physics/ChSystemNSC.h>
 #include <chrono/timestepper/ChTimestepper.h>
 
-#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -73,55 +74,47 @@ namespace
 	 */
 	constexpr double SmallestHeldBoxCoreRadius = 0.01;
 
-	/**
-	 * Returns the largest half diagonal of the cores of the boxes of a shape of Bullet, which may be a compound of
-	 * shapes, or zero where it has no box.
+	/** The bit of what is known of a body that says that it has a box whose core is SmallestHeldBoxCoreRadius or more.
 	 */
-	double FindLargestBoxCoreRadius(const cbtCollisionShape& Shape)
-	{
-		if (Shape.getShapeType() == BOX_SHAPE_PROXYTYPE)
-		{
-			return static_cast<double>(static_cast<const cbtBoxShape&>(Shape).getHalfExtentsWithoutMargin().length());
-		}
-		double LargestRadius = 0.0;
-		if (Shape.getShapeType() == COMPOUND_SHAPE_PROXYTYPE)
-		{
-			const cbtCompoundShape& Compound = static_cast<const cbtCompoundShape&>(Shape);
-			for (int32 Index = 0; Index < Compound.getNumChildShapes(); ++Index)
-			{
-				LargestRadius = std::max(LargestRadius, FindLargestBoxCoreRadius(*Compound.getChildShape(Index)));
-			}
-		}
-		return LargestRadius;
-	}
+	constexpr int HeldBoxFact = 1;
 
-	/** Returns whether a shape of Bullet is a triangle of a mesh, or a compound of shapes of which one is. */
-	bool HasTriangle(const cbtCollisionShape& Shape)
-	{
-		if (Shape.getShapeType() != COMPOUND_SHAPE_PROXYTYPE)
-		{
-			return Shape.getShapeType() == CH_TRIANGLE_SHAPE_PROXYTYPE;
-		}
-		const cbtCompoundShape& Compound = static_cast<const cbtCompoundShape&>(Shape);
-		for (int32 Index = 0; Index < Compound.getNumChildShapes(); ++Index)
-		{
-			if (Compound.getChildShape(Index)->getShapeType() == CH_TRIANGLE_SHAPE_PROXYTYPE)
-			{
-				return true;
-			}
-		}
-		return false;
-	}
+	/** The bit of what is known of a body that says that it has a triangle of a mesh. */
+	constexpr int TriangleFact = 2;
 
 	/**
-	 * Returns whether one of two shapes of Bullet has a box whose core is no smaller than SmallestHeldBoxCoreRadius,
-	 * and the other a triangle of a mesh.
+	 * Returns what the near callback asks of a body whose shape of Bullet this is, which may be a compound of shapes:
+	 * HeldBoxFact where it has a box whose core, the box less its safe margin, has a half diagonal no smaller than
+	 * SmallestHeldBoxCoreRadius, and TriangleFact where it has a triangle of a mesh, or neither.
+	 *
+	 * @param Shape The shape of the body.
+	 * @param InOutLookedAt Counts every shape that is looked at, the compound and its children.
 	 */
-	bool IsHeldBoxOnMesh(const cbtCollisionShape& First, const cbtCollisionShape& Second)
+	int FindBodyFacts(const cbtCollisionShape& Shape, int64& InOutLookedAt)
 	{
-		const bool bFirstIsHeldBox = FindLargestBoxCoreRadius(First) >= SmallestHeldBoxCoreRadius;
-		const bool bSecondIsHeldBox = FindLargestBoxCoreRadius(Second) >= SmallestHeldBoxCoreRadius;
-		return (bFirstIsHeldBox && HasTriangle(Second)) || (bSecondIsHeldBox && HasTriangle(First));
+		++InOutLookedAt;
+		switch (Shape.getShapeType())
+		{
+			case BOX_SHAPE_PROXYTYPE:
+			{
+				const double CoreRadius =
+					static_cast<double>(static_cast<const cbtBoxShape&>(Shape).getHalfExtentsWithoutMargin().length());
+				return CoreRadius >= SmallestHeldBoxCoreRadius ? HeldBoxFact : 0;
+			}
+			case CH_TRIANGLE_SHAPE_PROXYTYPE:
+				return TriangleFact;
+			case COMPOUND_SHAPE_PROXYTYPE:
+			{
+				const cbtCompoundShape& Compound = static_cast<const cbtCompoundShape&>(Shape);
+				int Facts = 0;
+				for (int32 Index = 0; Index < Compound.getNumChildShapes(); ++Index)
+				{
+					Facts |= FindBodyFacts(*Compound.getChildShape(Index), InOutLookedAt);
+				}
+				return Facts;
+			}
+			default:
+				return 0;
+		}
 	}
 
 	/**
@@ -138,9 +131,11 @@ namespace
 		 *
 		 * @param InChronoConfiguration The configuration that Chrono made the dispatcher with, which outlives this.
 		 * @param InOrdinaryNearCallback The near callback that the dispatcher was made with, Bullet's own.
+		 * @param InStatistics What the near callback counts, which outlives this.
 		 */
-		FBoxOnMeshConfiguration(
-			cbtCollisionConfiguration& InChronoConfiguration, cbtNearCallback InOrdinaryNearCallback)
+		FBoxOnMeshConfiguration(cbtCollisionConfiguration& InChronoConfiguration,
+			cbtNearCallback InOrdinaryNearCallback,
+			FChronoCollisionStatistics& InStatistics)
 			: ChronoConfiguration(InChronoConfiguration)
 			, OrdinaryNearCallback(InOrdinaryNearCallback)
 			// Both are convex, so this is the algorithm that Bullet makes for every pair of convex shapes that has no
@@ -148,6 +143,7 @@ namespace
 			, ConvexCreateFunc(*static_cast<cbtConvexConvexAlgorithm::CreateFunc*>(
 				  InChronoConfiguration.getCollisionAlgorithmCreateFunc(
 					  BOX_SHAPE_PROXYTYPE, CH_TRIANGLE_SHAPE_PROXYTYPE)))
+			, Statistics(InStatistics)
 		{
 		}
 
@@ -193,6 +189,12 @@ namespace
 			return ConvexCreateFunc;
 		}
 
+		/** Returns what the near callback counts. */
+		FChronoCollisionStatistics& GetStatistics() const
+		{
+			return Statistics;
+		}
+
 	private:
 		/** Chrono's configuration, which the dispatcher was made with and Chrono deletes. */
 		cbtCollisionConfiguration& ChronoConfiguration;
@@ -202,6 +204,9 @@ namespace
 
 		/** What makes the algorithm of two convex shapes, which Chrono's configuration owns. */
 		cbtConvexConvexAlgorithm::CreateFunc& ConvexCreateFunc;
+
+		/** What the near callback counts, which the FChronoSystem of the dispatcher keeps. */
+		FChronoCollisionStatistics& Statistics;
 	};
 
 	/**
@@ -218,21 +223,31 @@ namespace
 	 * changed and put back within the call, on the one thread that steps the system, as Chrono is built without OpenMP
 	 * and so with Bullet's serial dispatcher (D-124), and belongs to the configuration of one system, which no other
 	 * system shares.
+	 *
+	 * What it asks of the two bodies was found once, when the collision system was given them (FBulletCollisionSystem),
+	 * and kept with their objects of Bullet: looking through the shapes of the bodies of every pair in every sub-step
+	 * went through every triangle of a mesh for each body near it.
 	 */
 	void HoldBoxesOnMeshes(cbtBroadphasePair& Pair, cbtCollisionDispatcher& Dispatcher, const cbtDispatcherInfo& Info)
 	{
 		// The configuration of every dispatcher that this is the near callback of is the plugin's own.
 		const FBoxOnMeshConfiguration& Configuration =
 			static_cast<const FBoxOnMeshConfiguration&>(*Dispatcher.getCollisionConfiguration());
-		const cbtCollisionShape& First =
-			*static_cast<const cbtCollisionObject*>(Pair.m_pProxy0->m_clientObject)->getCollisionShape();
-		const cbtCollisionShape& Second =
-			*static_cast<const cbtCollisionObject*>(Pair.m_pProxy1->m_clientObject)->getCollisionShape();
-		if (!IsHeldBoxOnMesh(First, Second))
+		const int FirstFacts = static_cast<const cbtCollisionObject*>(Pair.m_pProxy0->m_clientObject)->getUserIndex();
+		const int SecondFacts = static_cast<const cbtCollisionObject*>(Pair.m_pProxy1->m_clientObject)->getUserIndex();
+		// Bullet's world has no object that the collision system was not given, and a user index of -1 is Bullet's own.
+		WW_CHECKF(FirstFacts >= 0 && SecondFacts >= 0,
+			"Bullet's broadphase paired a body that ChronoPhysics' collision system was not given");
+		FChronoCollisionStatistics& Statistics = Configuration.GetStatistics();
+		++Statistics.NarrowphasePairCount;
+		const bool bIsHeldBoxOnMesh = ((FirstFacts & HeldBoxFact) != 0 && (SecondFacts & TriangleFact) != 0) ||
+			((SecondFacts & HeldBoxFact) != 0 && (FirstFacts & TriangleFact) != 0);
+		if (!bIsHeldBoxOnMesh)
 		{
 			Configuration.GetOrdinaryNearCallback()(Pair, Dispatcher, Info);
 			return;
 		}
+		++Statistics.HeldBoxPairCount;
 		cbtConvexConvexAlgorithm::CreateFunc& CreateFunc = Configuration.GetConvexCreateFunc();
 		const int32 OrdinaryIterations = CreateFunc.m_numPerturbationIterations;
 		CreateFunc.m_numPerturbationIterations = BoxOnMeshPerturbationIterations;
@@ -255,13 +270,27 @@ namespace
 	 * of its own, which the system keeps, and both are put back before Chrono destroys the dispatcher. Bullet's
 	 * functions are not exported from Chrono's library: only what Bullet's headers define, and virtual functions, are
 	 * called.
+	 *
+	 * What the near callback asks of a body is found in Add, once for each body, and kept in the user index of the
+	 * body's object of Bullet, which neither Chrono nor its Bullet uses. Chrono makes a model's object of Bullet, with
+	 * its shapes, only in Add (ChCollisionSystemBullet.cpp), which every way of giving the collision system a body
+	 * comes to: its first step (ChCollisionSystem::BindAll), BindItem for a body made later, and enabling a body's
+	 * collision. A body that is removed (ChSystem::RemoveBody, Remove, Clear) takes its object with it, and the model
+	 * makes a new one if it comes back, so nothing that was found of a body outlives it or reaches another, whatever
+	 * its address; and the one way back into Bullet's world that passes Add, a change of a model's family
+	 * (ChCollisionModelBullet::OnFamilyChange), gives the world the same object back, shapes and all.
 	 */
 	class FBulletCollisionSystem final : public chrono::ChCollisionSystemBullet
 	{
 	public:
-		/** Makes Chrono's collision system and gives its dispatcher the plugin's near callback and configuration. */
-		FBulletCollisionSystem()
-			: BoxOnMeshConfiguration(*bt_collision_configuration, bt_dispatcher->getNearCallback())
+		/**
+		 * Makes Chrono's collision system and gives its dispatcher the plugin's near callback and configuration.
+		 *
+		 * @param InStatistics What the collision system counts, which outlives it.
+		 */
+		explicit FBulletCollisionSystem(FChronoCollisionStatistics& InStatistics)
+			: BoxOnMeshConfiguration(*bt_collision_configuration, bt_dispatcher->getNearCallback(), InStatistics)
+			, Statistics(InStatistics)
 		{
 			bt_dispatcher->setCollisionConfiguration(&BoxOnMeshConfiguration);
 			bt_dispatcher->setNearCallback(&HoldBoxesOnMeshes);
@@ -279,9 +308,36 @@ namespace
 		FBulletCollisionSystem(const FBulletCollisionSystem&) = delete;
 		FBulletCollisionSystem& operator=(const FBulletCollisionSystem&) = delete;
 
+		/** Gives Bullet's world a model's object, as Chrono does, and finds what the near callback asks of its body. */
+		void Add(std::shared_ptr<chrono::ChCollisionModel> Model) override
+		{
+			const int ObjectCount = bt_collision_world->getNumCollisionObjects();
+			chrono::ChCollisionSystemBullet::Add(Model);
+			// Chrono's Add puts a new object at the end of the world's objects (cbtCollisionWorld::addCollisionObject),
+			// and none for a model that it was given before, or one without shapes, which meets nothing.
+			if (bt_collision_world->getNumCollisionObjects() == ObjectCount)
+			{
+				return;
+			}
+			WW_CHECK(bt_collision_world->getNumCollisionObjects() == ObjectCount + 1);
+			cbtCollisionObject& Object = *bt_collision_world->getCollisionObjectArray()[ObjectCount];
+			Object.setUserIndex(FindBodyFacts(*Object.getCollisionShape(), Statistics.JudgedShapeCount));
+		}
+
+		/** Finds the contacts of the bodies, counting the pairs of the sub-step anew. */
+		void Run() override
+		{
+			Statistics.NarrowphasePairCount = 0;
+			Statistics.HeldBoxPairCount = 0;
+			chrono::ChCollisionSystemBullet::Run();
+		}
+
 	private:
 		/** The configuration that the dispatcher is given, with what its near callback needs. */
 		FBoxOnMeshConfiguration BoxOnMeshConfiguration;
+
+		/** What the collision system counts, which the FChronoSystem that it belongs to keeps. */
+		FChronoCollisionStatistics& Statistics;
 	};
 }
 
@@ -289,7 +345,7 @@ FChronoSystem::FChronoSystem()
 	: System(std::make_unique<chrono::ChSystemNSC>())
 {
 	// A system has no collision system until it is given one, and without one nothing collides.
-	System->SetCollisionSystem(chrono_types::make_shared<FBulletCollisionSystem>());
+	System->SetCollisionSystem(chrono_types::make_shared<FBulletCollisionSystem>(CollisionStatistics));
 	System->SetGravitationalAcceleration(chrono::ChVector3d(0.0, -GravityAcceleration, 0.0));
 	// Chrono's defaults; with OpenMP compiled out, the numbers for collision and Eigen reach functions that do nothing.
 	System->SetNumThreads(1, 1, 1);
@@ -324,6 +380,11 @@ chrono::ChSystemNSC& FChronoSystem::GetSystem()
 const chrono::ChSystemNSC& FChronoSystem::GetSystem() const
 {
 	return *System;
+}
+
+const FChronoCollisionStatistics& FChronoSystem::GetCollisionStatistics() const
+{
+	return CollisionStatistics;
 }
 
 void FChronoSystem::Step(double Seconds)

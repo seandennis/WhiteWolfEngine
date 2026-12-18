@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "ChronoCollisionStatistics.h"
 #include "ChronoSystem.h"
 #include "Math/Transform.h"
 #include "Math/Vector.h"
@@ -109,6 +110,9 @@ public:
 	 * it, for the tests that measure that. None before the first step.
 	 */
 	int32 GetSolverContactCount() const;
+
+	/** Returns how much work the collision system of the scene's system has done, for the tests that measure it. */
+	const FChronoCollisionStatistics& GetCollisionStatistics() const;
 
 private:
 	/** A mesh of a body, as one triangle shape of Chrono's for each of its triangles. */
