@@ -90,13 +90,14 @@ public:
 
 	/**
 	 * Returns the side of the surface that a shape which touches a triangle is on, where it touches it, which is the
-	 * side of a contact of the shape there (MendNormal): the side of the triangle's plane that the middle of the shape
-	 * is in front of or behind, a middle on the plane in front; at an edge that exactly one other triangle shares and
-	 * where the surface bends by more than FlatAngle, the side of the surface of the two: in front of a ridge where the
-	 * middle is in front of either plane, and of a hollow where it is in front of both. At a corner, the same of each
-	 * edge of the triangle that meets there: in front where the middle is in front of the triangle's plane or of the
-	 * other plane of a ridge among them, and in front of the other plane of every hollow among them. The front for a
-	 * triangle without an area. A fatal error where there is no such triangle.
+	 * side of a contact of the shape there (MendNormal), and the side that FChronoPhysicsScene puts the corners of a
+	 * box over a triangle on: the side of the triangle's plane that the middle of the shape is in front of or behind, a
+	 * middle on the plane in front; at an edge that exactly one other triangle shares and where the surface bends by
+	 * more than FlatAngle, the side of the surface of the two: in front of a ridge where the middle is in front of
+	 * either plane, and of a hollow where it is in front of both. At a corner, the same of each edge of the triangle
+	 * that meets there: in front where the middle is in front of the triangle's plane or of the other plane of a ridge
+	 * among them, and in front of the other plane of every hollow among them. The front for a triangle without an area.
+	 * A fatal error where there is no such triangle.
 	 *
 	 * @param Triangle The triangle.
 	 * @param Point Where the shape touches the triangle, in the space of the body: at an edge where it is no further

@@ -130,21 +130,20 @@ TEST_SUITE("FChronoPhysicsScene")
 		CHECK(CountProblems(Game.GetMessages()) == 0);
 	}
 
-	TEST_CASE("A plank 5 cm thick dropped turned onto a mesh of two triangles rests on it from 1 m wherever it lands "
-			  "and from "
-			  "up to 5 m at the middle of the plane, and stays at finite places from up to 10 m")
+	TEST_CASE(
+		"A plank 5 cm thick dropped turned from 1 to 10 m onto a mesh of two triangles rests on it wherever it lands")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;
-		// From 2 m it comes down at 6 m/s, 2.6 cm in a sub-step, about its half thickness, and its middle may pass the
-		// surface before the solver stops it, where Bullet finds contacts on the other side of the mesh too (D-126).
-		// Given both sides, the solver was asked to push the plank up and down at once, and its place was no longer
-		// finite in 10 of these drops. Of the four places, on the commit that made this test, it passed through from 3
-		// m at three and from 5 m at three, and from 2 m at one (through the editor's commands); only from 1 m does it
-		// rest wherever it lands. At the middle of the plane, on its diagonal, its far end, which lands after its near
-		// end, is held by contacts that do not bear yet (FMeshContactChoice), and it rests from up to 5 m; without them
-		// it passed through from 5 m there, and from 1 m it rests either way.
-		const std::pair<double, double> Middle = {0.0, 0.0};
-		const std::pair<double, double> Places[] = {Middle, {0.3, 0.2}, {1.1, -0.7}, {-2.5, 4.0}};
+		// From 2 m it comes down at 6 m/s, 2.6 cm in a sub-step, about its half thickness. Its near end lands first and
+		// it swings its far end down at twice the speed of its fall. Bullet finds one point of the plank and a triangle
+		// in each sub-step, the nearest, so away from the diagonal of the plane, where the far end comes down over the
+		// triangle that the near end rests on, the far end was found only once it was inside the mesh, past the plank's
+		// middle, and the plank fell through: from 3 m at three of these places and from 5 m at all three that are off
+		// the diagonal, on the commit before the corners of a box over a triangle were added to its contacts (D-126).
+		// Where its middle passes the surface, Bullet finds contacts on the other side of the mesh too, and the solver,
+		// given both sides, put the plank at a place that was not finite in 10 of these drops before the choice kept
+		// only the side that it is less deep in.
+		const std::pair<double, double> Places[] = {{0.0, 0.0}, {0.3, 0.2}, {1.1, -0.7}, {-2.5, 4.0}};
 		for (const std::pair<double, double>& Place : Places)
 		{
 			for (const double Height : {1.0, 3.0, 5.0, 8.0, 10.0})
@@ -174,11 +173,7 @@ TEST_SUITE("FChronoPhysicsScene")
 						REQUIRE(std::isfinite(glm::length(GetLocation(*Plank))));
 					}
 					CHECK(CountProblems(Game.GetMessages()) == 0);
-					const bool bShouldRest = Height <= 1.0 || (Place == Middle && Height <= 5.0);
-					if (bShouldRest)
-					{
-						CheckNear(GetLocation(*Plank).y, FloorTop + 0.025, 1.0e-3);
-					}
+					CheckNear(GetLocation(*Plank).y, FloorTop + 0.025, 1.0e-3);
 				}
 			}
 		}

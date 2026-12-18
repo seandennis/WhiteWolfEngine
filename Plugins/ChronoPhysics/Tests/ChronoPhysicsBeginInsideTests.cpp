@@ -128,6 +128,7 @@ namespace
 	{
 		FVector Start = FVector(0.0);
 		FVector End = FVector(0.0);
+		FQuat EndRotation = FQuat(1.0f, 0.0f, 0.0f, 0.0f);
 		double MostSunk = 0.0;
 		double MostRisen = 0.0;
 	};
@@ -143,7 +144,7 @@ namespace
 		for (const FPhysicsBodyDescription& Body : Bodies)
 		{
 			Numbers.push_back(Scene.AddBody(Body));
-			Runs.push_back(FBodyRun{Body.Location, Body.Location, 0.0, 0.0});
+			Runs.push_back(FBodyRun{Body.Location, Body.Location, Body.Rotation, 0.0, 0.0});
 		}
 		for (int32 Frame = 0; Frame < PlayFrames; ++Frame)
 		{
@@ -157,7 +158,9 @@ namespace
 		}
 		for (std::size_t Index = 0; Index < Runs.size(); ++Index)
 		{
-			Runs[Index].End = Scene.GetBodyState(Numbers[Index]).Location;
+			const FPhysicsBodyState State = Scene.GetBodyState(Numbers[Index]);
+			Runs[Index].End = State.Location;
+			Runs[Index].EndRotation = State.Rotation;
 		}
 		return Runs;
 	}
@@ -479,6 +482,66 @@ TEST_SUITE("FChronoPhysicsScene")
 				Runs[0].MostRisen);
 			CheckNear(Runs[0].End.y, 0.1, 0.002);
 			CheckNear(Runs[0].End.x, 0.0, 0.01);
+		}
+	}
+
+	TEST_CASE("Lifts a plank 5 cm thick begun 2 cm inside a mesh onto it, wherever it lies across the mesh's triangles")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		// Where the hills are all but flat, near the origin, rising by less than a degree, with its lowest corner 2 cm
+		// inside the mesh, so that every part of it is less deep in the mesh than its middle.
+		const FPhysicsShape Surface = MakeSurfaceShape(10.0, 10.0, Hills);
+		const float PlankHalfHeight = 0.025f;
+		const std::vector<FVector3f> BottomCorners = {FVector3f(-1.0f, -PlankHalfHeight, -0.25f),
+			FVector3f(-1.0f, -PlankHalfHeight, 0.25f),
+			FVector3f(1.0f, -PlankHalfHeight, -0.25f),
+			FVector3f(1.0f, -PlankHalfHeight, 0.25f)};
+		// How far its bottom corner nearest the hills is above them, below zero inside them, by the hills that the mesh
+		// is made of: between the corners of the mesh, its triangles are a millimetre below them or less.
+		const auto FindLeastGap = [&BottomCorners](const FVector& Middle, const FQuat& Rotation)
+		{
+			double Least = 1.0e9;
+			for (const FVector3f& Corner : BottomCorners)
+			{
+				const FVector Place = Middle + FVector(Rotation * Corner);
+				Least = std::min(Least, Place.y - Hills(Place.x, Place.z));
+			}
+			return Least;
+		};
+		for (const float Degrees : {0.0f, 30.0f})
+		{
+			// Its middle on lines of the mesh, a little off them, and well away.
+			for (const double Shift : {0.0, 0.01, 0.03, 0.13})
+			{
+				CAPTURE(Degrees);
+				CAPTURE(Shift);
+				const double Place = 0.5 + Shift;
+				FPhysicsBodyDescription Plank = MakeBody(EBodyMotion::Dynamic,
+					FVector(Place, 0.0, Place),
+					{MakeBoxShape(FVector3f(1.0f, PlankHalfHeight, 0.25f))});
+				Plank.Rotation = Turn(Degrees, FVector3f(0.0f, 1.0f, 0.0f));
+				// A centimetre clear of the hills, and 2 cm inside them.
+				FPhysicsBodyDescription Clear = Plank;
+				Clear.Location.y = -FindLeastGap(Plank.Location, Plank.Rotation) + 0.01;
+				Plank.Location.y = Clear.Location.y - 0.03;
+				const FBodyRun ClearRun = PlayOnSurface(Surface, {Clear})[0];
+				const FBodyRun Run = PlayOnSurface(Surface, {Plank})[0];
+				MESSAGE("plank ",
+					Degrees,
+					" ",
+					Shift,
+					" clear ",
+					ClearRun.End.y,
+					" inside ",
+					Run.End.y,
+					" gap ",
+					FindLeastGap(Run.End, Run.EndRotation),
+					" risen ",
+					Run.MostRisen);
+				CheckNear(Run.End.y, ClearRun.End.y, 0.002);
+				CheckNear(Run.End.x, ClearRun.End.x, 0.01);
+				CheckNear(Run.End.z, ClearRun.End.z, 0.01);
+			}
 		}
 	}
 }

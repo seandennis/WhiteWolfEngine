@@ -19,6 +19,7 @@
 #include <optional>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace chrono
@@ -28,6 +29,7 @@ namespace chrono
 	class ChCollisionInfo;
 	class ChCollisionModel;
 	class ChCollisionShape;
+	struct ChCollisionShapeInstance;
 	class ChContactable;
 	class ChFunctionPositionSetpoint;
 	class ChFunctionRotationSetpoint;
@@ -183,6 +185,12 @@ private:
 		/** The meshes of the body that are not triggers. */
 		std::vector<FBodyMesh> Meshes;
 
+		/**
+		 * The safe margin of the body's collision model, by which Bullet rounds its boxes: a box is its core, the box
+		 * less this along each axis, grown by this.
+		 */
+		double SafeMargin = 0.0;
+
 		/** The link that moves a kinematic body; null for another. */
 		std::shared_ptr<chrono::ChLinkMotionImposed> Link;
 
@@ -259,6 +267,48 @@ private:
 		const FMeshPart& Part);
 
 	/**
+	 * Keeps for AddMeshContacts, beside a contact of a box with a triangle of a mesh that the collision system found,
+	 * the corners of the box that are over the triangle and within the reach of the two collision models from the
+	 * triangle's plane on the side of the surface that the box is on, or behind it, once for each box and triangle in a
+	 * sub-step (D-126). Chrono forgets the points of a box and a triangle in every sub-step, and Bullet finds one of
+	 * them anew, the nearest, so that the far end of a thin box that comes down at a slant over the triangle that its
+	 * near end rests on had no contact until it was inside the mesh.
+	 *
+	 * Each corner is the point of the box as Bullet rounds it that is nearest the plane: the corner of its core moved
+	 * by the safe margin toward the plane, with its distance from the plane and the triangle's normal on the box's
+	 * side. AddMeshContacts gives the solver those that IsCornerWanted wants.
+	 *
+	 * @param Contact The contact, with the box as A and the triangle as B, its normal mended.
+	 * @param Key What the contacts of the body and the mesh are put together by.
+	 * @param CornerPair The place in CorneredPairDistances of the box and the triangle.
+	 * @param Instance The box as its collision model holds it.
+	 * @param SafeMargin The safe margin of the box's collision model.
+	 * @param Normal The triangle's normal on the side of the surface that the box is on, in the world.
+	 * @param Part The part of the mesh whose triangle the contact is of.
+	 */
+	void GatherBoxCorners(const chrono::ChCollisionInfo& Contact,
+		const FMeshContactKey& Key,
+		int32 CornerPair,
+		const chrono::ChCollisionShapeInstance& Instance,
+		double SafeMargin,
+		const FVector& Normal,
+		const FMeshPart& Part);
+
+	/**
+	 * Returns whether the solver is to be given a corner that GatherBoxCorners gathered, among the contacts of its body
+	 * and mesh that WeighedMeshContactOrder holds so far: not where it is deeper behind the triangle's plane, by more
+	 * than FMeshContactChoice::TouchDistance, than the box can move sideways to leave the triangle, by the deepest of
+	 * Bullet's points of its box and triangle whose normal leans from the triangle's by more than SidewaysAngle, as a
+	 * corner past the triangle's edge is, nor where a contact of the same box that is given already is within
+	 * TouchDistance of it and pushes the same way, within FMeshContactChoice::GroupCosine.
+	 *
+	 * @param Corner The corner, as a contact.
+	 * @param PairDistance The distance of the deepest of Bullet's points of the corner's box and triangle whose normal
+	 * leans sideways, or infinity where none does.
+	 */
+	bool IsCornerWanted(const chrono::ChCollisionInfo& Corner, double PairDistance) const;
+
+	/**
 	 * Gives Chrono's contact container the contacts of meshes that the collision system found in a sub-step, once it
 	 * has all others: of each body and mesh the ones that FMeshContactChoice chooses, by the numbers of the bodies.
 	 * Forgets them all then, keeping the room that they took for the next sub-step.
@@ -320,6 +370,29 @@ private:
 	std::vector<FMeshContactKey> GatheredMeshContactKeys;
 
 	/**
+	 * How far from a triangle's normal, either way, the normal of a point of a box that Bullet found leans where the
+	 * box leaves the triangle sideways by it, in radians: 45 degrees. A box that has gone through a mesh at one end is
+	 * found to leave a triangle there through its plane, the other way, which says nothing of where its corners are.
+	 */
+	static constexpr double SidewaysAngle = 0.7853981633974483;
+
+	/** What GatheredCornerPairs holds for a contact that Bullet found, which is no corner. */
+	static constexpr int32 NoCornerPair = -1;
+
+	/**
+	 * For each contact of GatheredMeshContacts, NoCornerPair where Bullet found it, and for a corner of a box the place
+	 * in CorneredPairDistances of its box and triangle.
+	 */
+	std::vector<int32> GatheredCornerPairs;
+
+	/**
+	 * For each box and triangle whose corners GatherBoxCorners gathered in the sub-step that is being taken, the
+	 * distance of the deepest of the points of the two that Bullet found while they were the last and whose normal
+	 * leans from the triangle's by more than SidewaysAngle, or infinity where none did.
+	 */
+	std::vector<double> CorneredPairDistances;
+
+	/**
 	 * The indices of the contacts of GatheredMeshContacts by their keys, and those of one key in the order in which
 	 * they were found, so that the solver is given them in the same order whenever the same scene is played.
 	 */
@@ -327,6 +400,15 @@ private:
 
 	/** The contacts of one body and mesh, as FMeshContactChoice weighs them. */
 	std::vector<FMeshContact> WeighedMeshContacts;
+
+	/** For each contact of WeighedMeshContacts, its place in MeshContactOrder. */
+	std::vector<std::size_t> WeighedMeshContactOrder;
+
+	/**
+	 * The box and the triangle whose corners GatherBoxCorners gathered last in the sub-step that is being taken: the
+	 * collision system reports the points of one box and one triangle one after another.
+	 */
+	std::pair<const chrono::ChCollisionShape*, const chrono::ChCollisionShape*> LastCorneredShapes = {nullptr, nullptr};
 
 	/** The number that named the body made last, or 0 before the first. */
 	int64 LastBody = 0;

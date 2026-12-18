@@ -295,6 +295,40 @@ TEST_SUITE("FChronoPhysicsScene")
 		CheckNear(Scene.GetBodyState(Plank).Location, FVector(0.3, 0.025, -0.2), 1.0e-3);
 	}
 
+	TEST_CASE("Rests a plate 1 cm thick that is dropped turned from 1 to 10 m onto a mesh of two triangles, wherever "
+			  "it lands")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		// The engine's plane scaled 60 times, with the friction of a collider's default.
+		FPhysicsShape Plane = MakeGridShape(30.0f, 60.0f, 0.0f, EMeshCorners::Shared);
+		Plane.Friction = 0.5f;
+		for (const FVector Place :
+			{FVector(0.0), FVector(0.3, 0.0, 0.2), FVector(1.1, 0.0, -0.7), FVector(-2.5, 0.0, 4.0)})
+		{
+			for (const double Height : {1.0, 4.0, 10.0})
+			{
+				for (const float Degrees : {3.0f, 8.0f, 18.0f, 30.0f})
+				{
+					CAPTURE(Place.x);
+					CAPTURE(Place.z);
+					CAPTURE(Height);
+					CAPTURE(Degrees);
+					FChronoPhysicsScene Scene;
+					Scene.AddBody(MakeBody(EBodyMotion::Static, FVector(0.0), {Plane}));
+					FPhysicsBodyDescription Description = MakeBody(EBodyMotion::Dynamic,
+						Place + FVector(0.0, Height, 0.0),
+						{MakeBoxShape(FVector3f(0.5f, 0.005f, 0.5f))});
+					Description.Rotation = Turn(Degrees, FVector3f(0.6f, 0.0f, 0.8f));
+					const int64 Plate = Scene.AddBody(Description);
+					// It lands on one corner and swings the far side down over the same triangle, whose corners are
+					// held before they are in the mesh (D-126); without them it passed through from 1 m at every place.
+					StepFrames(Scene, static_cast<int32>(std::lround(60.0 * std::sqrt(2.0 * Height / 9.81))) + 120);
+					CheckNear(Scene.GetBodyState(Plate).Location.y, 0.005, 1.0e-3);
+				}
+			}
+		}
+	}
+
 	TEST_CASE(
 		"Rests a plank 5 cm thick that is dropped turned from 3 to 10 m onto a mesh of triangles of half a metre, "
 		"wherever it lands")
