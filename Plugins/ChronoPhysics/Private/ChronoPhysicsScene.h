@@ -5,11 +5,14 @@
 #include "ChronoSystem.h"
 #include "Math/Transform.h"
 #include "Math/Vector.h"
+#include "MeshContact.h"
+#include "MeshSurface.h"
 #include "Physics/BodyMotion.h"
 #include "Physics/PhysicsContact.h"
 #include "Physics/PhysicsScene.h"
 #include "Physics/PhysicsShape.h"
 
+#include <cstddef>
 #include <map>
 #include <memory>
 #include <optional>
@@ -22,11 +25,13 @@ namespace chrono
 	class ChBody;
 	class ChBodyAuxRef;
 	class ChCollisionInfo;
+	class ChCollisionModel;
 	class ChCollisionShape;
 	class ChContactable;
 	class ChFunctionPositionSetpoint;
 	class ChFunctionRotationSetpoint;
 	class ChLinkMotionImposed;
+	class ChTriangleMeshConnected;
 }
 
 /**
@@ -46,10 +51,15 @@ namespace chrono
  *
  * A capsule is two balls and a cylinder between them, along the body's Y axis, because Chrono's own algorithm for a
  * capsule against a box takes the capsule to lie along another axis than every other algorithm does. A mesh is one
- * triangle shape of Chrono for each of its triangles, whose corners the scene puts into the body's space itself. The
- * safe margin of a body, by which Chrono's collision detection rounds its boxes and cylinders, is a centimetre or a
- * fifth of the thinnest of them, whichever is less, so that a thin plate or a small cube keeps an inside. A dynamic
- * body lighter than Chrono is sure to hold up, a microgram, is warned about once in a game, to LogPhysics.
+ * triangle shape of Chrono for each of its triangles, whose corners the scene puts into the body's space itself, and
+ * one surface for its contacts (FMeshSurface): Chrono's collision system finds the contacts of each triangle on its
+ * own, which the scene takes from it before the solver, gives the triangle's normal where they are at an inner edge or
+ * corner, and of which it gives the solver a choice for each body and mesh (FMeshContactChoice), after the other
+ * contacts of a sub-step. So a body slides across the edges of a flat mesh as across a box, and costs the solver about
+ * as many contacts on a mesh of many triangles as on one of two. The safe margin of a body, by which Chrono's collision
+ * detection rounds its boxes and cylinders, is a centimetre or a fifth of the thinnest of them, whichever is less, so
+ * that a thin plate or a small cube keeps an inside. A dynamic body lighter than Chrono is sure to hold up, a
+ * microgram, is warned about once in a game, to LogPhysics.
  *
  * A trigger collides with nothing: every contact of a trigger shape is dropped before Chrono's solver sees it, and
  * one whose shapes overlap is reported, where one of its two bodies is not static. A step reports every pair of
@@ -63,7 +73,7 @@ namespace chrono
  *
  * Create, use and destroy it on one thread.
  */
-class FChronoPhysicsScene : public IPhysicsScene
+class CHRONOPHYSICS_API FChronoPhysicsScene : public IPhysicsScene
 {
 public:
 	/** Makes the scene, with its system and the ground body that kinematic bodies are tied to. */
@@ -94,7 +104,32 @@ public:
 	 */
 	static constexpr double TouchDistance = 1.0e-3;
 
+	/**
+	 * Returns how many contacts Chrono's solver was given in the last sub-step of the last step: what the bodies cost
+	 * it, for the tests that measure that. None before the first step.
+	 */
+	int32 GetSolverContactCount() const;
+
 private:
+	/** A mesh of a body, as one triangle shape of Chrono's for each of its triangles. */
+	struct FBodyMesh
+	{
+		/** Chrono's shape of the whole mesh, which its triangle shapes name as their parent. */
+		const chrono::ChCollisionShape* Shape = nullptr;
+
+		/** Chrono's mesh, whose corners the triangle shapes point into. */
+		std::shared_ptr<chrono::ChTriangleMeshConnected> Mesh;
+
+		/** The mesh as one surface, with its triangles in the order of Chrono's. */
+		FMeshSurface Surface;
+	};
+
+	/**
+	 * What the contacts of a body with a mesh of another are put together by: the number of the body that touches the
+	 * mesh, the number of the body of the mesh and the index of the mesh among the meshes of its body.
+	 */
+	using FMeshContactKey = std::tuple<int64, int64, std::size_t>;
+
 	/** A body of the scene. */
 	struct FBody
 	{
@@ -115,6 +150,9 @@ private:
 
 		/** Chrono's shapes that are the body's triggers, which collide with nothing. */
 		std::vector<const chrono::ChCollisionShape*> TriggerShapes;
+
+		/** The meshes of the body that are not triggers. */
+		std::vector<FBodyMesh> Meshes;
 
 		/** The link that moves a kinematic body; null for another. */
 		std::shared_ptr<chrono::ChLinkMotionImposed> Link;
@@ -147,11 +185,45 @@ private:
 	/**
 	 * Decides about a contact that Chrono's collision system found at the start of a sub-step, before it reaches the
 	 * solver: drops every contact of a trigger, which it notes as a touch of a trigger where the shapes overlap and
-	 * one of the two bodies is not static, and every contact between two bodies of which neither is dynamic.
+	 * one of the two bodies is not static, and every contact between two bodies of which neither is dynamic, and
+	 * takes every other contact of a triangle of a mesh for AddMeshContacts.
 	 *
-	 * @return Whether Chrono is to keep the contact.
+	 * @return Whether Chrono is to keep the contact as it is.
 	 */
 	bool AcceptContact(const chrono::ChCollisionInfo& Info);
+
+	/**
+	 * Returns the mesh of a body that a shape of Chrono's collision system is a triangle of, or null where it is no
+	 * triangle of a mesh.
+	 */
+	static const FBodyMesh* FindBodyMesh(const FBody& Body, const chrono::ChCollisionShape* Shape);
+
+	/**
+	 * Keeps a contact of a triangle of a mesh for AddMeshContacts, with the mesh as B and its normal mended where it
+	 * is at an inner edge or corner of the triangle (FMeshSurface::MendNormal).
+	 *
+	 * @param Info The contact, as the collision system found it.
+	 * @param OtherBody The number of the body that touches the mesh.
+	 * @param MeshBodyNumber The number of the body of the mesh.
+	 * @param MeshBody The body of the mesh, A or B of the contact.
+	 * @param Mesh The mesh, one of the meshes of its body.
+	 */
+	void GatherMeshContact(const chrono::ChCollisionInfo& Info,
+		int64 OtherBody,
+		int64 MeshBodyNumber,
+		const FBody& MeshBody,
+		const FBodyMesh& Mesh);
+
+	/**
+	 * Gives Chrono's contact container the contacts of meshes that the collision system found in a sub-step, once it
+	 * has all others: of each body and mesh the ones that FMeshContactChoice chooses, by the numbers of the bodies.
+	 * Forgets them all then, keeping the room that they took for the next sub-step.
+	 *
+	 * Chrono's collision system has closed the container by then, which deletes the contacts of the last sub-step that
+	 * it did not reuse, so the container makes each of these anew; a plugin cannot add them before, as only the
+	 * collision system's own report sees them all before it closes the container (D-126).
+	 */
+	void AddMeshContacts();
 
 	/**
 	 * Notes a contact of the contact container after a sub-step as a touch of solid shapes, where its shapes were no
@@ -193,6 +265,24 @@ private:
 
 	/** The touches of the step that is being taken, by pair, each with the first contact noted of it. */
 	std::map<FTouchKey, FPhysicsContact> Touches;
+
+	/**
+	 * The contacts of meshes that the collision system found in the sub-step that is being taken, as it found them,
+	 * the mesh's always B and their normals mended.
+	 */
+	std::vector<chrono::ChCollisionInfo> GatheredMeshContacts;
+
+	/** The key of each contact of GatheredMeshContacts. */
+	std::vector<FMeshContactKey> GatheredMeshContactKeys;
+
+	/**
+	 * The indices of the contacts of GatheredMeshContacts by their keys, and those of one key in the order in which
+	 * they were found, so that the solver is given them in the same order whenever the same scene is played.
+	 */
+	std::vector<std::size_t> MeshContactOrder;
+
+	/** The contacts of one body and mesh, as FMeshContactChoice weighs them. */
+	std::vector<FMeshContact> WeighedMeshContacts;
 
 	/** The number that named the body made last, or 0 before the first. */
 	int64 LastBody = 0;

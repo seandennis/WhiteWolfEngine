@@ -1,0 +1,342 @@
+#include "ChronoPhysicsScene.h"
+#include "Math/Quat.h"
+#include "Math/Vector.h"
+#include "MeshContactChoice.h"
+#include "Physics/BodyMotion.h"
+#include "Physics/PhysicsBodyDescription.h"
+#include "Physics/PhysicsBodyState.h"
+#include "Physics/PhysicsShape.h"
+#include "Physics/PhysicsShapeKind.h"
+#include "TestChronoPhysics.h"
+
+#include <doctest/doctest.h>
+#include <glm/geometric.hpp>
+#include <glm/gtc/quaternion.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <vector>
+
+namespace
+{
+	/** Whether the triangles of a test's mesh share their corners or each has corners of its own, as a model's may. */
+	enum class EMeshCorners : uint8
+	{
+		Shared,
+		Split,
+	};
+
+	/** The friction of the ramps of the tests and of what slides down them. */
+	constexpr float RampFriction = 0.2f;
+
+	/** How steep the ramps of the tests are, in degrees. */
+	constexpr float RampDegrees = 20.0f;
+
+	/** How far up its ramp, from the ramp's middle, a body begins to slide or roll, in metres. */
+	constexpr double RampStart = 0.85;
+
+	/** How many frames a body slides or rolls down its ramp: a second and a half. */
+	constexpr int32 RampFrames = 90;
+
+	/** No turn. */
+	const FQuat Unturned(1.0f, 0.0f, 0.0f, 0.0f);
+
+	/**
+	 * Adds a quadrilateral to a mesh as two triangles, counter-clockwise seen from the side that its corners run
+	 * counter-clockwise round, which share their corners or each have corners of their own.
+	 */
+	void AddQuad(FPhysicsShape& Shape, const std::array<FVector3f, 4>& Corners, EMeshCorners Sharing)
+	{
+		const uint32 First = static_cast<uint32>(Shape.Vertices.size());
+		if (Sharing == EMeshCorners::Shared)
+		{
+			Shape.Vertices.insert(Shape.Vertices.end(), Corners.begin(), Corners.end());
+			Shape.Indices.insert(Shape.Indices.end(), {First, First + 1, First + 2, First, First + 2, First + 3});
+			return;
+		}
+		for (const std::size_t Corner : {0u, 1u, 2u, 0u, 2u, 3u})
+		{
+			Shape.Indices.push_back(static_cast<uint32>(Shape.Vertices.size()));
+			Shape.Vertices.push_back(Corners[Corner]);
+		}
+	}
+
+	/**
+	 * Returns a mesh of a square grid in the XZ plane of its body, facing up, as wide as twice HalfSize along each of
+	 * its sides and turned about Y by Degrees, with two triangles in each square cell, which meet along the diagonal
+	 * from the corner of the cell nearest to -X and -Z before it is turned. Its triangles share their corners, or each
+	 * has corners of its own, so that a corner is at the same place up to six times.
+	 */
+	FPhysicsShape MakeGridShape(float HalfSize, float CellSize, float Degrees, EMeshCorners Sharing)
+	{
+		FPhysicsShape Shape;
+		Shape.Kind = EPhysicsShapeKind::Mesh;
+		Shape.Friction = RampFriction;
+		const FQuat Yaw = Turn(Degrees, FVector3f(0.0f, 1.0f, 0.0f));
+		const int32 CellCount = static_cast<int32>(std::lround(2.0f * HalfSize / CellSize));
+		const auto Place = [&](int32 Column, int32 Row)
+		{
+			return Yaw *
+				FVector3f(static_cast<float>(Column) * CellSize - HalfSize,
+					0.0f,
+					static_cast<float>(Row) * CellSize - HalfSize);
+		};
+		for (int32 Row = 0; Row < CellCount; ++Row)
+		{
+			for (int32 Column = 0; Column < CellCount; ++Column)
+			{
+				AddQuad(Shape,
+					{Place(Column, Row), Place(Column, Row + 1), Place(Column + 1, Row + 1), Place(Column + 1, Row)},
+					EMeshCorners::Split);
+			}
+		}
+		if (Sharing == EMeshCorners::Split)
+		{
+			return Shape;
+		}
+		// The same triangles, each corner once.
+		FPhysicsShape Shared = Shape;
+		Shared.Vertices.clear();
+		Shared.Indices.clear();
+		for (const FVector3f& Corner : Shape.Vertices)
+		{
+			const auto Found = std::ranges::find(Shared.Vertices, Corner);
+			Shared.Indices.push_back(static_cast<uint32>(Found - Shared.Vertices.begin()));
+			if (Found == Shared.Vertices.end())
+			{
+				Shared.Vertices.push_back(Corner);
+			}
+		}
+		return Shared;
+	}
+
+	/** Returns a static floor of a box of 6 by 1 by 6 metres whose top is at its body's origin. */
+	FPhysicsShape MakeBoxFloorShape()
+	{
+		FPhysicsShape Shape = MakeBoxShape(FVector3f(3.0f, 0.5f, 3.0f));
+		Shape.Offset = FVector3f(0.0f, -0.5f, 0.0f);
+		Shape.Friction = RampFriction;
+		return Shape;
+	}
+
+	/** Returns a capsule along its body's Y axis. */
+	FPhysicsShape MakeCapsuleShape(float Radius, float Height)
+	{
+		FPhysicsShape Shape;
+		Shape.Kind = EPhysicsShapeKind::Capsule;
+		Shape.Radius = Radius;
+		Shape.Height = Height;
+		Shape.Friction = RampFriction;
+		return Shape;
+	}
+
+	/**
+	 * Lets a body slide or roll down a ramp of RampDegrees, from RampStart up from its middle, for RampFrames, and
+	 * returns how far it went.
+	 *
+	 * @param Floor The shape of the ramp, as it would lie flat with its top at the origin of its body.
+	 * @param Body The shape of what slides or rolls.
+	 * @param High How high above the ramp the origin of the body is, measured square to the ramp.
+	 * @param Lying How the body is turned on the ramp, as it would be on the ramp lying flat.
+	 */
+	double MeasureSlide(const FPhysicsShape& Floor, const FPhysicsShape& Body, double High, const FQuat& Lying)
+	{
+		FChronoPhysicsScene Scene;
+		// Turned about -Z, so that the ramp goes down toward +X.
+		const FQuat Tilt = Turn(-RampDegrees, FVector3f(0.0f, 0.0f, 1.0f));
+		FPhysicsBodyDescription Ramp = MakeBody(EBodyMotion::Static, FVector(0.0), {Floor});
+		Ramp.Rotation = Tilt;
+		Scene.AddBody(Ramp);
+		const FVector Start = glm::dquat(Tilt) * FVector(-RampStart, High, 0.0);
+		FPhysicsBodyDescription Slider = MakeBody(EBodyMotion::Dynamic, Start, {Body});
+		Slider.Rotation = glm::normalize(Tilt * Lying);
+		const int64 Number = Scene.AddBody(Slider);
+		StepFrames(Scene, RampFrames);
+		return glm::length(Scene.GetBodyState(Number).Location - Start);
+	}
+
+	/**
+	 * Lets a body slide or roll down a ramp of a mesh and checks that it goes as far as on a ramp of a box.
+	 *
+	 * @param OnBox How far the body went on a ramp of a box, which MeasureSlide gave.
+	 */
+	void CheckSlideAsOnBox(
+		double OnBox, const FPhysicsShape& Grid, const FPhysicsShape& Body, double High, const FQuat& Lying)
+	{
+		const double OnGrid = MeasureSlide(Grid, Body, High, Lying);
+		INFO("On a box ", OnBox, " m, on a mesh ", OnGrid, " m");
+		CHECK(OnGrid == doctest::Approx(OnBox).epsilon(0.02));
+	}
+
+	/**
+	 * Returns a static mesh of a floor at y = 0 up to a wall across X at StepX, as high as StepHeight, and the top of
+	 * the step beyond it, 2 metres deep along Z, each of the three a quadrilateral with corners of its own, as a model
+	 * has.
+	 */
+	FPhysicsShape MakeStepShape(float StepX, float StepHeight)
+	{
+		FPhysicsShape Shape;
+		Shape.Kind = EPhysicsShapeKind::Mesh;
+		Shape.Friction = 0.5f;
+		AddQuad(Shape,
+			{FVector3f(-3.0f, 0.0f, -1.0f),
+				FVector3f(-3.0f, 0.0f, 1.0f),
+				FVector3f(StepX, 0.0f, 1.0f),
+				FVector3f(StepX, 0.0f, -1.0f)},
+			EMeshCorners::Split);
+		AddQuad(Shape,
+			{FVector3f(StepX, 0.0f, -1.0f),
+				FVector3f(StepX, 0.0f, 1.0f),
+				FVector3f(StepX, StepHeight, 1.0f),
+				FVector3f(StepX, StepHeight, -1.0f)},
+			EMeshCorners::Split);
+		AddQuad(Shape,
+			{FVector3f(StepX, StepHeight, -1.0f),
+				FVector3f(StepX, StepHeight, 1.0f),
+				FVector3f(StepX + 2.0f, StepHeight, 1.0f),
+				FVector3f(StepX + 2.0f, StepHeight, -1.0f)},
+			EMeshCorners::Split);
+		return Shape;
+	}
+}
+
+TEST_SUITE("FChronoPhysicsScene")
+{
+	TEST_CASE("Slides a crate down a mesh of many triangles as far as down a box, along and across their edges")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		for (const float HalfSize : {0.4f, 0.1f})
+		{
+			CAPTURE(HalfSize);
+			FPhysicsShape Crate = MakeBoxShape(FVector3f(HalfSize));
+			Crate.Friction = RampFriction;
+			const double OnBox = MeasureSlide(MakeBoxFloorShape(), Crate, HalfSize, Unturned);
+			// Along the edges of the cells and across their diagonals, and with the grid turned, across both.
+			for (const float Degrees : {0.0f, 45.0f})
+			{
+				for (const EMeshCorners Sharing : {EMeshCorners::Shared, EMeshCorners::Split})
+				{
+					CAPTURE(Degrees);
+					CAPTURE(static_cast<int32>(Sharing));
+					CheckSlideAsOnBox(OnBox, MakeGridShape(2.0f, 0.5f, Degrees, Sharing), Crate, HalfSize, Unturned);
+				}
+			}
+		}
+	}
+
+	TEST_CASE("Rolls a ball and a capsule down a mesh of many triangles as far as down a box")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		const FPhysicsShape Grid = MakeGridShape(2.0f, 0.5f, 0.0f, EMeshCorners::Split);
+		FPhysicsShape Ball = MakeBallShape(0.4f);
+		Ball.Friction = RampFriction;
+		CheckSlideAsOnBox(MeasureSlide(MakeBoxFloorShape(), Ball, 0.4, Unturned), Grid, Ball, 0.4, Unturned);
+		// Lying across the ramp, so that it rolls.
+		const FPhysicsShape Capsule = MakeCapsuleShape(0.2f, 0.4f);
+		const FQuat Across = Turn(90.0f, FVector3f(1.0f, 0.0f, 0.0f));
+		CheckSlideAsOnBox(MeasureSlide(MakeBoxFloorShape(), Capsule, 0.2, Across), Grid, Capsule, 0.2, Across);
+	}
+
+	TEST_CASE("Gives the solver about eight contacts of a crate that rests on many triangles of a mesh")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		FChronoPhysicsScene Scene;
+		// The crate is a metre wide, over 32 triangles.
+		const FPhysicsShape Grid = MakeGridShape(2.0f, 0.25f, 0.0f, EMeshCorners::Split);
+		Scene.AddBody(MakeBody(EBodyMotion::Static, FVector(0.0), {Grid}));
+		Scene.AddBody(MakeBody(EBodyMotion::Dynamic, FVector(0.0, 0.5, 0.0), {MakeBoxShape(FVector3f(0.5f))}));
+		StepFrames(Scene, 60);
+		const int32 Count = Scene.GetSolverContactCount();
+		INFO("The solver was given ", Count, " contacts");
+		CHECK(Count >= 4);
+		CHECK(Count <= FMeshContactChoice::DirectionCount + 1);
+	}
+
+	TEST_CASE("Gives the solver about eight contacts of each crate where one slides over many triangles past another")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		FChronoPhysicsScene Scene;
+		Scene.AddBody(
+			MakeBody(EBodyMotion::Static, FVector(0.0), {MakeGridShape(2.0f, 0.25f, 0.0f, EMeshCorners::Split)}));
+		const int64 Slider =
+			Scene.AddBody(MakeBody(EBodyMotion::Dynamic, FVector(-1.2, 0.5, -0.6), {MakeBoxShape(FVector3f(0.5f))}));
+		Scene.AddBody(MakeBody(EBodyMotion::Dynamic, FVector(0.6, 0.5, 0.9), {MakeBoxShape(FVector3f(0.5f))}));
+		StepFrames(Scene, 30);
+		// Bullet reports the contacts of the crate on the triangles that it comes onto after those of the other crate,
+		// and those of the triangles that it still lies on before them: each crate's are still chosen together.
+		Scene.SetLinearVelocity(Slider, FVector3f(2.0f, 0.0f, 0.0f));
+		int32 MostCount = 0;
+		for (int32 Frame = 0; Frame < 60; ++Frame)
+		{
+			StepFrames(Scene, 1);
+			MostCount = std::max(MostCount, Scene.GetSolverContactCount());
+		}
+		INFO("The solver was given at most ", MostCount, " contacts");
+		CHECK(MostCount >= 8);
+		CHECK(MostCount <= 2 * (FMeshContactChoice::DirectionCount + 1));
+	}
+	TEST_CASE("Rests a plank 5 cm thick that is dropped flat from 20 cm onto a mesh of two triangles")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		FChronoPhysicsScene Scene;
+		Scene.AddBody(
+			MakeBody(EBodyMotion::Static, FVector(0.0), {MakeGridShape(30.0f, 60.0f, 0.0f, EMeshCorners::Shared)}));
+		const int64 Plank = Scene.AddBody(
+			MakeBody(EBodyMotion::Dynamic, FVector(0.3, 0.225, -0.2), {MakeBoxShape(FVector3f(1.0f, 0.025f, 0.25f))}));
+		StepFrames(Scene, 120);
+		CheckNear(Scene.GetBodyState(Plank).Location, FVector(0.3, 0.025, -0.2), 1.0e-3);
+	}
+
+	TEST_CASE("Keeps crates at rest on a mesh of many triangles where their edges and corners lie on its edges")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		FChronoPhysicsScene Scene;
+		Scene.AddBody(
+			MakeBody(EBodyMotion::Static, FVector(0.0), {MakeGridShape(2.0f, 0.5f, 0.0f, EMeshCorners::Shared)}));
+		// A side of the small crate lies along an edge of the grid, and a corner of it on a diagonal.
+		const std::vector<FVector> Starts = {FVector(-0.1, 0.1, 0.2), FVector(1.0, 0.5, -1.0)};
+		const std::vector<int64> Crates = {
+			Scene.AddBody(MakeBody(EBodyMotion::Dynamic, Starts[0], {MakeBoxShape(FVector3f(0.1f))})),
+			Scene.AddBody(MakeBody(EBodyMotion::Dynamic, Starts[1], {MakeBoxShape(FVector3f(0.5f))}))};
+		// They settle by a fraction of a millimetre as they are first held up, and then stay: the small one, of whose
+		// four corners Bullet finds three in turn, creeps by a tenth of a millimetre in the four seconds.
+		StepFrames(Scene, 60);
+		std::vector<FVector> Settled;
+		for (const int64 Crate : Crates)
+		{
+			Settled.push_back(Scene.GetBodyState(Crate).Location);
+		}
+		StepFrames(Scene, 240);
+		for (std::size_t Index = 0; Index < Crates.size(); ++Index)
+		{
+			CAPTURE(Index);
+			CheckNear(Settled[Index], Starts[Index], 1.0e-3);
+			CheckNear(Scene.GetBodyState(Crates[Index]).Location, Settled[Index], 5.0e-4);
+		}
+	}
+
+	TEST_CASE("Stops a crate that slides into a step of a mesh, low or high, without lifting it onto the step's edge")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		constexpr float StepX = 1.0f;
+		constexpr float HalfSize = 0.25f;
+		// The lowest step is a little higher than the crate is rounded, so that the crate meets the step's edge with a
+		// rounded edge of its own, which pushes it back along a normal that leans up, and must not be lifted by it.
+		for (const float StepHeight : {0.012f, 0.1f, 0.3f})
+		{
+			CAPTURE(StepHeight);
+			FChronoPhysicsScene Scene;
+			Scene.AddBody(MakeBody(EBodyMotion::Static, FVector(0.0), {MakeStepShape(StepX, StepHeight)}));
+			const int64 Crate = Scene.AddBody(
+				MakeBody(EBodyMotion::Dynamic, FVector(0.45, HalfSize, 0.0), {MakeBoxShape(FVector3f(HalfSize))}));
+			// Fast enough to reach the step at about a metre a second.
+			Scene.SetLinearVelocity(Crate, FVector3f(2.0f, 0.0f, 0.0f));
+			StepFrames(Scene, 120);
+			const FPhysicsBodyState State = Scene.GetBodyState(Crate);
+			CHECK(State.Location.x <= StepX - HalfSize + 0.005);
+			CheckNear(State.Location.y, HalfSize, 0.001);
+		}
+	}
+}

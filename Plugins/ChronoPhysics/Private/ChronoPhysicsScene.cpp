@@ -2,6 +2,8 @@
 
 #include "ChronoConversions.h"
 #include "Logging/Log.h"
+#include "MeshContact.h"
+#include "MeshContactChoice.h"
 #include "Physics/PhysicsBackend.h"
 #include "Physics/PhysicsBodyDescription.h"
 #include "Physics/PhysicsBodyState.h"
@@ -15,6 +17,7 @@
 #include <chrono/collision/ChCollisionShape.h>
 #include <chrono/collision/ChCollisionShapeBox.h>
 #include <chrono/collision/ChCollisionShapeCylinder.h>
+#include <chrono/collision/ChCollisionShapeMeshTriangle.h>
 #include <chrono/collision/ChCollisionShapeSphere.h>
 #include <chrono/collision/ChCollisionShapeTriangleMesh.h>
 #include <chrono/collision/ChCollisionSystem.h>
@@ -41,8 +44,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <functional>
 #include <memory>
+#include <numeric>
+#include <tuple>
 #include <utility>
 
 namespace
@@ -374,6 +380,27 @@ namespace
 	};
 
 	/**
+	 * Chrono's custom collision callback, which calls a function once the collision system has given the contact
+	 * container every contact that it kept of a sub-step, before the solver sees them.
+	 */
+	class FCustomCollisionCallback final : public chrono::ChSystem::CustomCollisionCallback
+	{
+	public:
+		explicit FCustomCollisionCallback(std::function<void()> InAdd)
+			: Add(std::move(InAdd))
+		{
+		}
+
+		void OnCustomCollision([[maybe_unused]] chrono::ChSystem* System) override
+		{
+			Add();
+		}
+
+	private:
+		std::function<void()> Add;
+	};
+
+	/**
 	 * What is noted of a contact of the contact container: its points, its normal from A to B, its distance and force.
 	 */
 	using FContactFunction = std::function<void(const chrono::ChVector3d& PointA,
@@ -423,6 +450,8 @@ FChronoPhysicsScene::FChronoPhysicsScene()
 	ChronoSystem.AddBody(Ground);
 	ChronoSystem.GetCollisionSystem()->RegisterNarrowphaseCallback(chrono_types::make_shared<FNarrowphaseCallback>(
 		[this](const chrono::ChCollisionInfo& Info) { return AcceptContact(Info); }));
+	ChronoSystem.RegisterCustomCollisionCallback(
+		chrono_types::make_shared<FCustomCollisionCallback>([this]() { AddMeshContacts(); }));
 }
 
 FChronoPhysicsScene::~FChronoPhysicsScene() = default;
@@ -482,6 +511,20 @@ int64 FChronoPhysicsScene::AddBody(const FPhysicsBodyDescription& Description)
 			if (Shape.bIsTrigger)
 			{
 				Body.TriggerShapes.push_back(Added.get());
+			}
+			else if (Shape.Kind == EPhysicsShapeKind::Mesh)
+			{
+				// The mesh as one surface, worked out once, from the corners as Chrono has them.
+				const std::shared_ptr<chrono::ChTriangleMeshConnected> Mesh =
+					std::static_pointer_cast<chrono::ChTriangleMeshConnected>(
+						std::static_pointer_cast<chrono::ChCollisionShapeTriangleMesh>(Added)->GetMesh());
+				std::vector<FVector> Corners;
+				Corners.reserve(Mesh->GetCoordsVertices().size());
+				for (const chrono::ChVector3d& Corner : Mesh->GetCoordsVertices())
+				{
+					Corners.push_back(FChronoConversions::ToLocation(Corner));
+				}
+				Body.Meshes.push_back(FBodyMesh{Added.get(), Mesh, FMeshSurface(Corners, Shape.Indices)});
 			}
 		}
 	}
@@ -783,7 +826,112 @@ bool FChronoPhysicsScene::AcceptContact(const chrono::ChCollisionInfo& Info)
 		return false;
 	}
 	// A kinematic body's link cannot give way, and a static body never moves: neither pushes the other (D-126).
-	return BodyA.Motion == EBodyMotion::Dynamic || BodyB.Motion == EBodyMotion::Dynamic;
+	if (BodyA.Motion != EBodyMotion::Dynamic && BodyB.Motion != EBodyMotion::Dynamic)
+	{
+		return false;
+	}
+
+	// A dynamic body has no mesh, so at most one of the two shapes is a triangle of one.
+	if (const FBodyMesh* const MeshA = FindBodyMesh(BodyA, Info.shapeA))
+	{
+		GatherMeshContact(Info, *NumberB, *NumberA, BodyA, *MeshA);
+		return false;
+	}
+	if (const FBodyMesh* const MeshB = FindBodyMesh(BodyB, Info.shapeB))
+	{
+		GatherMeshContact(Info, *NumberA, *NumberB, BodyB, *MeshB);
+		return false;
+	}
+	return true;
+}
+
+const FChronoPhysicsScene::FBodyMesh* FChronoPhysicsScene::FindBodyMesh(
+	const FBody& Body, const chrono::ChCollisionShape* Shape)
+{
+	if (Shape->GetType() != chrono::ChCollisionShape::Type::MESHTRIANGLE)
+	{
+		return nullptr;
+	}
+	const auto Found = std::ranges::find_if(
+		Body.Meshes, [Shape](const FBodyMesh& Mesh) { return Mesh.Shape == Shape->GetParentShape(); });
+	// Every triangle that the collision system names belongs to a mesh of its body, as the scene made it.
+	WW_CHECKF(Found != Body.Meshes.end(), "Chrono's collision system found a triangle of no mesh of its body");
+	return &*Found;
+}
+
+void FChronoPhysicsScene::GatherMeshContact(const chrono::ChCollisionInfo& Info,
+	int64 OtherBody,
+	int64 MeshBodyNumber,
+	const FBody& MeshBody,
+	const FBodyMesh& Mesh)
+{
+	const bool bIsMeshA = Info.modelA->GetContactable() == MeshBody.ChronoBody.get();
+	// Turned round where the mesh is A, so that every contact of the mesh is from the other body toward the mesh.
+	chrono::ChCollisionInfo Contact(Info, bIsMeshA);
+	const auto* const Triangle = static_cast<const chrono::ChCollisionShapeMeshTriangle*>(Contact.shapeB);
+	// Chrono's triangle points at its corners in the mesh's list, in the order of the triangle's indices.
+	const chrono::ChVector3d* const Corners = Mesh.Mesh->GetCoordsVertices().data();
+	const std::optional<int32> Number = Mesh.Surface.FindTriangle(static_cast<uint32>(Triangle->V1 - Corners),
+		static_cast<uint32>(Triangle->V2 - Corners),
+		static_cast<uint32>(Triangle->V3 - Corners));
+	WW_CHECKF(Number.has_value(), "Chrono's collision system found a triangle that its mesh does not have");
+
+	// The surface is in the space of the body, whose origin is its reference frame.
+	const chrono::ChFrameMoving<double>& Frame = MeshBody.ChronoBody->GetFrameRefToAbs();
+	const chrono::ChVector3d Point = Frame.TransformPointParentToLocal(Contact.vpB);
+	const FVector Normal = FChronoConversions::ToLocation(Frame.TransformDirectionParentToLocal(-Contact.vN));
+	const FVector Mended = Mesh.Surface.MendNormal(*Number, FChronoConversions::ToLocation(Point), Normal);
+	if (Mended != Normal)
+	{
+		Contact.vN = -Frame.TransformDirectionLocalToParent(FChronoConversions::ToChronoVector(Mended));
+		// The points stay on the two shapes, and how far apart they are is measured along the new normal.
+		Contact.distance = (Contact.vpB - Contact.vpA).Dot(Contact.vN);
+	}
+
+	const std::size_t MeshIndex = static_cast<std::size_t>(&Mesh - MeshBody.Meshes.data());
+	GatheredMeshContacts.push_back(Contact);
+	GatheredMeshContactKeys.emplace_back(OtherBody, MeshBodyNumber, MeshIndex);
+}
+
+void FChronoPhysicsScene::AddMeshContacts()
+{
+	MeshContactOrder.resize(GatheredMeshContacts.size());
+	std::iota(MeshContactOrder.begin(), MeshContactOrder.end(), std::size_t{0});
+	std::ranges::sort(MeshContactOrder,
+		[this](std::size_t First, std::size_t Second) {
+			return std::tie(GatheredMeshContactKeys[First], First) < std::tie(GatheredMeshContactKeys[Second], Second);
+		});
+
+	chrono::ChContactContainer& Container = *System.GetSystem().GetContactContainer();
+	std::size_t PairStart = 0;
+	while (PairStart < MeshContactOrder.size())
+	{
+		const FMeshContactKey& Key = GatheredMeshContactKeys[MeshContactOrder[PairStart]];
+		std::size_t PairEnd = PairStart;
+		WeighedMeshContacts.clear();
+		while (PairEnd < MeshContactOrder.size() && GatheredMeshContactKeys[MeshContactOrder[PairEnd]] == Key)
+		{
+			const chrono::ChCollisionInfo& Contact = GatheredMeshContacts[MeshContactOrder[PairEnd]];
+			WeighedMeshContacts.push_back(
+				FMeshContact{FChronoConversions::ToLocation((Contact.vpA + Contact.vpB) * 0.5),
+					FChronoConversions::ToLocation(Contact.vN),
+					Contact.distance});
+			++PairEnd;
+		}
+
+		for (const int32 Index : FMeshContactChoice::Choose(WeighedMeshContacts))
+		{
+			Container.AddContact(GatheredMeshContacts[MeshContactOrder[PairStart + static_cast<std::size_t>(Index)]]);
+		}
+		PairStart = PairEnd;
+	}
+	GatheredMeshContacts.clear();
+	GatheredMeshContactKeys.clear();
+}
+
+int32 FChronoPhysicsScene::GetSolverContactCount() const
+{
+	return static_cast<int32>(System.GetSystem().GetContactContainer()->GetNumContacts());
 }
 
 void FChronoPhysicsScene::NoteContact(const FVector& PointA,

@@ -130,6 +130,41 @@ TEST_SUITE("FChronoPhysicsScene")
 		CHECK(CountProblems(Game.GetMessages()) == 0);
 	}
 
+	TEST_CASE("A plank 5 cm thick dropped turned from up to 10 m onto a mesh stays at finite places, resting or "
+			  "falling through")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		// From 5 m it comes down at 10 m/s, 4 cm in a sub-step, and its middle may pass the surface before the solver
+		// stops it, where Bullet finds contacts on the other side of the mesh too (D-126). Given both sides, the solver
+		// was asked to push the plank up and down at once, and its place was no longer finite in 10 of these drops.
+		for (const double Height : {3.0, 5.0, 8.0, 10.0})
+		{
+			for (const float Degrees : {6.0f, 10.0f, 14.0f, 22.0f})
+			{
+				CAPTURE(Height);
+				CAPTURE(Degrees);
+				const FChronoGame Game;
+				WRigidBodyComponent* const Floor = Game.AddBody(FVector(0.0, FloorTop, 0.0), EBodyMotion::Static);
+				SetScale(*Floor, FVector3f(60.0f, 1.0f, 60.0f));
+				FChronoGame::AddMesh(*Floor, LoadPlane());
+				const WRigidBodyComponent* const Plank = Game.AddBody(FVector(0.0, FloorTop + Height, 0.0),
+					EBodyMotion::Dynamic,
+					1.0f,
+					Turn(Degrees, FVector3f(0.6f, 0.0f, 0.8f)));
+				FChronoGame::AddBox(*Plank, FVector3f(1.0f, 0.025f, 0.25f));
+
+				Game.BeginPlay();
+				for (int32 Frame = 0; Frame < 240; ++Frame)
+				{
+					Game.StepFrames(1);
+					CAPTURE(Frame);
+					REQUIRE(std::isfinite(glm::length(GetLocation(*Plank))));
+				}
+				CHECK(CountProblems(Game.GetMessages()) == 0);
+			}
+		}
+	}
+
 	TEST_CASE("A capsule lying on its side, turned by its entity, rests on a box with its centre its radius above")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;
