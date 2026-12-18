@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <span>
 #include <tuple>
 
 namespace
@@ -27,6 +28,12 @@ namespace
 		return {std::min(First, Second), std::max(First, Second)};
 	}
 
+	/** Returns the coordinates of a corner, to order corners by and to find those at one place. */
+	std::tuple<double, double, double> GetCoordinates(const FVector& Corner)
+	{
+		return std::make_tuple(Corner.x, Corner.y, Corner.z);
+	}
+
 	/**
 	 * Returns whether a surface that goes on from an edge at an angle is flat there, or bends up toward a side by less
 	 * than a half turn, seen from that side.
@@ -42,24 +49,101 @@ namespace
 	}
 }
 
+/**
+ * Which triangles meet at each edge and at each place, in flat lists rather than in maps with a node for each edge or
+ * place: the making of a surface reads them, and the surface does not keep them.
+ */
+struct FMeshSurface::FNeighbours
+{
+	/** In EdgeOthers, an edge that not exactly two edges of triangles lie on. */
+	static constexpr int32 NotSharedByTwo = -1;
+
+	/**
+	 * For each triangle and each of its edges, the other triangle where exactly two edges of triangles lie on it, which
+	 * is the triangle itself where both are its own; NotSharedByTwo where fewer or more do, and at an edge of no
+	 * length.
+	 */
+	std::vector<std::array<int32, 3>> EdgeOthers;
+
+	/** Where the triangles of each place begin in PlaceTriangles, and after the last place where its triangles end. */
+	std::vector<std::size_t> PlaceStarts;
+
+	/** The triangles that have a corner at each place, each once and in the order of their numbers, place by place. */
+	std::vector<int32> PlaceTriangles;
+
+	/** Returns whether a corner of a triangle is the first of its corners at its place: it is at a place once. */
+	static bool IsFirstAtPlace(const FTriangle& Triangle, std::size_t Corner)
+	{
+		const std::size_t Place = Triangle.Places[Corner];
+		return (Corner < 1 || Triangle.Places[0] != Place) && (Corner < 2 || Triangle.Places[1] != Place);
+	}
+
+	/** Returns the triangles that have a corner at a place, in the order of their numbers. */
+	std::span<const int32> FindAtPlace(std::size_t Place) const
+	{
+		return std::span<const int32>(PlaceTriangles)
+			.subspan(PlaceStarts[Place], PlaceStarts[Place + 1] - PlaceStarts[Place]);
+	}
+
+	/**
+	 * Returns whether exactly two edges of triangles lie on the edge of a triangle between two of its places, which
+	 * are not one.
+	 */
+	bool IsSharedByTwo(const FTriangle& Triangle, int32 Number, std::size_t From, std::size_t To) const
+	{
+		const std::array<std::size_t, 2> Ends = MakeEdgeKey(From, To);
+		for (std::size_t Edge = 0; Edge < 3; ++Edge)
+		{
+			if (MakeEdgeKey(Triangle.Places[Edge], Triangle.Places[(Edge + 1) % 3]) == Ends)
+			{
+				return EdgeOthers[static_cast<std::size_t>(Number)][Edge] != NotSharedByTwo;
+			}
+		}
+		WW_CHECKF(false, "A triangle of a mesh surface has no edge between the places {} and {}", From, To);
+		return false;
+	}
+};
+
 FMeshSurface::FMeshSurface(const std::vector<FVector>& Corners, const std::vector<uint32>& Indices)
 {
 	WW_CHECKF(Indices.size() % 3 == 0, "A mesh surface needs whole triangles, not {} indices", Indices.size());
-	std::map<std::tuple<double, double, double>, std::size_t> PlaceNumbers;
-	std::vector<std::size_t> CornerPlaces;
-	CornerPlaces.reserve(Corners.size());
-	for (const FVector& Corner : Corners)
+	// Corners at one place are found by ordering the corners by their coordinates, and each place is numbered in the
+	// order in which its first corner comes.
+	std::vector<std::size_t> Order(Corners.size());
+	for (std::size_t Corner = 0; Corner < Order.size(); ++Corner)
 	{
-		const auto [Found, bIsNew] =
-			PlaceNumbers.try_emplace(std::make_tuple(Corner.x, Corner.y, Corner.z), Places.size());
-		if (bIsNew)
-		{
-			Places.push_back(Corner);
-		}
-		CornerPlaces.push_back(Found->second);
+		Order[Corner] = Corner;
 	}
-	PlaceTriangles.resize(Places.size());
+	std::ranges::stable_sort(Order, {}, [&Corners](std::size_t Corner) { return GetCoordinates(Corners[Corner]); });
+	// For each corner the first corner at its place, which is the first of its run in the order.
+	std::vector<std::size_t> FirstAtPlace(Corners.size());
+	for (std::size_t Position = 0; Position < Order.size(); ++Position)
+	{
+		const bool bIsNewPlace =
+			Position == 0 || GetCoordinates(Corners[Order[Position - 1]]) < GetCoordinates(Corners[Order[Position]]);
+		FirstAtPlace[Order[Position]] = bIsNewPlace ? Order[Position] : FirstAtPlace[Order[Position - 1]];
+	}
+	std::vector<std::size_t> CornerPlaces(Corners.size());
+	for (std::size_t Corner = 0; Corner < Corners.size(); ++Corner)
+	{
+		if (FirstAtPlace[Corner] == Corner)
+		{
+			CornerPlaces[Corner] = Places.size();
+			Places.push_back(Corners[Corner]);
+		}
+		else
+		{
+			CornerPlaces[Corner] = CornerPlaces[FirstAtPlace[Corner]];
+		}
+	}
 
+	// Every edge of every triangle that has a length, by the places of its ends, the lower first, then the triangle
+	// and the edge's index in it.
+	std::vector<std::tuple<std::array<std::size_t, 2>, int32, std::size_t>> Edges;
+	Edges.reserve(Indices.size());
+	FNeighbours Neighbours;
+	Neighbours.PlaceStarts.assign(Places.size() + 1, 0);
+	Triangles.reserve(Indices.size() / 3);
 	for (std::size_t Index = 0; Index < Indices.size(); Index += 3)
 	{
 		const int32 Number = static_cast<int32>(Triangles.size());
@@ -86,7 +170,6 @@ FMeshSurface::FMeshSurface(const std::vector<FVector>& Corners, const std::vecto
 				Triangle.Inward[Edge] = glm::normalize(glm::cross(Triangle.Normal, Along));
 			}
 		}
-		TrianglesByCorners.try_emplace(Triangle.Corners, Number);
 		for (std::size_t Edge = 0; Edge < 3; ++Edge)
 		{
 			const std::size_t From = Triangle.Places[Edge];
@@ -94,17 +177,70 @@ FMeshSurface::FMeshSurface(const std::vector<FVector>& Corners, const std::vecto
 			// A triangle that has two corners at one place has an edge of no length there, which joins nothing.
 			if (From != To)
 			{
-				EdgeTriangles[MakeEdgeKey(From, To)].push_back(Number);
+				Edges.emplace_back(MakeEdgeKey(From, To), Number, Edge);
 			}
-			std::vector<int32>& AtPlace = PlaceTriangles[From];
-			if (std::ranges::find(AtPlace, Number) == AtPlace.end())
+			if (FNeighbours::IsFirstAtPlace(Triangle, Edge))
 			{
-				AtPlace.push_back(Number);
+				++Neighbours.PlaceStarts[From + 1];
 			}
 		}
 		Triangles.push_back(Triangle);
 	}
-	FindInnerFeatures();
+
+	std::ranges::sort(Edges);
+	Neighbours.EdgeOthers.assign(
+		Triangles.size(), {FNeighbours::NotSharedByTwo, FNeighbours::NotSharedByTwo, FNeighbours::NotSharedByTwo});
+	for (std::size_t First = 0; First < Edges.size();)
+	{
+		std::size_t End = First + 1;
+		while (End < Edges.size() && std::get<0>(Edges[End]) == std::get<0>(Edges[First]))
+		{
+			++End;
+		}
+		if (End - First == 2)
+		{
+			const int32 Triangle = std::get<1>(Edges[First]);
+			const int32 OtherTriangle = std::get<1>(Edges[First + 1]);
+			Neighbours.EdgeOthers[static_cast<std::size_t>(Triangle)][std::get<2>(Edges[First])] = OtherTriangle;
+			Neighbours.EdgeOthers[static_cast<std::size_t>(OtherTriangle)][std::get<2>(Edges[First + 1])] = Triangle;
+		}
+		First = End;
+	}
+
+	// The triangles of each place, put where the counts of the places before it end, in the order of their numbers.
+	for (std::size_t Place = 0; Place < Places.size(); ++Place)
+	{
+		Neighbours.PlaceStarts[Place + 1] += Neighbours.PlaceStarts[Place];
+	}
+	Neighbours.PlaceTriangles.resize(Neighbours.PlaceStarts.back());
+	std::vector<std::size_t> PlaceFilled(Neighbours.PlaceStarts.begin(), Neighbours.PlaceStarts.end() - 1);
+	for (std::size_t Number = 0; Number < Triangles.size(); ++Number)
+	{
+		for (std::size_t Corner = 0; Corner < 3; ++Corner)
+		{
+			if (FNeighbours::IsFirstAtPlace(Triangles[Number], Corner))
+			{
+				Neighbours.PlaceTriangles[PlaceFilled[Triangles[Number].Places[Corner]]++] = static_cast<int32>(Number);
+			}
+		}
+	}
+	FindInnerFeatures(Neighbours);
+
+	// The first triangle of each three indices, as the triangles come in the order of their numbers among those with
+	// the same indices.
+	TrianglesByCorners.resize(Triangles.size());
+	for (std::size_t Number = 0; Number < Triangles.size(); ++Number)
+	{
+		TrianglesByCorners[Number] = static_cast<int32>(Number);
+	}
+	const auto GetCorners = [this](int32 Number) -> const std::array<uint32, 3>&
+	{
+		return Triangles[static_cast<std::size_t>(Number)].Corners;
+	};
+	std::ranges::stable_sort(TrianglesByCorners, {}, GetCorners);
+	const auto Repeated = std::ranges::unique(TrianglesByCorners, {}, GetCorners);
+	TrianglesByCorners.erase(Repeated.begin(), Repeated.end());
+	TrianglesByCorners.shrink_to_fit();
 }
 
 int32 FMeshSurface::GetTriangleCount() const
@@ -114,12 +250,17 @@ int32 FMeshSurface::GetTriangleCount() const
 
 std::optional<int32> FMeshSurface::FindTriangle(uint32 First, uint32 Second, uint32 Third) const
 {
-	const auto Found = TrianglesByCorners.find({First, Second, Third});
-	if (Found == TrianglesByCorners.end())
+	const std::array<uint32, 3> Corners = {First, Second, Third};
+	const auto GetCorners = [this](int32 Number) -> const std::array<uint32, 3>&
+	{
+		return Triangles[static_cast<std::size_t>(Number)].Corners;
+	};
+	const auto Found = std::ranges::lower_bound(TrianglesByCorners, Corners, {}, GetCorners);
+	if (Found == TrianglesByCorners.end() || GetCorners(*Found) != Corners)
 	{
 		return std::nullopt;
 	}
-	return Found->second;
+	return *Found;
 }
 
 const FVector& FMeshSurface::GetNormal(int32 Triangle) const
@@ -232,17 +373,12 @@ const FMeshSurface::FTriangle& FMeshSurface::FindByNumber(int32 Triangle) const
 	return Triangles[static_cast<std::size_t>(Triangle)];
 }
 
-void FMeshSurface::FindInnerFeatures()
+void FMeshSurface::FindInnerFeatures(const FNeighbours& Neighbours)
 {
 	const double FlatSine = std::sin(FlatAngle);
 	const auto HasArea = [this](int32 Triangle)
 	{
 		return Triangles[static_cast<std::size_t>(Triangle)].Normal != FVector(0.0);
-	};
-	const auto FindSharing = [this](std::size_t From, std::size_t To) -> const std::vector<int32>*
-	{
-		const auto Found = EdgeTriangles.find(MakeEdgeKey(From, To));
-		return Found != EdgeTriangles.end() && Found->second.size() == 2 ? &Found->second : nullptr;
 	};
 
 	for (std::size_t Number = 0; Number < Triangles.size(); ++Number)
@@ -256,13 +392,8 @@ void FMeshSurface::FindInnerFeatures()
 		{
 			const std::size_t From = Triangle.Places[Edge];
 			const std::size_t To = Triangle.Places[(Edge + 1) % 3];
-			const std::vector<int32>* const Sharing = FindSharing(From, To);
-			if (Sharing == nullptr)
-			{
-				continue;
-			}
-			const int32 Other = (*Sharing)[0] == static_cast<int32>(Number) ? (*Sharing)[1] : (*Sharing)[0];
-			if (!HasArea(Other))
+			const int32 Other = Neighbours.EdgeOthers[Number][Edge];
+			if (Other == FNeighbours::NotSharedByTwo || !HasArea(Other))
 			{
 				continue;
 			}
@@ -295,7 +426,7 @@ void FMeshSurface::FindInnerFeatures()
 			std::array<bool, 2> bIsInner = {
 				Triangle.InnerEdges[Before][FrontIndex] && Triangle.InnerEdges[Corner][FrontIndex],
 				Triangle.InnerEdges[Before][BackIndex] && Triangle.InnerEdges[Corner][BackIndex]};
-			for (const int32 Other : PlaceTriangles[Place])
+			for (const int32 Other : Neighbours.FindAtPlace(Place))
 			{
 				for (const std::size_t OtherPlace : Triangles[static_cast<std::size_t>(Other)].Places)
 				{
@@ -303,7 +434,7 @@ void FMeshSurface::FindInnerFeatures()
 					{
 						continue;
 					}
-					if (FindSharing(Place, OtherPlace) == nullptr)
+					if (!Neighbours.IsSharedByTwo(Triangles[static_cast<std::size_t>(Other)], Other, Place, OtherPlace))
 					{
 						bIsInner = {false, false};
 						continue;

@@ -6,7 +6,6 @@
 #include "MeshSide.h"
 
 #include <array>
-#include <map>
 #include <optional>
 #include <vector>
 
@@ -141,11 +140,14 @@ private:
 		std::array<std::array<bool, 2>, 3> InnerCorners = {};
 	};
 
+	/** What only the making of the surface needs: which triangles meet at each edge and at each place. */
+	struct FNeighbours;
+
 	/** Returns a triangle of the mesh, which it is a fatal error not to be. */
 	const FTriangle& FindByNumber(int32 Triangle) const;
 
 	/** Works out which edges and corners of each triangle are inner, once its neighbours are known. */
-	void FindInnerFeatures();
+	void FindInnerFeatures(const FNeighbours& Neighbours);
 
 	/** The places of the corners of the mesh, each once. */
 	std::vector<FVector> Places;
@@ -153,12 +155,9 @@ private:
 	/** The triangles of the mesh, in its order. */
 	std::vector<FTriangle> Triangles;
 
-	/** The first triangle of each three indices of corners. */
-	std::map<std::array<uint32, 3>, int32> TrianglesByCorners;
-
-	/** The triangles that share each edge, by the places of its ends, the lower first. */
-	std::map<std::array<std::size_t, 2>, std::vector<int32>> EdgeTriangles;
-
-	/** The triangles that have a corner at each place. */
-	std::vector<std::vector<int32>> PlaceTriangles;
+	/**
+	 * The first triangle of each three indices of corners, in the order of those indices, for FindTriangle to search by
+	 * halves: a number for each triangle, where a map would have a node on the heap for each.
+	 */
+	std::vector<int32> TrianglesByCorners;
 };
