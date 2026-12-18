@@ -332,6 +332,104 @@ namespace
 	}
 
 	/**
+	 * Returns Chrono's mesh of a mesh shape of the engine, with its corners in the space of the body: Chrono ignores
+	 * the frame of a mesh, so the offset is put into the corners.
+	 */
+	std::shared_ptr<chrono::ChTriangleMeshConnected> MakeChronoMesh(const FPhysicsShape& Shape)
+	{
+		const chrono::ChVector3d Offset = FChronoConversions::ToChronoVector(Shape.Offset);
+		const std::shared_ptr<chrono::ChTriangleMeshConnected> Mesh =
+			chrono_types::make_shared<chrono::ChTriangleMeshConnected>();
+		std::vector<chrono::ChVector3d>& Corners = Mesh->GetCoordsVertices();
+		Corners.reserve(Shape.Vertices.size());
+		for (const FVector3f& Vertex : Shape.Vertices)
+		{
+			Corners.push_back(Offset + FChronoConversions::ToChronoVector(Vertex));
+		}
+		std::vector<chrono::ChVector3i>& Triangles = Mesh->GetIndicesVertexes();
+		Triangles.reserve(Shape.Indices.size() / 3);
+		for (std::size_t Index = 0; Index + 2 < Shape.Indices.size(); Index += 3)
+		{
+			Triangles.emplace_back(static_cast<int>(Shape.Indices[Index]),
+				static_cast<int>(Shape.Indices[Index + 1]),
+				static_cast<int>(Shape.Indices[Index + 2]));
+		}
+		return Mesh;
+	}
+
+	/** Returns a mesh of Chrono's, with its corners in the space of the body, as one surface. */
+	FMeshSurface MakeSurface(const chrono::ChTriangleMeshConnected& Mesh, const FPhysicsShape& Shape)
+	{
+		std::vector<FVector> Corners;
+		Corners.reserve(Mesh.GetCoordsVertices().size());
+		for (const chrono::ChVector3d& Corner : Mesh.GetCoordsVertices())
+		{
+			Corners.push_back(FChronoConversions::ToLocation(Corner));
+		}
+		return FMeshSurface(Corners, Shape.Indices);
+	}
+
+	/**
+	 * Splits the triangles of Order from Begin to End, by the places of their centres, into parts of at most
+	 * FChronoPhysicsScene::MeshPartTriangleCount: in two halves across the longest side of the box that holds the
+	 * centres, the lower first, until a part is small enough. Triangles whose centres are at one place along the side
+	 * are ordered by their indices, so that the same mesh is always split the same.
+	 *
+	 * @param Centres The centre of each triangle.
+	 * @param InOutOrder The indices of the triangles, which this orders so that each part's are together.
+	 * @param OutParts Takes the end in InOutOrder of each part, in order.
+	 */
+	void SplitTriangles(const std::vector<chrono::ChVector3d>& Centres,
+		std::vector<int32>& InOutOrder,
+		std::size_t Begin,
+		std::size_t End,
+		std::vector<std::size_t>& OutParts)
+	{
+		if (End - Begin <= static_cast<std::size_t>(FChronoPhysicsScene::MeshPartTriangleCount))
+		{
+			// In the order of the mesh within a part, whatever order the splitting left them in.
+			std::sort(InOutOrder.begin() + static_cast<std::ptrdiff_t>(Begin),
+				InOutOrder.begin() + static_cast<std::ptrdiff_t>(End));
+			OutParts.push_back(End);
+			return;
+		}
+		chrono::ChVector3d Lowest = Centres[static_cast<std::size_t>(InOutOrder[Begin])];
+		chrono::ChVector3d Highest = Lowest;
+		for (std::size_t Index = Begin; Index < End; ++Index)
+		{
+			const chrono::ChVector3d& Centre = Centres[static_cast<std::size_t>(InOutOrder[Index])];
+			for (uint32 Axis = 0; Axis < 3; ++Axis)
+			{
+				Lowest[Axis] = std::min(Lowest[Axis], Centre[Axis]);
+				Highest[Axis] = std::max(Highest[Axis], Centre[Axis]);
+			}
+		}
+		const chrono::ChVector3d Size = Highest - Lowest;
+		uint32 Axis = 0;
+		for (uint32 Other = 1; Other < 3; ++Other)
+		{
+			if (Size[Other] > Size[Axis])
+			{
+				Axis = Other;
+			}
+		}
+		const auto ByPlace = [&Centres, Axis](int32 First, int32 Second)
+		{
+			const double FirstPlace = Centres[static_cast<std::size_t>(First)][Axis];
+			const double SecondPlace = Centres[static_cast<std::size_t>(Second)][Axis];
+			return std::tie(FirstPlace, First) < std::tie(SecondPlace, Second);
+		};
+		const std::size_t Middle = Begin + (End - Begin) / 2;
+		const auto OrderBegin = InOutOrder.begin() + static_cast<std::ptrdiff_t>(Begin);
+		std::nth_element(OrderBegin,
+			InOutOrder.begin() + static_cast<std::ptrdiff_t>(Middle),
+			InOutOrder.begin() + static_cast<std::ptrdiff_t>(End),
+			ByPlace);
+		SplitTriangles(Centres, InOutOrder, Begin, Middle, OutParts);
+		SplitTriangles(Centres, InOutOrder, Middle, End, OutParts);
+	}
+
+	/**
 	 * Adds Chrono's shapes of a shape of the engine to a collision model, each with the shape's material, and returns
 	 * them: one for a box and a ball, three for a capsule, and one for a mesh, which Chrono makes a shape of each of
 	 * its triangles of.
@@ -377,28 +475,12 @@ namespace
 				break;
 			}
 			case EPhysicsShapeKind::Mesh:
-			{
-				// Chrono ignores the frame of a mesh, so its corners are put into the body's space here. Its triangle
-				// shapes point into the corners, which the mesh shape keeps alive and unchanged with the body.
-				const std::shared_ptr<chrono::ChTriangleMeshConnected> Mesh =
-					chrono_types::make_shared<chrono::ChTriangleMeshConnected>();
-				std::vector<chrono::ChVector3d>& Corners = Mesh->GetCoordsVertices();
-				for (const FVector3f& Vertex : Shape.Vertices)
-				{
-					Corners.push_back(Offset + FChronoConversions::ToChronoVector(Vertex));
-				}
-				std::vector<chrono::ChVector3i>& Triangles = Mesh->GetIndicesVertexes();
-				for (std::size_t Index = 0; Index + 2 < Shape.Indices.size(); Index += 3)
-				{
-					Triangles.emplace_back(static_cast<int>(Shape.Indices[Index]),
-						static_cast<int>(Shape.Indices[Index + 1]),
-						static_cast<int>(Shape.Indices[Index + 2]));
-				}
-				Added.push_back(
-					chrono_types::make_shared<chrono::ChCollisionShapeTriangleMesh>(Material, Mesh, false, false));
+				// Its triangle shapes point into the corners, which the mesh shape keeps alive and unchanged with the
+				// body.
+				Added.push_back(chrono_types::make_shared<chrono::ChCollisionShapeTriangleMesh>(
+					Material, MakeChronoMesh(Shape), false, false));
 				Model.AddShape(Added.back(), chrono::ChFramed());
 				break;
-			}
 			default:
 				WW_CHECKF(false, "ChronoPhysics makes no shape of the kind {}", static_cast<int32>(Shape.Kind));
 				break;
@@ -566,6 +648,14 @@ int64 FChronoPhysicsScene::AddBody(const FPhysicsBodyDescription& Description)
 	Model->SetSafeMargin(FindSafeMargin(Description.Shapes));
 	for (const FPhysicsShape& Shape : Description.Shapes)
 	{
+		const bool bIsSplitMesh = Shape.Kind == EPhysicsShapeKind::Mesh && !Shape.bIsTrigger &&
+			Description.Motion == EBodyMotion::Static &&
+			Shape.Indices.size() > static_cast<std::size_t>(MeshPartTriangleCount) * 3;
+		if (bIsSplitMesh)
+		{
+			Body.Meshes.push_back(MakeSplitMesh(Shape, *ChronoBody));
+			continue;
+		}
 		for (const std::shared_ptr<chrono::ChCollisionShape>& Added : AddCollisionShapes(*Model, Shape))
 		{
 			if (Shape.bIsTrigger)
@@ -578,13 +668,8 @@ int64 FChronoPhysicsScene::AddBody(const FPhysicsBodyDescription& Description)
 				const std::shared_ptr<chrono::ChTriangleMeshConnected> Mesh =
 					std::static_pointer_cast<chrono::ChTriangleMeshConnected>(
 						std::static_pointer_cast<chrono::ChCollisionShapeTriangleMesh>(Added)->GetMesh());
-				std::vector<FVector> Corners;
-				Corners.reserve(Mesh->GetCoordsVertices().size());
-				for (const chrono::ChVector3d& Corner : Mesh->GetCoordsVertices())
-				{
-					Corners.push_back(FChronoConversions::ToLocation(Corner));
-				}
-				Body.Meshes.push_back(FBodyMesh{Added.get(), Mesh, FMeshSurface(Corners, Shape.Indices)});
+				FBodyMesh BodyMesh{{FMeshPart{Added.get(), Mesh, {}, ChronoBody}}, MakeSurface(*Mesh, Shape)};
+				Body.Meshes.push_back(std::move(BodyMesh));
 			}
 		}
 	}
@@ -622,8 +707,95 @@ int64 FChronoPhysicsScene::AddBody(const FPhysicsBodyDescription& Description)
 
 	++LastBody;
 	BodyNumbers.emplace(static_cast<const chrono::ChContactable*>(ChronoBody.get()), LastBody);
+	// Every part of a split mesh is the body to everything outside the scene.
+	for (const FBodyMesh& Mesh : Body.Meshes)
+	{
+		for (const FMeshPart& Part : Mesh.Parts)
+		{
+			BodyNumbers.emplace(static_cast<const chrono::ChContactable*>(Part.ChronoBody.get()), LastBody);
+		}
+	}
 	Bodies.emplace(LastBody, std::move(Body));
 	return LastBody;
+}
+
+FChronoPhysicsScene::FBodyMesh FChronoPhysicsScene::MakeSplitMesh(
+	const FPhysicsShape& Shape, const chrono::ChBodyAuxRef& ChronoBody)
+{
+	chrono::ChSystemNSC& ChronoSystem = System.GetSystem();
+	const std::shared_ptr<chrono::ChTriangleMeshConnected> Whole = MakeChronoMesh(Shape);
+	const std::vector<chrono::ChVector3d>& WholeCorners = Whole->GetCoordsVertices();
+	const std::vector<chrono::ChVector3i>& WholeTriangles = Whole->GetIndicesVertexes();
+	FBodyMesh BodyMesh{{}, MakeSurface(*Whole, Shape)};
+
+	std::vector<chrono::ChVector3d> Centres;
+	Centres.reserve(WholeTriangles.size());
+	for (const chrono::ChVector3i& Triangle : WholeTriangles)
+	{
+		Centres.push_back(
+			(WholeCorners[static_cast<std::size_t>(Triangle[0])] + WholeCorners[static_cast<std::size_t>(Triangle[1])] +
+				WholeCorners[static_cast<std::size_t>(Triangle[2])]) /
+			3.0);
+	}
+	std::vector<int32> Order(WholeTriangles.size());
+	std::iota(Order.begin(), Order.end(), 0);
+	std::vector<std::size_t> PartEnds;
+	SplitTriangles(Centres, Order, 0, Order.size(), PartEnds);
+
+	// Which corner of the part's mesh each corner of the whole is, while the part is made.
+	std::vector<int32> PartCorners(WholeCorners.size(), -1);
+	std::size_t PartBegin = 0;
+	for (const std::size_t PartEnd : PartEnds)
+	{
+		const std::shared_ptr<chrono::ChTriangleMeshConnected> Mesh =
+			chrono_types::make_shared<chrono::ChTriangleMeshConnected>();
+		FMeshPart Part;
+		Part.Mesh = Mesh;
+		for (std::size_t Index = PartBegin; Index < PartEnd; ++Index)
+		{
+			const chrono::ChVector3i& Triangle = WholeTriangles[static_cast<std::size_t>(Order[Index])];
+			chrono::ChVector3i PartTriangle;
+			for (uint32 Corner = 0; Corner < 3; ++Corner)
+			{
+				const std::size_t WholeCorner = static_cast<std::size_t>(Triangle[Corner]);
+				if (PartCorners[WholeCorner] < 0)
+				{
+					PartCorners[WholeCorner] = static_cast<int32>(Part.WholeCorners.size());
+					Part.WholeCorners.push_back(static_cast<uint32>(WholeCorner));
+					Mesh->GetCoordsVertices().push_back(WholeCorners[WholeCorner]);
+				}
+				PartTriangle[Corner] = PartCorners[WholeCorner];
+			}
+			Mesh->GetIndicesVertexes().push_back(PartTriangle);
+		}
+		for (const uint32 WholeCorner : Part.WholeCorners)
+		{
+			PartCorners[WholeCorner] = -1;
+		}
+		PartBegin = PartEnd;
+
+		// A fixed body at the place of the body, so that the part's corners are in the body's space as the whole's are.
+		Part.ChronoBody = chrono_types::make_shared<chrono::ChBodyAuxRef>();
+		Part.ChronoBody->SetFixed(true);
+		Part.ChronoBody->SetFrameRefToAbs(ChronoBody.GetFrameRefToAbs());
+		const std::shared_ptr<chrono::ChCollisionModel> Model = chrono_types::make_shared<chrono::ChCollisionModel>();
+		Model->SetEnvelope(CollisionEnvelope);
+		Model->SetSafeMargin(CollisionSafeMargin);
+		const std::shared_ptr<chrono::ChCollisionShapeTriangleMesh> PartShape =
+			chrono_types::make_shared<chrono::ChCollisionShapeTriangleMesh>(MakeMaterial(Shape), Mesh, false, false);
+		Model->AddShape(PartShape, chrono::ChFramed());
+		Part.Shape = PartShape.get();
+		// A part has no trigger, and is never paired with another part, or another static body.
+		const FCollisionFamily Family = FindCollisionFamily(EBodyMotion::Static, false);
+		Model->SetFamilyGroup(Family.Group);
+		Model->SetFamilyMask(Family.Mask);
+		Part.ChronoBody->AddCollisionModel(Model);
+		Part.ChronoBody->EnableCollision(true);
+		ChronoSystem.AddBody(Part.ChronoBody);
+		ChronoSystem.GetCollisionSystem()->BindItem(Part.ChronoBody);
+		BodyMesh.Parts.push_back(std::move(Part));
+	}
+	return BodyMesh;
 }
 
 void FChronoPhysicsScene::RemoveBody(int64 Body)
@@ -638,6 +810,18 @@ void FChronoPhysicsScene::RemoveBody(int64 Body)
 	// Takes the body's model out of the collision system as well, so nothing collides with it from now on.
 	ChronoSystem.RemoveBody(Removed.ChronoBody);
 	BodyNumbers.erase(static_cast<const chrono::ChContactable*>(Removed.ChronoBody.get()));
+	// And the parts of its split meshes, each a Chrono body of its own.
+	for (const FBodyMesh& Mesh : Removed.Meshes)
+	{
+		for (const FMeshPart& Part : Mesh.Parts)
+		{
+			if (Part.ChronoBody != Removed.ChronoBody)
+			{
+				ChronoSystem.RemoveBody(Part.ChronoBody);
+				BodyNumbers.erase(static_cast<const chrono::ChContactable*>(Part.ChronoBody.get()));
+			}
+		}
+	}
 	Bodies.erase(Body);
 }
 
@@ -659,6 +843,17 @@ void FChronoPhysicsScene::MoveBody(int64 Body, const FVector& Location, const FQ
 	const chrono::ChVector3d AngularVelocity = ChronoBody.GetAngVelParent();
 	ChronoBody.SetFrameRefToAbs(MakeFrame(Location, Rotation));
 	ChronoBody.SetAngVelParent(AngularVelocity);
+	// The parts of a static body's split meshes are where the body is.
+	for (const FBodyMesh& Mesh : Moved.Meshes)
+	{
+		for (const FMeshPart& Part : Mesh.Parts)
+		{
+			if (Part.ChronoBody != Moved.ChronoBody)
+			{
+				Part.ChronoBody->SetFrameRefToAbs(ChronoBody.GetFrameRefToAbs());
+			}
+		}
+	}
 }
 
 void FChronoPhysicsScene::SetKinematicTarget(int64 Body, const FVector& Location, const FQuat& Rotation)
@@ -896,51 +1091,66 @@ bool FChronoPhysicsScene::AcceptContact(const chrono::ChCollisionInfo& Info)
 	}
 
 	// A dynamic body has no mesh, so at most one of the two shapes is a triangle of one.
-	if (const FBodyMesh* const MeshA = FindBodyMesh(BodyA, Info.shapeA))
+	const FMeshPart* Part = nullptr;
+	if (const FBodyMesh* const MeshA = FindBodyMesh(BodyA, Info.shapeA, Part))
 	{
-		GatherMeshContact(Info, *NumberB, *NumberA, BodyA, *MeshA);
+		GatherMeshContact(Info, *NumberB, *NumberA, BodyA, *MeshA, *Part);
 		return false;
 	}
-	if (const FBodyMesh* const MeshB = FindBodyMesh(BodyB, Info.shapeB))
+	if (const FBodyMesh* const MeshB = FindBodyMesh(BodyB, Info.shapeB, Part))
 	{
-		GatherMeshContact(Info, *NumberA, *NumberB, BodyB, *MeshB);
+		GatherMeshContact(Info, *NumberA, *NumberB, BodyB, *MeshB, *Part);
 		return false;
 	}
 	return true;
 }
 
 const FChronoPhysicsScene::FBodyMesh* FChronoPhysicsScene::FindBodyMesh(
-	const FBody& Body, const chrono::ChCollisionShape* Shape)
+	const FBody& Body, const chrono::ChCollisionShape* Shape, const FMeshPart*& OutPart)
 {
 	if (Shape->GetType() != chrono::ChCollisionShape::Type::MESHTRIANGLE)
 	{
 		return nullptr;
 	}
-	const auto Found = std::ranges::find_if(
-		Body.Meshes, [Shape](const FBodyMesh& Mesh) { return Mesh.Shape == Shape->GetParentShape(); });
+	for (const FBodyMesh& Mesh : Body.Meshes)
+	{
+		const auto Found = std::ranges::find_if(
+			Mesh.Parts, [Shape](const FMeshPart& Part) { return Part.Shape == Shape->GetParentShape(); });
+		if (Found != Mesh.Parts.end())
+		{
+			OutPart = &*Found;
+			return &Mesh;
+		}
+	}
 	// Every triangle that the collision system names belongs to a mesh of its body, as the scene made it.
-	WW_CHECKF(Found != Body.Meshes.end(), "Chrono's collision system found a triangle of no mesh of its body");
-	return &*Found;
+	WW_CHECKF(false, "Chrono's collision system found a triangle of no mesh of its body");
+	return nullptr;
 }
 
 void FChronoPhysicsScene::GatherMeshContact(const chrono::ChCollisionInfo& Info,
 	int64 OtherBody,
 	int64 MeshBodyNumber,
 	const FBody& MeshBody,
-	const FBodyMesh& Mesh)
+	const FBodyMesh& Mesh,
+	const FMeshPart& Part)
 {
-	const bool bIsMeshA = Info.modelA->GetContactable() == MeshBody.ChronoBody.get();
+	const bool bIsMeshA = Info.modelA->GetContactable() == Part.ChronoBody.get();
 	// Turned round where the mesh is A, so that every contact of the mesh is from the other body toward the mesh.
 	chrono::ChCollisionInfo Contact(Info, bIsMeshA);
 	const auto* const Triangle = static_cast<const chrono::ChCollisionShapeMeshTriangle*>(Contact.shapeB);
-	// Chrono's triangle points at its corners in the mesh's list, in the order of the triangle's indices.
-	const chrono::ChVector3d* const Corners = Mesh.Mesh->GetCoordsVertices().data();
-	const std::optional<int32> Number = Mesh.Surface.FindTriangle(static_cast<uint32>(Triangle->V1 - Corners),
-		static_cast<uint32>(Triangle->V2 - Corners),
-		static_cast<uint32>(Triangle->V3 - Corners));
+	// Chrono's triangle points at its corners in the part's list, in the order of the triangle's indices, and a part
+	// that is not the whole mesh knows which corner of the whole each of its own is.
+	const chrono::ChVector3d* const PartCorners = Part.Mesh->GetCoordsVertices().data();
+	const auto FindWholeCorner = [&Part, PartCorners](const chrono::ChVector3d* Corner)
+	{
+		const uint32 Index = static_cast<uint32>(Corner - PartCorners);
+		return Part.WholeCorners.empty() ? Index : Part.WholeCorners[Index];
+	};
+	const std::optional<int32> Number = Mesh.Surface.FindTriangle(
+		FindWholeCorner(Triangle->V1), FindWholeCorner(Triangle->V2), FindWholeCorner(Triangle->V3));
 	WW_CHECKF(Number.has_value(), "Chrono's collision system found a triangle that its mesh does not have");
 
-	// The surface is in the space of the body, whose origin is its reference frame.
+	// The surface is in the space of the body, whose origin is its reference frame, where every part of it is too.
 	const chrono::ChFrameMoving<double>& Frame = MeshBody.ChronoBody->GetFrameRefToAbs();
 	const chrono::ChVector3d Point = Frame.TransformPointParentToLocal(Contact.vpB);
 	const FVector Normal = FChronoConversions::ToLocation(Frame.TransformDirectionParentToLocal(-Contact.vN));

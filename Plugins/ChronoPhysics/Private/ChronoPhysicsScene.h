@@ -106,6 +106,14 @@ public:
 	static constexpr double TouchDistance = 1.0e-3;
 
 	/**
+	 * The most triangles of a part of a mesh of a static body: a larger mesh that is not a trigger is split into parts
+	 * of triangles that lie together, each a fixed Chrono body of its own at the body's place, because what Bullet
+	 * does for a body near a Chrono body of a mesh in every sub-step grows with all the triangles of that Chrono body
+	 * (D-126), which a part bounds. Everything outside the scene still sees one body.
+	 */
+	static constexpr int32 MeshPartTriangleCount = 4096;
+
+	/**
 	 * Returns how many contacts Chrono's solver was given in the last sub-step of the last step: what the bodies cost
 	 * it, for the tests that measure that. None before the first step.
 	 */
@@ -115,16 +123,33 @@ public:
 	const FChronoCollisionStatistics& GetCollisionStatistics() const;
 
 private:
-	/** A mesh of a body, as one triangle shape of Chrono's for each of its triangles. */
-	struct FBodyMesh
+	/**
+	 * A part of a mesh of a body, as one triangle shape of Chrono's for each of its triangles: the whole mesh, in the
+	 * body's own Chrono body, or of a large mesh of a static body some triangles that lie together, in a fixed Chrono
+	 * body of their own at the body's place (MeshPartTriangleCount).
+	 */
+	struct FMeshPart
 	{
-		/** Chrono's shape of the whole mesh, which its triangle shapes name as their parent. */
+		/** Chrono's shape of the part, which its triangle shapes name as their parent. */
 		const chrono::ChCollisionShape* Shape = nullptr;
 
-		/** Chrono's mesh, whose corners the triangle shapes point into. */
+		/** Chrono's mesh of the part, whose corners the triangle shapes point into. */
 		std::shared_ptr<chrono::ChTriangleMeshConnected> Mesh;
 
-		/** The mesh as one surface, with its triangles in the order of Chrono's. */
+		/** The index in the whole mesh of each corner of the part, or nothing where the part is the whole mesh. */
+		std::vector<uint32> WholeCorners;
+
+		/** The Chrono body that the part collides as, whose reference frame is the body's place. */
+		std::shared_ptr<chrono::ChBodyAuxRef> ChronoBody;
+	};
+
+	/** A mesh of a body that is not a trigger. */
+	struct FBodyMesh
+	{
+		/** The parts of the mesh, which are the whole mesh where it is not split. */
+		std::vector<FMeshPart> Parts;
+
+		/** The whole mesh as one surface, with its triangles in the order of the engine's. */
 		FMeshSurface Surface;
 	};
 
@@ -183,6 +208,16 @@ private:
 	/** Returns a body of the scene, which it is a fatal error not to be. */
 	const FBody& FindBody(int64 Body) const;
 
+	/**
+	 * Makes the parts of a mesh shape of a static body that has more than MeshPartTriangleCount triangles, each a fixed
+	 * Chrono body of the system, at the place of the body's own Chrono body.
+	 *
+	 * @param Shape The mesh shape, which is not a trigger.
+	 * @param ChronoBody The body's own Chrono body, placed already.
+	 * @return The mesh, as one surface, with its parts.
+	 */
+	FBodyMesh MakeSplitMesh(const FPhysicsShape& Shape, const chrono::ChBodyAuxRef& ChronoBody);
+
 	/** Returns the number of the body of a contactable of Chrono, or nothing for one that is no body of the scene. */
 	std::optional<int64> FindBodyNumber(const chrono::ChContactable* Contactable) const;
 
@@ -199,8 +234,11 @@ private:
 	/**
 	 * Returns the mesh of a body that a shape of Chrono's collision system is a triangle of, or null where it is no
 	 * triangle of a mesh.
+	 *
+	 * @param OutPart The part of the mesh that the triangle belongs to, where it is one.
 	 */
-	static const FBodyMesh* FindBodyMesh(const FBody& Body, const chrono::ChCollisionShape* Shape);
+	static const FBodyMesh* FindBodyMesh(
+		const FBody& Body, const chrono::ChCollisionShape* Shape, const FMeshPart*& OutPart);
 
 	/**
 	 * Keeps a contact of a triangle of a mesh for AddMeshContacts, with the mesh as B and its normal mended where it
@@ -211,12 +249,14 @@ private:
 	 * @param MeshBodyNumber The number of the body of the mesh.
 	 * @param MeshBody The body of the mesh, A or B of the contact.
 	 * @param Mesh The mesh, one of the meshes of its body.
+	 * @param Part The part of the mesh whose triangle the contact is of, A or B of the contact.
 	 */
 	void GatherMeshContact(const chrono::ChCollisionInfo& Info,
 		int64 OtherBody,
 		int64 MeshBodyNumber,
 		const FBody& MeshBody,
-		const FBodyMesh& Mesh);
+		const FBodyMesh& Mesh,
+		const FMeshPart& Part);
 
 	/**
 	 * Gives Chrono's contact container the contacts of meshes that the collision system found in a sub-step, once it
