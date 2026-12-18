@@ -58,21 +58,33 @@ TEST_SUITE("FMeshContactChoice")
 		CHECK(FMeshContactChoice::Choose(Contacts) == std::vector<int32>{0, 4, 12, 20, 24});
 	}
 
-	TEST_CASE("Chooses no more than eight contacts and the deepest of a group, however many there are")
+	TEST_CASE(
+		"Chooses no more than eight contacts that bear, eight that do not and the deepest of a group, however many")
 	{
 		std::vector<FMeshContact> Contacts;
-		// A ring of 100 points around the middle, and a point at the middle.
-		for (int32 Index = 0; Index < 100; ++Index)
+		// A ring of 100 points around the middle that bear, a ring of 100 points around it, 2 m across, that are a
+		// centimetre short of touching, and a point at the middle.
+		for (const double Distance : {0.0, 0.01})
 		{
-			const double Angle = 0.0628 * static_cast<double>(Index);
-			Contacts.push_back(MakeContact(std::cos(Angle), std::sin(Angle), 0.0));
+			for (int32 Index = 0; Index < 100; ++Index)
+			{
+				const double Angle = 0.0628 * static_cast<double>(Index);
+				const double Radius = Distance == 0.0 ? 1.0 : 2.0;
+				Contacts.push_back(MakeContact(Radius * std::cos(Angle), Radius * std::sin(Angle), Distance));
+			}
 		}
 		Contacts.push_back(MakeContact(0.0, 0.0, -0.002));
 
 		const std::vector<int32> Chosen = FMeshContactChoice::Choose(Contacts);
-		CHECK(Chosen.size() <= static_cast<std::size_t>(FMeshContactChoice::DirectionCount + 1));
-		CHECK(Chosen.size() >= 5);
-		CHECK(Chosen.back() == 100);
+		CHECK(Chosen.size() <= static_cast<std::size_t>(FMeshContactChoice::MostChosenOfGroup));
+		const std::size_t BearingCount = static_cast<std::size_t>(
+			std::count_if(Chosen.begin(), Chosen.end(), [](const int32 Index) { return Index < 100; }));
+		const std::size_t FarCount = Chosen.size() - BearingCount - 1;
+		CHECK(BearingCount >= 4);
+		CHECK(BearingCount <= static_cast<std::size_t>(FMeshContactChoice::DirectionCount));
+		CHECK(FarCount >= 4);
+		CHECK(FarCount <= static_cast<std::size_t>(FMeshContactChoice::DirectionCount));
+		CHECK(Chosen.back() == 200);
 	}
 
 	TEST_CASE("Leaves out the side of a surface that a body is deeper in, where its contacts push from both sides")
@@ -153,28 +165,42 @@ TEST_SUITE("FMeshContactChoice")
 		CHECK(Chosen == std::vector<int32>{0, 4, 13, 20, 24});
 	}
 
-	TEST_CASE("Chooses an outermost contact only among those within a millimetre of touching as far as the deepest")
+	TEST_CASE("Chooses the outermost contacts that bear as if those that do not were not there, and those beside them")
 	{
 		std::vector<FMeshContact> Contacts = MakeGridContacts();
 		// The corners of the grid are 2 millimetres short of touching, as contacts that Bullet finds ahead of a
 		// touch; the middle touches.
-		for (const std::size_t Corner : {0u, 4u, 20u, 24u})
+		const std::vector<std::size_t> Corners = {0, 4, 20, 24};
+		for (const std::size_t Corner : Corners)
 		{
 			Contacts[Corner].Distance = 0.002;
 		}
-
-		const std::vector<int32> Chosen = FMeshContactChoice::Choose(Contacts);
-		// The corners do not bear, and the outermost points that do, beside them, are chosen in their place, with the
-		// first that touches, which is the deepest.
-		for (const int32 Index : Chosen)
+		// The contacts that touch alone, and the index of each among all.
+		std::vector<FMeshContact> Touching;
+		std::vector<int32> TouchingIndices;
+		for (std::size_t Index = 0; Index < Contacts.size(); ++Index)
 		{
-			CAPTURE(Index);
-			CHECK(Contacts[static_cast<std::size_t>(Index)].Distance == 0.0);
-			const FVector& Point = Contacts[static_cast<std::size_t>(Index)].Point;
-			CHECK(std::max(std::abs(Point.x), std::abs(Point.z)) == 1.0);
+			if (Contacts[Index].Distance == 0.0)
+			{
+				Touching.push_back(Contacts[Index]);
+				TouchingIndices.push_back(static_cast<int32>(Index));
+			}
 		}
-		CHECK(Chosen.front() == 1);
-		CHECK(Chosen.size() >= 5);
+
+		// The corners do not bear, and the outermost points that do, beside them, are chosen as they would be without
+		// the corners, which never take their place; the corners, outermost of those that do not bear along the
+		// diagonals and the first of their rows and columns along the axes, are chosen besides.
+		std::vector<int32> Expected = {0, 4, 20, 24};
+		for (const int32 Index : FMeshContactChoice::Choose(Touching))
+		{
+			Expected.push_back(TouchingIndices[static_cast<std::size_t>(Index)]);
+		}
+		std::sort(Expected.begin(), Expected.end());
+		const std::vector<int32> Chosen = FMeshContactChoice::Choose(Contacts);
+		CHECK(Chosen == Expected);
+		// The first that touches, which is the deepest, is among those that touch, with the outermost of them.
+		CHECK(std::find(Chosen.begin(), Chosen.end(), 1) != Chosen.end());
+		CHECK(Chosen.size() >= 9);
 
 		// Within a millimetre, they bear.
 		for (const std::size_t Corner : {0u, 4u, 20u, 24u})

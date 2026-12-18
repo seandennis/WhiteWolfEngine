@@ -130,13 +130,16 @@ TEST_SUITE("FChronoPhysicsScene")
 		CHECK(CountProblems(Game.GetMessages()) == 0);
 	}
 
-	TEST_CASE("A plank 5 cm thick dropped turned from up to 10 m onto a mesh stays at finite places, resting or "
-			  "falling through")
+	TEST_CASE(
+		"A plank 5 cm thick dropped turned from up to 10 m onto a mesh of two triangles rests on it from up to 5 m, "
+		"and stays at finite places from higher")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;
 		// From 5 m it comes down at 10 m/s, 4 cm in a sub-step, and its middle may pass the surface before the solver
 		// stops it, where Bullet finds contacts on the other side of the mesh too (D-126). Given both sides, the solver
-		// was asked to push the plank up and down at once, and its place was no longer finite in 10 of these drops.
+		// was asked to push the plank up and down at once, and its place was no longer finite in 10 of these drops; its
+		// far end, which lands after its near end, is held by contacts that do not bear yet (FMeshContactChoice), and
+		// without them it passed through from 5 m. From 8 m most drops still pass through the two large triangles.
 		for (const double Height : {3.0, 5.0, 8.0, 10.0})
 		{
 			for (const float Degrees : {6.0f, 10.0f, 14.0f, 22.0f})
@@ -161,6 +164,10 @@ TEST_SUITE("FChronoPhysicsScene")
 					REQUIRE(std::isfinite(glm::length(GetLocation(*Plank))));
 				}
 				CHECK(CountProblems(Game.GetMessages()) == 0);
+				if (Height <= 5.0)
+				{
+					CheckNear(GetLocation(*Plank).y, FloorTop + 0.025, 1.0e-3);
+				}
 			}
 		}
 	}

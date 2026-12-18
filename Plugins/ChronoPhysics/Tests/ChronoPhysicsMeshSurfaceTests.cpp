@@ -239,7 +239,7 @@ TEST_SUITE("FChronoPhysicsScene")
 		CheckSlideAsOnBox(MeasureSlide(MakeBoxFloorShape(), Capsule, 0.2, Across), Grid, Capsule, 0.2, Across);
 	}
 
-	TEST_CASE("Gives the solver about eight contacts of a crate that rests on many triangles of a mesh")
+	TEST_CASE("Gives the solver no more contacts of a crate that rests on many triangles of a mesh than of one group")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;
 		FChronoPhysicsScene Scene;
@@ -249,12 +249,16 @@ TEST_SUITE("FChronoPhysicsScene")
 		Scene.AddBody(MakeBody(EBodyMotion::Dynamic, FVector(0.0, 0.5, 0.0), {MakeBoxShape(FVector3f(0.5f))}));
 		StepFrames(Scene, 60);
 		const int32 Count = Scene.GetSolverContactCount();
+		// Seventeen in Debug and Release: those that bear, and those of the rounded edges of the crate, which Bullet
+		// finds within its envelope of the triangles beside it and which do not bear.
 		INFO("The solver was given ", Count, " contacts");
 		CHECK(Count >= 4);
-		CHECK(Count <= FMeshContactChoice::DirectionCount + 1);
+		CHECK(Count <= FMeshContactChoice::MostChosenOfGroup);
 	}
 
-	TEST_CASE("Gives the solver about eight contacts of each crate where one slides over many triangles past another")
+	TEST_CASE(
+		"Gives the solver no more contacts of each crate where one slides over many triangles past another than of "
+		"one group")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;
 		FChronoPhysicsScene Scene;
@@ -275,8 +279,9 @@ TEST_SUITE("FChronoPhysicsScene")
 		}
 		INFO("The solver was given at most ", MostCount, " contacts");
 		CHECK(MostCount >= 8);
-		CHECK(MostCount <= 2 * (FMeshContactChoice::DirectionCount + 1));
+		CHECK(MostCount <= 2 * FMeshContactChoice::MostChosenOfGroup);
 	}
+
 	TEST_CASE("Rests a plank 5 cm thick that is dropped flat from 20 cm onto a mesh of two triangles")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;
@@ -287,6 +292,33 @@ TEST_SUITE("FChronoPhysicsScene")
 			MakeBody(EBodyMotion::Dynamic, FVector(0.3, 0.225, -0.2), {MakeBoxShape(FVector3f(1.0f, 0.025f, 0.25f))}));
 		StepFrames(Scene, 120);
 		CheckNear(Scene.GetBodyState(Plank).Location, FVector(0.3, 0.025, -0.2), 1.0e-3);
+	}
+
+	TEST_CASE("Rests a plank 5 cm thick that is dropped turned from 3 to 10 m onto a mesh of triangles of half a metre")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		// Of 3,200 triangles, 20 metres wide, with the friction of a collider's default.
+		FPhysicsShape Grid = MakeGridShape(10.0f, 0.5f, 0.0f, EMeshCorners::Shared);
+		Grid.Friction = 0.5f;
+		for (const double Height : {3.0, 5.0, 8.0, 10.0})
+		{
+			for (const float Degrees : {6.0f, 10.0f, 14.0f, 22.0f})
+			{
+				CAPTURE(Height);
+				CAPTURE(Degrees);
+				FChronoPhysicsScene Scene;
+				Scene.AddBody(MakeBody(EBodyMotion::Static, FVector(0.0), {Grid}));
+				FPhysicsBodyDescription Description = MakeBody(
+					EBodyMotion::Dynamic, FVector(0.0, Height, 0.0), {MakeBoxShape(FVector3f(1.0f, 0.025f, 0.25f))});
+				Description.Rotation = Turn(Degrees, FVector3f(0.6f, 0.0f, 0.8f));
+				const int64 Plank = Scene.AddBody(Description);
+				// From 10 m it comes down at 14 m/s, 6 cm in a sub-step, more than its half thickness: its far end,
+				// which lands after its near end, is held by contacts that do not bear yet (FMeshContactChoice). It
+				// rests within a micrometre in Debug and Release, also with the scene 3 m along X.
+				StepFrames(Scene, static_cast<int32>(std::lround(60.0 * std::sqrt(2.0 * Height / 9.81))) + 120);
+				CheckNear(Scene.GetBodyState(Plank).Location.y, 0.025, 1.0e-3);
+			}
+		}
 	}
 
 	TEST_CASE("Keeps crates at rest on a mesh of many triangles where their edges and corners lie on its edges")

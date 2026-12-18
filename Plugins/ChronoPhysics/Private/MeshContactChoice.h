@@ -13,11 +13,16 @@
  * Bullet finds the contacts of each triangle on its own, up to four of a box on each, so a crate on a mesh of small
  * triangles would give the solver dozens. The contacts of a body with one mesh are put into groups by their normals,
  * each with the normals within GroupCosine of the first normal of the group, and of each group are chosen the deepest
- * and, of the contacts that bear, the outermost in each of DirectionCount directions square to the group's normal. A
- * contact bears where it is no further apart than TouchDistance, or than that beyond the deepest of its group: one
- * that is further apart holds nothing up yet, and an outermost contact of that kind, as Bullet finds at the rounded
- * edge of a box that lies over the edge of a triangle, would take the place of a corner on which the body rests. The
- * directions are fixed by the normal alone, so that the same contacts are chosen in one step and the next.
+ * and, in each of DirectionCount directions square to the group's normal, the outermost of the contacts that bear and
+ * the outermost of those that do not bear yet. A contact bears where it is no further apart than TouchDistance, or
+ * than that beyond the deepest of its group. One that is further apart holds nothing up yet, and is never chosen in the
+ * place of one that bears: an outermost contact of that kind, as Bullet finds at the rounded edge of a box that lies
+ * over the edge of a triangle, would take the place of a corner on which the body rests, and the box would rock. It is
+ * chosen beside it, because Bullet finds contacts up to its envelope apart before shapes touch, and the solver holds a
+ * contact that is a distance apart to an approach of no more than that distance within the sub-step: the far end of a
+ * thin body that lands at a slant, after its near end has, is stopped by such a contact, and without one it would
+ * have none until it was in the mesh, past its middle and on the wrong side. The directions are fixed by the normal
+ * alone, so that the same contacts are chosen in one step and the next.
  *
  * Two groups whose normals are opposite, within GroupCosine, and whose deepest contacts lie on surfaces no more than
  * TouchDistance apart push the body from the two sides of one surface, as Bullet finds where a thin body has sunk past
@@ -29,8 +34,14 @@
 class CHRONOPHYSICS_API FMeshContactChoice
 {
 public:
-	/** In how many directions, evenly round the normal of a group, its outermost contact is chosen. */
+	/** In how many directions, evenly round the normal of a group, its outermost contacts are chosen. */
 	static constexpr int32 DirectionCount = 8;
+
+	/**
+	 * How many contacts of a group are chosen at most: the deepest, and in each direction the outermost that bears and
+	 * the outermost that does not bear yet.
+	 */
+	static constexpr int32 MostChosenOfGroup = 2 * DirectionCount + 1;
 
 	/** How near to the first normal of a group a normal is to join it, as a cosine: that of 5 degrees. */
 	static constexpr double GroupCosine = 0.99619469809174553;
@@ -43,7 +54,7 @@ public:
 	static constexpr double TouchDistance = 1.0e-3;
 
 	/**
-	 * Returns which of the contacts of a body with a mesh to keep: at most DirectionCount + 1 of each group, and the
+	 * Returns which of the contacts of a body with a mesh to keep: at most MostChosenOfGroup of each group, and the
 	 * deepest of each, so that where the two touch or overlap a contact that does is kept, but none of a group that
 	 * pushes from the other side of a surface that the body is less deep in. Of contacts that are as far out or as
 	 * deep, the first counts, and of two sides that the body is as deep in, the side of the group found first.

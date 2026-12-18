@@ -110,20 +110,27 @@ std::vector<int32> FMeshContactChoice::Choose(const std::vector<FMeshContact>& C
 		{
 			const double Angle = 2.0 * std::numbers::pi * static_cast<double>(DirectionIndex) / DirectionCount;
 			const FVector Direction = Axes[0] * std::cos(Angle) + Axes[1] * std::sin(Angle);
-			std::size_t Outermost = Deepest;
-			bool bHasOutermost = false;
+			// The outermost of the contacts that bear and, beside it, never in its place, the outermost of those that
+			// do not bear yet: the far end of a body that lands at a slant, which the solver holds to an approach of
+			// no more than its distance within the sub-step, and which would otherwise have no contact until it is in.
+			std::array<std::size_t, 2> Outermosts = {Deepest, Deepest};
+			std::array<bool, 2> bHasOutermosts = {false, false};
 			for (const std::size_t Member : Members)
 			{
-				const bool bBears = Contacts[Member].Distance <= BearingDistance;
+				const std::size_t Kind = Contacts[Member].Distance <= BearingDistance ? 0 : 1;
 				const bool bIsFurtherOut =
-					glm::dot(Contacts[Member].Point, Direction) > glm::dot(Contacts[Outermost].Point, Direction);
-				if (bBears && (!bHasOutermost || bIsFurtherOut))
+					glm::dot(Contacts[Member].Point, Direction) > glm::dot(Contacts[Outermosts[Kind]].Point, Direction);
+				if (!bHasOutermosts[Kind] || bIsFurtherOut)
 				{
-					Outermost = Member;
-					bHasOutermost = true;
+					Outermosts[Kind] = Member;
+					bHasOutermosts[Kind] = true;
 				}
 			}
-			bIsChosen[Outermost] = true;
+			bIsChosen[Outermosts[0]] = true;
+			if (bHasOutermosts[1])
+			{
+				bIsChosen[Outermosts[1]] = true;
+			}
 		}
 	}
 
