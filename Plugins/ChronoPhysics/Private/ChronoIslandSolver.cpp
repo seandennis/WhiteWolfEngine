@@ -93,7 +93,7 @@ void FChronoIslandSolver::GatherIslands(chrono::ChSystemDescriptor& Descriptor)
 			continue;
 		}
 		JacobianColumns.Columns.clear();
-		Constraint->PasteJacobianInto(JacobianColumns, 0, 0);
+		Constraint->PasteJacobianInto(JacobianColumns.GetMatrix(), 0, 0);
 		std::size_t FirstVariable = None;
 		for (const int Column : JacobianColumns.Columns)
 		{
@@ -157,6 +157,11 @@ void FChronoIslandSolver::GatherIslands(chrono::ChSystemDescriptor& Descriptor)
 		IslandConstraints[NextOfIsland[IslandOfVariable[FirstVariableOfConstraint[Index]]]++] =
 			ActiveConstraints[Index];
 	}
+}
+
+chrono::ChSparseMatrix& FChronoIslandSolver::FJacobianColumns::GetMatrix()
+{
+	return *this;
 }
 
 void FChronoIslandSolver::FJacobianColumns::SetElement(

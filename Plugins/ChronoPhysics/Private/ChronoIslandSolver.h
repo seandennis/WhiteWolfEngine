@@ -62,8 +62,13 @@ private:
 	 * where it acts on the variables of the system. Every constraint of Chrono puts its numbers in through SetElement,
 	 * which Chrono made virtual for such rows (its ChSparsityPatternLearner is one), where putting them into a sparse
 	 * matrix of Eigen cost the islands as much as Chrono's solver took for crates resting apart.
+	 *
+	 * It is a sparse matrix privately, and gives itself out as one (GetMatrix): Chrono's SetElement makes Eigen's
+	 * sparse matrix a class with virtual functions whose destructor is not virtual, and GCC warns of every class that
+	 * has such a class as a public base (-Wnon-virtual-dtor), as a row could then be destroyed through it, which no
+	 * row is.
 	 */
-	class FJacobianColumns final : public chrono::ChSparseMatrix
+	class FJacobianColumns final : private chrono::ChSparseMatrix
 	{
 	public:
 		FJacobianColumns() = default;
@@ -72,6 +77,9 @@ private:
 
 		/** Virtual, as a class with virtual functions has it, where Eigen's sparse matrix has none. */
 		virtual ~FJacobianColumns() = default;
+
+		/** Returns the row as the sparse matrix that a constraint puts its numbers into. */
+		chrono::ChSparseMatrix& GetMatrix();
 
 		/** Keeps the column that a constraint puts a number into, of the one row that it is given. */
 		void SetElement(int Row, int Column, double Value, bool bOverwrite) override;
