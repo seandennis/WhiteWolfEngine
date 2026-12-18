@@ -17,7 +17,8 @@
  *
  * Bullet finds the contacts of each triangle as if it were alone, so a box that slides across a flat mesh meets the
  * edge of the next triangle with a normal that leans along the way it goes, and catches on it. FChronoPhysicsScene
- * gives such a contact the triangle's own normal (MendNormal), which is what the surface pushes along there.
+ * gives such a contact the triangle's own normal (MendNormal), which is what the surface pushes along there, and holds
+ * the normal of a contact at a ridge, which leans as much, between the normals of the two triangles there.
  *
  * Corners are one corner where they are at the same place to the last bit, whatever their numbers: the engine's meshes
  * have a corner once for each of its normals and texture coordinates, which a model splits along its seams and the
@@ -89,13 +90,18 @@ public:
 
 	/**
 	 * Returns the normal that a contact of a triangle pushes along: the triangle's normal on the side of the contact
-	 * where the contact is at an inner edge or corner for that side, and the contact's own normal otherwise, at a face
-	 * or at an outer edge or corner. A fatal error where there is no such triangle.
+	 * where the contact is at an inner edge or corner for that side; at an edge that exactly one other triangle shares
+	 * and where the surface bends away from that side by more than FlatAngle, as at a ridge, the contact's normal held
+	 * between the normals of the two triangles on that side, turned about the edge from this triangle's by no more than
+	 * the bend: this triangle's where it leans back over the edge, the other's where it is turned further; and the
+	 * contact's own normal otherwise, at a face or at an outer edge or corner. A fatal error where there is no such
+	 * triangle.
 	 *
 	 * The side of the contact is the one that its normal points to. A normal that lies in the triangle's plane, within
 	 * FlatAngle, is of a contact beside the edge or corner, as of a box that is pushed against a step and touches the
 	 * edge of the step's top from the side: where that edge or corner is outer for the other side, the contact keeps
-	 * its normal, which the surface has there. A normal of no side at all, square to the triangle's, is kept too.
+	 * its normal, which the surface has there, and so does one at a ridge. A normal of no side at all, square to the
+	 * triangle's, is kept too.
 	 *
 	 * @param Triangle The triangle.
 	 * @param Point Where the contact touches the triangle, in the space of the body: at an edge where it is no further
@@ -123,6 +129,13 @@ private:
 
 		/** For each edge, whether it is inner for the front and for the back. */
 		std::array<std::array<bool, 2>, 3> InnerEdges = {};
+
+		/**
+		 * For each edge and for the front and the back, the angle in radians by which the surface bends away from that
+		 * side there, beyond FlatAngle, where exactly one other triangle shares the edge; zero where it does not bend
+		 * away from that side or the edge is not shared so.
+		 */
+		std::array<std::array<double, 2>, 3> RidgeAngles = {};
 
 		/** For each corner, whether it is inner for the front and for the back. */
 		std::array<std::array<bool, 2>, 3> InnerCorners = {};

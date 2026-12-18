@@ -12,6 +12,7 @@
 #include <doctest/doctest.h>
 #include <glm/geometric.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <glm/trigonometric.hpp>
 
 #include <algorithm>
 #include <array>
@@ -369,6 +370,70 @@ TEST_SUITE("FChronoPhysicsScene")
 			const FPhysicsBodyState State = Scene.GetBodyState(Crate);
 			CHECK(State.Location.x <= StepX - HalfSize + 0.005);
 			CheckNear(State.Location.y, HalfSize, 0.001);
+		}
+	}
+
+	TEST_CASE("Slides a crate without friction over the ridges of a mesh that bends away at each edge as fast as the "
+			  "height that it lost says")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		for (const float Bend : {1.5f, 3.0f})
+		{
+			// A flat run of 4 metres, then strips of a metre, each bending away from the one before by Bend, to 30
+			// degrees, 6 metres wide and without friction.
+			FPhysicsShape Arc;
+			Arc.Kind = EPhysicsShapeKind::Mesh;
+			Arc.Friction = 0.0f;
+			std::vector<FVector3f> Profile = {FVector3f(-4.0f, 0.0f, 0.0f), FVector3f(0.0f)};
+			const int32 StripCount = static_cast<int32>(std::lround(30.0f / Bend));
+			for (int32 Strip = 1; Strip <= StripCount; ++Strip)
+			{
+				const float Angle = glm::radians(Bend * static_cast<float>(Strip));
+				Profile.push_back(Profile.back() + FVector3f(std::cos(Angle), -std::sin(Angle), 0.0f));
+			}
+			for (std::size_t Index = 0; Index + 1 < Profile.size(); ++Index)
+			{
+				const FVector3f Across(0.0f, 0.0f, 3.0f);
+				AddQuad(Arc,
+					{Profile[Index] - Across,
+						Profile[Index] + Across,
+						Profile[Index + 1] + Across,
+						Profile[Index + 1] - Across},
+					EMeshCorners::Shared);
+			}
+			for (const float HalfSize : {0.1f, 0.4f})
+			{
+				CAPTURE(Bend);
+				CAPTURE(HalfSize);
+				FChronoPhysicsScene Scene;
+				Scene.AddBody(MakeBody(EBodyMotion::Static, FVector(0.0), {Arc}));
+				FPhysicsShape Box = MakeBoxShape(FVector3f(HalfSize));
+				Box.Friction = 0.0f;
+				const int64 Crate = Scene.AddBody(MakeBody(EBodyMotion::Dynamic, FVector(-3.0, HalfSize, 0.0), {Box}));
+				StepFrames(Scene, 30);
+				Scene.SetLinearVelocity(Crate, FVector3f(1.0f, 0.0f, 0.0f));
+				StepFrames(Scene, 1);
+				const double StartHeight = Scene.GetBodyState(Crate).Location.y;
+				// Until its middle is half a metre from the end of the arc, where it is on the last strip.
+				int32 Frame = 0;
+				while (
+					Scene.GetBodyState(Crate).Location.x < static_cast<double>(Profile.back().x) - 0.5 && Frame < 600)
+				{
+					StepFrames(Scene, 1);
+					++Frame;
+				}
+				// Bullet's normals at the ridges, which lean past the next strip's, took a quarter of the crate of 0.2
+				// metres' speed at 1.5 degrees and a third at 3; held between the normals of the two strips, it loses
+				// 0.5 and 0.9 percent, and the crate of 0.8 metres 1.1 and 2.0, in Debug and Release, by turning onto
+				// each strip.
+				const FPhysicsBodyState State = Scene.GetBodyState(Crate);
+				const double Expected = std::sqrt(1.0 + 2.0 * 9.81 * (StartHeight - State.Location.y));
+				const double Speed = glm::length(glm::dvec3(State.LinearVelocity));
+				INFO("It went ", Speed, " m/s where its height says ", Expected);
+				CHECK(Frame < 600);
+				CHECK(Speed >= 0.95 * Expected);
+				CHECK(Speed <= 1.01 * Expected);
+			}
 		}
 	}
 }

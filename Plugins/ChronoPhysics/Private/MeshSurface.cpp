@@ -166,10 +166,15 @@ FVector FMeshSurface::MendNormal(int32 Triangle, const FVector& Point, const FVe
 
 	// Whether the feature that the point is at is inner for each side, the front first.
 	std::array<bool, 2> bIsInner = {false, false};
+	// The angle by which the surface bends away from the contact's side at the edge that the point is at, if any.
+	double RidgeAngle = 0.0;
+	FVector Outward(0.0);
 	if (EdgeCount == 1)
 	{
 		const std::size_t Edge = static_cast<std::size_t>(std::ranges::find(bIsAtEdge, true) - bIsAtEdge.begin());
 		bIsInner = Touched.InnerEdges[Edge];
+		RidgeAngle = Touched.RidgeAngles[Edge][Side];
+		Outward = -Touched.Inward[Edge];
 	}
 	else if (EdgeCount == 2)
 	{
@@ -195,7 +200,27 @@ FVector FMeshSurface::MendNormal(int32 Triangle, const FVector& Point, const FVe
 	// Beside an edge or a corner that is outer for the other side, as beside the edge of a step, the contact is of
 	// that side as much as of this one, where its normal is one that the surface has.
 	const bool bIsOfOuterSide = bIsInPlane && !bIsInner[OtherSide];
-	return bIsInner[Side] && !bIsOfOuterSide ? Touched.Normal * SideSign : Normal;
+	const FVector SideNormal = Touched.Normal * SideSign;
+	if (bIsInner[Side] && !bIsOfOuterSide)
+	{
+		return SideNormal;
+	}
+	// At an edge where the surface bends away, as at a ridge, the surface pushes along the normal of one of the two
+	// triangles or one between them, turned about the edge from this triangle's by no more than the bend: Bullet's may
+	// lean back over the edge, which slows what slides across it, or beyond the other triangle's.
+	if (RidgeAngle > 0.0 && !bIsInPlane)
+	{
+		const double Turned = std::atan2(glm::dot(Normal, Outward), glm::dot(Normal, SideNormal));
+		if (Turned < 0.0)
+		{
+			return SideNormal;
+		}
+		if (Turned > RidgeAngle)
+		{
+			return SideNormal * std::cos(RidgeAngle) + Outward * std::sin(RidgeAngle);
+		}
+	}
+	return Normal;
 }
 
 const FMeshSurface::FTriangle& FMeshSurface::FindByNumber(int32 Triangle) const
@@ -250,6 +275,9 @@ void FMeshSurface::FindInnerFeatures()
 			const double Bend = std::atan2(glm::dot(Onward, Triangle.Normal), -glm::dot(Onward, Triangle.Inward[Edge]));
 			Triangle.InnerEdges[Edge][FrontIndex] = IsInnerBend(Bend, 1.0);
 			Triangle.InnerEdges[Edge][BackIndex] = IsInnerBend(Bend, -1.0);
+			// Away from the front where the surface goes on toward the back, and the other way round.
+			Triangle.RidgeAngles[Edge][FrontIndex] = -Bend > FlatAngle ? -Bend : 0.0;
+			Triangle.RidgeAngles[Edge][BackIndex] = Bend > FlatAngle ? Bend : 0.0;
 		}
 	}
 

@@ -8,6 +8,7 @@
 
 #include <doctest/doctest.h>
 #include <glm/geometric.hpp>
+#include <glm/trigonometric.hpp>
 
 #include <cmath>
 #include <cstddef>
@@ -249,6 +250,40 @@ TEST_SUITE("FMeshSurface")
 		CHECK(Ridge.MendNormal(0, AtEdge, TowardFront) == TowardFront);
 		// Further toward the back, the contact is of the back, where the edge is inner.
 		CheckNear(Ridge.MendNormal(0, AtEdge, MakeNormal(0.6, -0.8, -0.6)), FVector(0.0, -1.0, 0.0), 1.0e-12);
+	}
+
+	TEST_CASE("Holds the normal of a contact at a ridge between the normals of its two triangles")
+	{
+		// The triangle 1 goes down from the diagonal by 10 degrees, seen from the front of the triangle 0.
+		const double Bend = glm::radians(10.0);
+		const FMeshSurface Ridge = MakeFold(-std::sqrt(0.5) * std::tan(Bend));
+		// Square to the diagonal, away from the triangle 0 and toward the triangle 1.
+		const FVector Outward = MakeNormal(1.0, 0.0, -1.0);
+		const FVector Up(0.0, 1.0, 0.0);
+		const FVector OtherNormal = Up * std::cos(Bend) + Outward * std::sin(Bend);
+		CheckNear(Ridge.GetNormal(1), OtherNormal, 1.0e-12);
+		const auto TurnedOutward = [&](double Degrees)
+		{
+			return Up * std::cos(glm::radians(Degrees)) + Outward * std::sin(glm::radians(Degrees));
+		};
+		const FVector AtEdge(0.5, 0.0, 0.507);
+
+		// Leaning back over the edge, as Bullet's normal may, it is the triangle's own.
+		CheckNear(Ridge.MendNormal(0, AtEdge, TurnedOutward(-20.0)), Up, 1.0e-12);
+		// Between the two, it is kept.
+		const FVector Between = TurnedOutward(5.0);
+		CHECK(Ridge.MendNormal(0, AtEdge, Between) == Between);
+		// Turned further than the bend, it is the other triangle's.
+		CheckNear(Ridge.MendNormal(0, AtEdge, TurnedOutward(30.0)), OtherNormal, 1.0e-12);
+		// From the triangle 1, whose edge it is too, a normal turned past the triangle 0's is the triangle 0's.
+		CheckNear(Ridge.MendNormal(1, FVector(0.505, 0.0, 0.495), TurnedOutward(-5.0)), Up, 1.0e-12);
+		CheckNear(Ridge.MendNormal(1, FVector(0.505, 0.0, 0.495), TurnedOutward(40.0)), OtherNormal, 1.0e-12);
+		// Of the back, where the edge is hollow, it is the back's normal, as before.
+		CheckNear(Ridge.MendNormal(0, AtEdge, -TurnedOutward(-20.0)), -Up, 1.0e-12);
+
+		// A bend of less than FlatAngle is flat, where a contact is given the triangle's normal.
+		const FMeshSurface Slight = MakeFold(-std::sqrt(0.5) * std::tan(0.9 * FMeshSurface::FlatAngle));
+		CheckNear(Slight.MendNormal(0, AtEdge, TurnedOutward(5.0)), Up, 1.0e-12);
 	}
 
 	TEST_CASE("Gives a contact at an inner corner the triangle's normal")
