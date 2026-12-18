@@ -295,29 +295,40 @@ TEST_SUITE("FChronoPhysicsScene")
 		CheckNear(Scene.GetBodyState(Plank).Location, FVector(0.3, 0.025, -0.2), 1.0e-3);
 	}
 
-	TEST_CASE("Rests a plank 5 cm thick that is dropped turned from 3 to 10 m onto a mesh of triangles of half a metre")
+	TEST_CASE(
+		"Rests a plank 5 cm thick that is dropped turned from 3 to 10 m onto a mesh of triangles of half a metre, "
+		"wherever it lands")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;
 		// Of 3,200 triangles, 20 metres wide, with the friction of a collider's default.
 		FPhysicsShape Grid = MakeGridShape(10.0f, 0.5f, 0.0f, EMeshCorners::Shared);
 		Grid.Friction = 0.5f;
-		for (const double Height : {3.0, 5.0, 8.0, 10.0})
+		// The places of the drops onto two large triangles in ChronoPhysicsShapesTests.cpp, of which it passes through
+		// at three from 3 m.
+		for (const FVector Place :
+			{FVector(0.0), FVector(0.3, 0.0, 0.2), FVector(1.1, 0.0, -0.7), FVector(-2.5, 0.0, 4.0)})
 		{
-			for (const float Degrees : {6.0f, 10.0f, 14.0f, 22.0f})
+			for (const double Height : {3.0, 5.0, 8.0, 10.0})
 			{
-				CAPTURE(Height);
-				CAPTURE(Degrees);
-				FChronoPhysicsScene Scene;
-				Scene.AddBody(MakeBody(EBodyMotion::Static, FVector(0.0), {Grid}));
-				FPhysicsBodyDescription Description = MakeBody(
-					EBodyMotion::Dynamic, FVector(0.0, Height, 0.0), {MakeBoxShape(FVector3f(1.0f, 0.025f, 0.25f))});
-				Description.Rotation = Turn(Degrees, FVector3f(0.6f, 0.0f, 0.8f));
-				const int64 Plank = Scene.AddBody(Description);
-				// From 10 m it comes down at 14 m/s, 6 cm in a sub-step, more than its half thickness: its far end,
-				// which lands after its near end, is held by contacts that do not bear yet (FMeshContactChoice). It
-				// rests within a micrometre in Debug and Release, also with the scene 3 m along X.
-				StepFrames(Scene, static_cast<int32>(std::lround(60.0 * std::sqrt(2.0 * Height / 9.81))) + 120);
-				CheckNear(Scene.GetBodyState(Plank).Location.y, 0.025, 1.0e-3);
+				for (const float Degrees : {6.0f, 10.0f, 14.0f, 22.0f})
+				{
+					CAPTURE(Place.x);
+					CAPTURE(Place.z);
+					CAPTURE(Height);
+					CAPTURE(Degrees);
+					FChronoPhysicsScene Scene;
+					Scene.AddBody(MakeBody(EBodyMotion::Static, FVector(0.0), {Grid}));
+					FPhysicsBodyDescription Description = MakeBody(EBodyMotion::Dynamic,
+						Place + FVector(0.0, Height, 0.0),
+						{MakeBoxShape(FVector3f(1.0f, 0.025f, 0.25f))});
+					Description.Rotation = Turn(Degrees, FVector3f(0.6f, 0.0f, 0.8f));
+					const int64 Plank = Scene.AddBody(Description);
+					// From 10 m it comes down at 14 m/s, 6 cm in a sub-step, more than its half thickness: its far end,
+					// which lands after its near end, is held by contacts that do not bear yet (FMeshContactChoice). It
+					// rests within a micrometre in Debug and Release, also with the scene 3.7 m along X.
+					StepFrames(Scene, static_cast<int32>(std::lround(60.0 * std::sqrt(2.0 * Height / 9.81))) + 120);
+					CheckNear(Scene.GetBodyState(Plank).Location.y, 0.025, 1.0e-3);
+				}
 			}
 		}
 	}

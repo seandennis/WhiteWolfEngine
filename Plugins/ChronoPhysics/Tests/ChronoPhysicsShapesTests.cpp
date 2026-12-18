@@ -130,43 +130,55 @@ TEST_SUITE("FChronoPhysicsScene")
 		CHECK(CountProblems(Game.GetMessages()) == 0);
 	}
 
-	TEST_CASE(
-		"A plank 5 cm thick dropped turned from up to 10 m onto a mesh of two triangles rests on it from up to 5 m, "
-		"and stays at finite places from higher")
+	TEST_CASE("A plank 5 cm thick dropped turned onto a mesh of two triangles rests on it from 1 m wherever it lands "
+			  "and from "
+			  "up to 5 m at the middle of the plane, and stays at finite places from up to 10 m")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;
-		// From 5 m it comes down at 10 m/s, 4 cm in a sub-step, and its middle may pass the surface before the solver
-		// stops it, where Bullet finds contacts on the other side of the mesh too (D-126). Given both sides, the solver
-		// was asked to push the plank up and down at once, and its place was no longer finite in 10 of these drops; its
-		// far end, which lands after its near end, is held by contacts that do not bear yet (FMeshContactChoice), and
-		// without them it passed through from 5 m. From 8 m most drops still pass through the two large triangles.
-		for (const double Height : {3.0, 5.0, 8.0, 10.0})
+		// From 2 m it comes down at 6 m/s, 2.6 cm in a sub-step, about its half thickness, and its middle may pass the
+		// surface before the solver stops it, where Bullet finds contacts on the other side of the mesh too (D-126).
+		// Given both sides, the solver was asked to push the plank up and down at once, and its place was no longer
+		// finite in 10 of these drops. Of the four places, on the commit that made this test, it passed through from 3
+		// m at three and from 5 m at three, and from 2 m at one (through the editor's commands); only from 1 m does it
+		// rest wherever it lands. At the middle of the plane, on its diagonal, its far end, which lands after its near
+		// end, is held by contacts that do not bear yet (FMeshContactChoice), and it rests from up to 5 m; without them
+		// it passed through from 5 m there, and from 1 m it rests either way.
+		const std::pair<double, double> Middle = {0.0, 0.0};
+		const std::pair<double, double> Places[] = {Middle, {0.3, 0.2}, {1.1, -0.7}, {-2.5, 4.0}};
+		for (const std::pair<double, double>& Place : Places)
 		{
-			for (const float Degrees : {6.0f, 10.0f, 14.0f, 22.0f})
+			for (const double Height : {1.0, 3.0, 5.0, 8.0, 10.0})
 			{
-				CAPTURE(Height);
-				CAPTURE(Degrees);
-				const FChronoGame Game;
-				WRigidBodyComponent* const Floor = Game.AddBody(FVector(0.0, FloorTop, 0.0), EBodyMotion::Static);
-				SetScale(*Floor, FVector3f(60.0f, 1.0f, 60.0f));
-				FChronoGame::AddMesh(*Floor, LoadPlane());
-				const WRigidBodyComponent* const Plank = Game.AddBody(FVector(0.0, FloorTop + Height, 0.0),
-					EBodyMotion::Dynamic,
-					1.0f,
-					Turn(Degrees, FVector3f(0.6f, 0.0f, 0.8f)));
-				FChronoGame::AddBox(*Plank, FVector3f(1.0f, 0.025f, 0.25f));
+				for (const float Degrees : {6.0f, 10.0f, 14.0f, 22.0f})
+				{
+					CAPTURE(Place.first);
+					CAPTURE(Place.second);
+					CAPTURE(Height);
+					CAPTURE(Degrees);
+					const FChronoGame Game;
+					WRigidBodyComponent* const Floor = Game.AddBody(FVector(0.0, FloorTop, 0.0), EBodyMotion::Static);
+					SetScale(*Floor, FVector3f(60.0f, 1.0f, 60.0f));
+					FChronoGame::AddMesh(*Floor, LoadPlane());
+					const WRigidBodyComponent* const Plank =
+						Game.AddBody(FVector(Place.first, FloorTop + Height, Place.second),
+							EBodyMotion::Dynamic,
+							1.0f,
+							Turn(Degrees, FVector3f(0.6f, 0.0f, 0.8f)));
+					FChronoGame::AddBox(*Plank, FVector3f(1.0f, 0.025f, 0.25f));
 
-				Game.BeginPlay();
-				for (int32 Frame = 0; Frame < 240; ++Frame)
-				{
-					Game.StepFrames(1);
-					CAPTURE(Frame);
-					REQUIRE(std::isfinite(glm::length(GetLocation(*Plank))));
-				}
-				CHECK(CountProblems(Game.GetMessages()) == 0);
-				if (Height <= 5.0)
-				{
-					CheckNear(GetLocation(*Plank).y, FloorTop + 0.025, 1.0e-3);
+					Game.BeginPlay();
+					for (int32 Frame = 0; Frame < 240; ++Frame)
+					{
+						Game.StepFrames(1);
+						CAPTURE(Frame);
+						REQUIRE(std::isfinite(glm::length(GetLocation(*Plank))));
+					}
+					CHECK(CountProblems(Game.GetMessages()) == 0);
+					const bool bShouldRest = Height <= 1.0 || (Place == Middle && Height <= 5.0);
+					if (bShouldRest)
+					{
+						CheckNear(GetLocation(*Plank).y, FloorTop + 0.025, 1.0e-3);
+					}
 				}
 			}
 		}
