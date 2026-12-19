@@ -413,6 +413,46 @@ TEST_SUITE("FChronoPhysicsScene")
 		}
 	}
 
+	TEST_CASE("Rests a crate in a valley of a mesh on the rounded edges of its box, where Bullet's box rests")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		// Two slopes of 30 degrees that meet along Z at x = 0, each of two triangles that face up.
+		const float Rise = 2.0f * std::tan(glm::radians(30.0f));
+		FPhysicsShape Valley;
+		Valley.Kind = EPhysicsShapeKind::Mesh;
+		Valley.Friction = 0.5f;
+		AddQuad(Valley,
+			{FVector3f(-2.0f, Rise, -1.0f),
+				FVector3f(-2.0f, Rise, 1.0f),
+				FVector3f(0.0f, 0.0f, 1.0f),
+				FVector3f(0.0f, 0.0f, -1.0f)},
+			EMeshCorners::Shared);
+		AddQuad(Valley,
+			{FVector3f(0.0f, 0.0f, -1.0f),
+				FVector3f(0.0f, 0.0f, 1.0f),
+				FVector3f(2.0f, Rise, 1.0f),
+				FVector3f(2.0f, Rise, -1.0f)},
+			EMeshCorners::Shared);
+		FChronoPhysicsScene Scene;
+		Scene.AddBody(MakeBody(EBodyMotion::Static, FVector(0.0), {Valley}));
+		// A level crate of a metre rests on its two bottom edges, which Bullet rounds by the body's margin of a
+		// centimetre: its middle is then the core's half size of 0.49 m and (0.01 + 0.49 sin 30) / cos 30 above the
+		// line, 0.78445 m, where its sharp corners would hold it at 0.5 + 0.5 tan 30, 0.78868 m.
+		const double Half = 0.5;
+		const double Margin = 0.01;
+		const double Core = Half - Margin;
+		const double Sine = std::sin(glm::radians(30.0));
+		const double Cosine = std::cos(glm::radians(30.0));
+		const double Resting = Core + (Margin + Core * Sine) / Cosine;
+		const int64 Crate = Scene.AddBody(MakeBody(EBodyMotion::Dynamic,
+			FVector(0.0, Half + Half * Sine / Cosine + 0.01, 0.0),
+			{MakeBoxShape(FVector3f(0.5f))}));
+		StepFrames(Scene, 120);
+		// Within 0.4 micrometres in Debug and Release, also without the corners that the scene adds, and 4.2 mm higher
+		// with sharp corners in their place.
+		CheckNear(Scene.GetBodyState(Crate).Location, FVector(0.0, Resting, 0.0), 1.0e-3);
+	}
+
 	TEST_CASE("Keeps crates at rest on a mesh of many triangles where their edges and corners lie on its edges")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;
