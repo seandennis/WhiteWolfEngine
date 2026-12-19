@@ -1142,7 +1142,8 @@ void FChronoPhysicsScene::GatherMeshContact(const chrono::ChCollisionInfo& Info,
 	const bool bIsMeshA = Info.modelA->GetContactable() == Part.ChronoBody.get();
 	// Turned round where the mesh is A, so that every contact of the mesh is from the other body toward the mesh.
 	chrono::ChCollisionInfo Contact(Info, bIsMeshA);
-	const auto* const Triangle = static_cast<const chrono::ChCollisionShapeMeshTriangle*>(Contact.shapeB);
+	const chrono::ChCollisionShapeMeshTriangle* const Triangle =
+		static_cast<const chrono::ChCollisionShapeMeshTriangle*>(Contact.shapeB);
 	// Chrono's triangle points at its corners in the part's list, in the order of the triangle's indices, and a part
 	// that is not the whole mesh knows which corner of the whole each of its own is.
 	const chrono::ChVector3d* const PartCorners = Part.Mesh->GetCoordsVertices().data();
@@ -1234,7 +1235,8 @@ void FChronoPhysicsScene::GatherBoxCorners(const chrono::ChCollisionInfo& Contac
 {
 	const chrono::ChFrame<double> BoxFrame =
 		Contact.modelA->GetContactable()->GetCollisionModelFrame().TransformLocalToParent(Instance.frame);
-	const auto* const Triangle = static_cast<const chrono::ChCollisionShapeMeshTriangle*>(Contact.shapeB);
+	const chrono::ChCollisionShapeMeshTriangle* const Triangle =
+		static_cast<const chrono::ChCollisionShapeMeshTriangle*>(Contact.shapeB);
 	const chrono::ChFrameMoving<double>& PartFrame = Part.ChronoBody->GetFrameRefToAbs();
 	const std::array<chrono::ChVector3d, 3> Corners = {PartFrame.TransformPointLocalToParent(*Triangle->V1),
 		PartFrame.TransformPointLocalToParent(*Triangle->V2),

@@ -412,6 +412,7 @@ TEST_SUITE("FMeshSurface")
 		// Near the corner 0 of the triangle 0, on the border of the grid.
 		CHECK(Flat.MendNormal(0, FVector(0.002, 0.0, 0.004), Leaning, FVector(0.0, 0.5, 0.0)) == Leaning);
 	}
+
 	TEST_CASE("Takes a triangle without an area to have no normal, and keeps the normal of its contacts")
 	{
 		const FMeshSurface Surface(

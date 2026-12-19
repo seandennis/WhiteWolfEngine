@@ -207,7 +207,7 @@ TEST_SUITE("FChronoPhysicsScene")
 				for (std::size_t Index = 0; Index < Runs.size(); ++Index)
 				{
 					CAPTURE(Shifts[Index]);
-					MESSAGE("flat ",
+					INFO("flat ",
 						Inside,
 						" ",
 						Degrees,
@@ -239,7 +239,7 @@ TEST_SUITE("FChronoPhysicsScene")
 			CAPTURE(Shift);
 			const FVector Start(0.5 + Shift, CrateHalfSize - 0.02 - 1.0, 0.5 + Shift);
 			const std::vector<FBodyRun> Runs = PlayOnSurface(Surface, {MakeBody(EBodyMotion::Dynamic, Start, {Box})});
-			MESSAGE("offset ", Shift, " end ", Runs[0].End.y + 1.0 - CrateHalfSize, " sunk ", Runs[0].MostSunk);
+			INFO("offset ", Shift, " end ", Runs[0].End.y + 1.0 - CrateHalfSize, " sunk ", Runs[0].MostSunk);
 			CheckNear(Runs[0].End.y, CrateHalfSize - 1.0, RestTolerance);
 			CHECK(Runs[0].MostSunk <= MostSunkOnFlat);
 		}
@@ -267,7 +267,7 @@ TEST_SUITE("FChronoPhysicsScene")
 				CAPTURE(Index);
 				const FVector& End = Runs[Index].End;
 				const double AboveHill = End.y - Hills(End.x, End.z);
-				MESSAGE("hills ",
+				INFO("hills ",
 					Shift,
 					" ",
 					Index,
@@ -299,7 +299,7 @@ TEST_SUITE("FChronoPhysicsScene")
 				const std::vector<FBodyRun> Runs = PlayOnSurface(Surface,
 					{MakeCrate(FVector(X, Highest + CrateHalfSize + 0.01, -2.0), 0.0f),
 						MakeCrate(FVector(X, Highest + CrateHalfSize - 0.02, 2.0), 0.0f)});
-				MESSAGE("profile ",
+				INFO("profile ",
 					X,
 					" clear ",
 					Runs[0].End.y,
@@ -316,6 +316,7 @@ TEST_SUITE("FChronoPhysicsScene")
 			}
 		}
 	}
+
 	TEST_CASE("Keeps a crate begun 5 cm inside a slope of a mesh on it, as one put clear of it")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;
@@ -340,7 +341,7 @@ TEST_SUITE("FChronoPhysicsScene")
 			{
 				return glm::dot(Middle - FVector(0.0, 0.0, Middle.z), Up);
 			};
-			MESSAGE("slope ",
+			INFO("slope ",
 				X,
 				" clear ",
 				Above(Runs[0].End),
@@ -382,7 +383,7 @@ TEST_SUITE("FChronoPhysicsScene")
 			// A capsule lies across the slope, so that it rolls.
 			Body.Rotation = glm::normalize(Tilt * Turn(90.0f, FVector3f(1.0f, 0.0f, 0.0f)));
 			const std::vector<FBodyRun> Runs = PlayOnSurface(Surface, {Body});
-			MESSAGE("roll above ", Above(Runs[0].End), " moved ", Runs[0].End.x - Start.x);
+			INFO("roll above ", Above(Runs[0].End), " moved ", Runs[0].End.x - Start.x);
 			CheckNear(Above(Runs[0].End), Radius, 0.002);
 			CHECK(Runs[0].End.x - Start.x >= 1.0);
 		}
@@ -398,7 +399,7 @@ TEST_SUITE("FChronoPhysicsScene")
 		const std::vector<FBodyRun> Runs = PlayOnSurface(Surface,
 			{MakeBody(EBodyMotion::Dynamic, FVector(-2.1, 0.01, 0.2), {MakeBoxShape(HalfExtents)}),
 				MakeBody(EBodyMotion::Dynamic, FVector(1.9, -0.01, 0.2), {MakeBoxShape(HalfExtents)})});
-		MESSAGE("plank above ", Runs[0].End.y, " below ", Runs[1].End.y);
+		INFO("plank above ", Runs[0].End.y, " below ", Runs[1].End.y);
 		CheckNear(Runs[0].End.y, 0.025, 0.002);
 		CHECK(Runs[1].End.y < -1.0);
 	}
@@ -439,7 +440,7 @@ TEST_SUITE("FChronoPhysicsScene")
 				Highest = std::max(Highest, Scene.GetBodyState(Crate).Location.y);
 			}
 			const FPhysicsBodyState State = Scene.GetBodyState(Crate);
-			MESSAGE("step x ",
+			INFO("step x ",
 				State.Location.x - (StepX - HalfSize),
 				" y ",
 				State.Location.y - HalfSize,
@@ -470,7 +471,7 @@ TEST_SUITE("FChronoPhysicsScene")
 			CAPTURE(Inside);
 			const std::vector<FBodyRun> Runs = PlayOnSurface(
 				Ledge, {MakeBody(EBodyMotion::Dynamic, FVector(0.0, 0.1 - Inside, 0.0), {OnTop, Hanging})});
-			MESSAGE("ledge ",
+			INFO("ledge ",
 				Inside,
 				" end ",
 				Runs[0].End.x,
@@ -526,7 +527,7 @@ TEST_SUITE("FChronoPhysicsScene")
 				Plank.Location.y = Clear.Location.y - 0.03;
 				const FBodyRun ClearRun = PlayOnSurface(Surface, {Clear})[0];
 				const FBodyRun Run = PlayOnSurface(Surface, {Plank})[0];
-				MESSAGE("plank ",
+				INFO("plank ",
 					Degrees,
 					" ",
 					Shift,
