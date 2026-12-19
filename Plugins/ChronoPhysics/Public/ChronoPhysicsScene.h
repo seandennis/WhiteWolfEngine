@@ -295,18 +295,16 @@ private:
 		const FMeshPart& Part);
 
 	/**
-	 * Returns whether the solver is to be given a corner that GatherBoxCorners gathered, among the contacts of its body
-	 * and mesh that WeighedMeshContactOrder holds so far: not where it is deeper behind the triangle's plane, by more
-	 * than FMeshContactChoice::TouchDistance, than the box can move sideways to leave the triangle, by the deepest of
-	 * Bullet's points of its box and triangle whose normal leans from the triangle's by more than SidewaysAngle, as a
-	 * corner past the triangle's edge is, nor where a contact of the same box that is given already is within
-	 * TouchDistance of it and pushes the same way, within FMeshContactChoice::GroupCosine.
+	 * Returns whether the solver is to be given a corner that GatherBoxCorners gathered: not where it is deeper behind
+	 * the triangle's plane, by more than FMeshContactChoice::TouchDistance, than the box can move sideways to leave the
+	 * triangle, by the deepest of Bullet's points of its box and triangle whose normal leans from the triangle's by
+	 * more than SidewaysAngle, as a corner past the triangle's edge is.
 	 *
 	 * @param Corner The corner, as a contact.
 	 * @param PairDistance The distance of the deepest of Bullet's points of the corner's box and triangle whose normal
 	 * leans sideways, or infinity where none does.
 	 */
-	bool IsCornerWanted(const chrono::ChCollisionInfo& Corner, double PairDistance) const;
+	static bool IsCornerWanted(const chrono::ChCollisionInfo& Corner, double PairDistance);
 
 	/**
 	 * Gives Chrono's contact container the contacts of meshes that the collision system found in a sub-step, once it

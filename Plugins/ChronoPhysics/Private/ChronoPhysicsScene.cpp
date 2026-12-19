@@ -1201,8 +1201,8 @@ void FChronoPhysicsScene::GatherMeshContact(const chrono::ChCollisionInfo& Info,
 	}
 	// Bullet reports the points of one box and one triangle one after another, the one that it found and those that
 	// it found by turning the box a little: the corners are gathered with the first, and are wanted no deeper than the
-	// deepest of them that leans sideways. Where it reported them apart, the corners would be gathered again, and left
-	// out as known.
+	// deepest of them that leans sideways. Bullet keeps the points of each pair of shapes of two bodies in a manifold
+	// of their own, and Chrono reports a manifold's points together (ChCollisionSystemBullet::ReportContacts).
 	const std::pair<const chrono::ChCollisionShape*, const chrono::ChCollisionShape*> Shapes = {
 		Contact.shapeA, Contact.shapeB};
 	if (Shapes == LastCorneredShapes)
@@ -1344,27 +1344,13 @@ void FChronoPhysicsScene::AddMeshContacts()
 	LastCorneredShapes = {nullptr, nullptr};
 }
 
-bool FChronoPhysicsScene::IsCornerWanted(const chrono::ChCollisionInfo& Corner, double PairDistance) const
+bool FChronoPhysicsScene::IsCornerWanted(const chrono::ChCollisionInfo& Corner, double PairDistance)
 {
 	// A corner deeper behind the triangle's plane than the box can move sideways to leave the triangle is past the
 	// triangle's edge, as the top corners of a box pushed into the riser of a step are below the step's top, beside
 	// it: given, it would lift the box by the height of the step.
 	const bool bHasSidewaysWay = PairDistance != std::numeric_limits<double>::infinity();
-	if (bHasSidewaysWay && Corner.distance < PairDistance - FMeshContactChoice::TouchDistance)
-	{
-		return false;
-	}
-	// A corner of a box over an edge or a corner of the triangles of a flat part of the mesh is over each of them, and
-	// Bullet may have found it too: it is one contact, the first of them.
-	return std::ranges::none_of(WeighedMeshContactOrder,
-		[this, &Corner](std::size_t Weighed)
-		{
-			const chrono::ChCollisionInfo& Earlier = GatheredMeshContacts[MeshContactOrder[Weighed]];
-			return Earlier.shapeA == Corner.shapeA &&
-				(Earlier.vpA - Corner.vpA).Length2() <=
-				FMeshContactChoice::TouchDistance * FMeshContactChoice::TouchDistance &&
-				Earlier.vN.Dot(Corner.vN) >= FMeshContactChoice::GroupCosine;
-		});
+	return !bHasSidewaysWay || Corner.distance >= PairDistance - FMeshContactChoice::TouchDistance;
 }
 
 int32 FChronoPhysicsScene::GetSolverContactCount() const
