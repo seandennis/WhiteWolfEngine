@@ -161,7 +161,8 @@ TEST_SUITE("FMeshSurface")
 		CHECK(Bent.IsInnerEdge(0, 2, EMeshSide::Back));
 	}
 
-	TEST_CASE("Takes an edge that more than two triangles share, or one without an area, for outer")
+	TEST_CASE(
+		"Takes an edge that more than two triangles share, and every edge of a triangle without an area, for outer")
 	{
 		std::vector<FVector> Corners = SquareCorners;
 		// Above the middle of the diagonal, so that a third triangle stands on it.
@@ -179,6 +180,31 @@ TEST_SUITE("FMeshSurface")
 			CHECK_FALSE(Surface.IsInnerEdge(3, 0, Side));
 		}
 		CHECK(Surface.GetNormal(3) == FVector(0.0));
+	}
+
+	TEST_CASE("Leaves a triangle without an area out of the edges and corners of the triangles that it lies on")
+	{
+		// The grid with a ninth triangle of the three corners in one line across its middle, along two inner edges.
+		std::vector<uint32> Indices = GridIndices;
+		Indices.insert(Indices.end(), {3, 4, 5});
+		const FMeshSurface Surface(MakeGridCorners(0.0), Indices);
+
+		CHECK(Surface.GetNormal(8) == FVector(0.0));
+		CheckMiddleCorner(Surface, true, true);
+		for (const EMeshSide Side : {EMeshSide::Front, EMeshSide::Back})
+		{
+			CAPTURE(static_cast<int32>(Side));
+			// The edge from the corner 3 to the corner 4, of the triangles 0 and 5, and from 4 to 5, of 2 and 7.
+			CHECK(Surface.IsInnerEdge(0, 1, Side));
+			CHECK(Surface.IsInnerEdge(5, 2, Side));
+			CHECK(Surface.IsInnerEdge(2, 1, Side));
+			CHECK(Surface.IsInnerEdge(7, 2, Side));
+			for (int32 Edge = 0; Edge < 3; ++Edge)
+			{
+				CHECK_FALSE(Surface.IsInnerEdge(8, Edge, Side));
+				CHECK_FALSE(Surface.IsInnerCorner(8, Edge, Side));
+			}
+		}
 	}
 
 	TEST_CASE("Takes a corner inside a flat surface for inner on both sides, a peak on its underside and a pit on top")

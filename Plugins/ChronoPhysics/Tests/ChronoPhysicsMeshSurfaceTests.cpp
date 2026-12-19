@@ -367,6 +367,52 @@ TEST_SUITE("FChronoPhysicsScene")
 		}
 	}
 
+	TEST_CASE("Gives a crate on a mesh nothing of a triangle without an area, at rest and sliding over it")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		// A grid of triangles of half a metre, and the same grid with one more triangle, of three of its corners in one
+		// line along X, which the engine leaves out of a mesh and the scene does not (D-126).
+		FPhysicsShape Grid = MakeGridShape(2.0f, 0.5f, 0.0f, EMeshCorners::Shared);
+		Grid.Friction = 0.5f;
+		FPhysicsShape WithSliver = Grid;
+		for (const float X : {-0.5f, 0.0f, 0.5f})
+		{
+			const auto Found = std::ranges::find(WithSliver.Vertices, FVector3f(X, 0.0f, 0.0f));
+			REQUIRE(Found != WithSliver.Vertices.end());
+			WithSliver.Indices.push_back(static_cast<uint32>(Found - WithSliver.Vertices.begin()));
+		}
+		// A crate of a metre over the line, at rest, and one that slides along it.
+		const auto Play = [](const FPhysicsShape& Floor, const FVector3f& Velocity, int32& OutCount)
+		{
+			FChronoPhysicsScene Scene;
+			Scene.AddBody(MakeBody(EBodyMotion::Static, FVector(0.0), {Floor}));
+			const int64 Crate =
+				Scene.AddBody(MakeBody(EBodyMotion::Dynamic, FVector(-0.6, 0.5, 0.1), {MakeBoxShape(FVector3f(0.5f))}));
+			StepFrames(Scene, 30);
+			Scene.SetLinearVelocity(Crate, Velocity);
+			OutCount = 0;
+			for (int32 Frame = 0; Frame < 90; ++Frame)
+			{
+				StepFrames(Scene, 1);
+				OutCount = std::max(OutCount, Scene.GetSolverContactCount());
+			}
+			return Scene.GetBodyState(Crate).Location;
+		};
+		for (const FVector3f& Velocity : {FVector3f(0.0f), FVector3f(2.0f, 0.0f, 0.0f)})
+		{
+			CAPTURE(Velocity.x);
+			int32 Count = 0;
+			int32 CountWithSliver = 0;
+			const FVector End = Play(Grid, Velocity, Count);
+			const FVector EndWithSliver = Play(WithSliver, Velocity, CountWithSliver);
+			// The same to the last bit in Debug and Release. Its points given to the solver, the sliding crate ended
+			// 0.40 m away; its corners left out and Bullet's points given, 2.4 mm; its edges taken for the grid's,
+			// 3.4 um, as the edges under it were outer.
+			CHECK(CountWithSliver == Count);
+			CheckNear(EndWithSliver, End, 1.0e-9);
+		}
+	}
+
 	TEST_CASE("Keeps crates at rest on a mesh of many triangles where their edges and corners lie on its edges")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;

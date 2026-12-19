@@ -30,7 +30,8 @@
  * triangles, and no corner of a triangle that meets there lies below the triangle's plane on that side by more than
  * FlatAngle. Both sides of a triangle collide, so each edge and corner is inner or outer for each side.
  *
- * A triangle without an area has no normal, and none of its edges and corners is inner; nor is an edge that it shares.
+ * A triangle without an area has no normal, and none of its edges and corners is inner. It is no part of the surface:
+ * the edges and corners of other triangles that it lies on are what they are without it.
  */
 class CHRONOPHYSICS_API FMeshSurface
 {

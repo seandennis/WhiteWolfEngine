@@ -1154,6 +1154,14 @@ void FChronoPhysicsScene::GatherMeshContact(const chrono::ChCollisionInfo& Info,
 	const std::optional<int32> Number = Mesh.Surface.FindTriangle(
 		FindWholeCorner(Triangle->V1), FindWholeCorner(Triangle->V2), FindWholeCorner(Triangle->V3));
 	WW_CHECKF(Number.has_value(), "Chrono's collision system found a triangle that its mesh does not have");
+	// A triangle without an area is no part of the surface, and has no plane for a box's corners to be over: Chrono
+	// gives its points, and would give corners on it, a normal of (1, 0, 0) for its normal of zero
+	// (ChVector3::GetDirectionAxesAsX), which pushes what touches it along X. The engine gives the scene none (D-126).
+	const FVector& TriangleNormal = Mesh.Surface.GetNormal(*Number);
+	if (TriangleNormal == FVector(0.0))
+	{
+		return;
+	}
 
 	// The surface is in the space of the body, whose origin is its reference frame, where every part of it is too.
 	const chrono::ChFrameMoving<double>& Frame = MeshBody.ChronoBody->GetFrameRefToAbs();
@@ -1173,7 +1181,7 @@ void FChronoPhysicsScene::GatherMeshContact(const chrono::ChCollisionInfo& Info,
 	// How far the box can move sideways to leave the triangle, by what Bullet found: below zero by how far one shape
 	// must move to leave the other, where that way leans from the triangle's normal by more than SidewaysAngle, and
 	// no bound where it goes out through the triangle's plane, as of a body that has gone through a mesh at one end.
-	const bool bIsFoundSideways = std::abs(glm::dot(Normal, Mesh.Surface.GetNormal(*Number))) < std::cos(SidewaysAngle);
+	const bool bIsFoundSideways = std::abs(glm::dot(Normal, TriangleNormal)) < std::cos(SidewaysAngle);
 	const double SidewaysDistance = bIsFoundSideways ? Contact.distance : std::numeric_limits<double>::infinity();
 	if (Mended != Normal)
 	{
@@ -1205,8 +1213,8 @@ void FChronoPhysicsScene::GatherMeshContact(const chrono::ChCollisionInfo& Info,
 	LastCorneredShapes = Shapes;
 	CorneredPairDistances.push_back(SidewaysDistance);
 	const double SideSign = Mesh.Surface.FindSide(*Number, LocalPoint, LocalMiddle) == EMeshSide::Front ? 1.0 : -1.0;
-	const FVector SideNormal = FChronoConversions::ToLocation(Frame.TransformDirectionLocalToParent(
-		FChronoConversions::ToChronoVector(Mesh.Surface.GetNormal(*Number) * SideSign)));
+	const FVector SideNormal = FChronoConversions::ToLocation(
+		Frame.TransformDirectionLocalToParent(FChronoConversions::ToChronoVector(TriangleNormal * SideSign)));
 	GatherBoxCorners(Contact,
 		Key,
 		static_cast<int32>(CorneredPairDistances.size() - 1),
