@@ -8,6 +8,7 @@
 #include "Rendering/Image.h"
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
+#include "TestEditorObjects.h"
 #include "Ui/Panels/TestViewport.h"
 #include "Ui/TestEditorUi.h"
 #include "Viewport/GizmoMode.h"
@@ -1359,6 +1360,41 @@ TEST_SUITE("FViewportGizmo")
 
 		CHECK(GetTransform(Test, Crate) == OnCart);
 		CHECK(GetEntity(Test, Crate).GetParent() == &GetEntity(Test, Cart));
+		CHECK(Test.Editor.GetSelection() == std::vector<int64>{Crate});
+		CHECK(CountSteps(Test, "Move") == 1);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A drag ends when the scene is measured from another world origin")
+	{
+		FEditorUiTest Test;
+		LookFromFront(Test.Editor);
+		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
+		Test.Editor.SetSelection({Crate});
+		Test.DrawFrame();
+
+		PressAt(Test, Test.RequireItem(Handle("X")).GetCenter(), EMouseButton::Left);
+		MoveBy(Test, FVector2D(40.0, 0.0));
+		REQUIRE(GetTransform(Test, Crate).Location.x > 0.1);
+
+		// As a command of an agent may do while the user drags. The crate stays where it is in the world, which is
+		// 1,024 metres less along X from the new origin, and the camera goes with it, so the picture stays as it was.
+		FJsonValue Arguments = FJsonValue::MakeObject();
+		Arguments.SetMember("Sector", ParseTestJson("[1, 0, 0]"));
+		REQUIRE(Test.Editor.ExecuteCommand("Scene.SetWorldOrigin", Arguments).HasSucceeded());
+		const FTransform Moved = GetTransform(Test, Crate);
+		REQUIRE(Moved.Location.x < -1000.0);
+		Test.DrawFrame();
+		CHECK_FALSE(Test.Editor.IsStepOpen());
+		CHECK(GetTransform(Test, Crate) == Moved);
+
+		// The button is still down, and the mouse moves on: nothing follows it any more, and the crate is not put back
+		// where the drag would have it in the places that the scene had before.
+		MoveBy(Test, FVector2D(40.0, 0.0));
+		Release(Test, EMouseButton::Left);
+		Test.DrawFrames(3);
+
+		CHECK(GetTransform(Test, Crate) == Moved);
 		CHECK(Test.Editor.GetSelection() == std::vector<int64>{Crate});
 		CHECK(CountSteps(Test, "Move") == 1);
 		CHECK(CountLoggedProblems(Test.Capture) == 0);

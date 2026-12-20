@@ -23,6 +23,8 @@
 #include "Json/JsonValue.h"
 #include "Json/JsonWriter.h"
 #include "Logging/Log.h"
+#include "Math/Vector.h"
+#include "Math/WorldSector.h"
 #include "Object/ObjectGlobals.h"
 #include "Physics/PhysicsBackends.h"
 #include "Plugins/PluginDescriptor.h"
@@ -242,6 +244,8 @@ FCommandResult FEditor::ExecuteCommand(std::string_view Name, const FJsonValue& 
 	{
 		RecordChanges(Name);
 	}
+	// A command may have moved the origin of the scene that is shown, or shown another scene.
+	FollowSceneOrigin();
 	return Result;
 }
 
@@ -279,6 +283,7 @@ void FEditor::SetScene(WScene& NewScene, std::filesystem::path NewScenePath)
 	SelectedIdsToBeGivenOut.clear();
 	HiddenEntityIds.clear();
 	CopiedEntities.Forget();
+	FollowSceneOrigin();
 }
 
 void FEditor::SetScenePath(std::filesystem::path NewScenePath)
@@ -320,6 +325,8 @@ void FEditor::StartPlay()
 	FPlayServices Services;
 	Services.PhysicsBackend = FPhysicsBackends::FindActive();
 	Services.Audio = Audio.get();
+	// The copy is measured from the origin of the scene being edited, and a component that asks for another as it
+	// begins play has it at the end of the first frame: the camera follows then.
 	PlaySession = std::make_unique<FPlaySession>(*Copy, WScene::DefaultFrameSeconds, Services);
 	WW_LOG(LogEditor, Log, "The game began, in a copy of the scene \"{}\".", Copy->GetName());
 }
@@ -341,6 +348,8 @@ void FEditor::AdvancePlay(double ElapsedSeconds)
 	if (IsPlaying())
 	{
 		PlaySession->Advance(ElapsedSeconds);
+		// A frame of the game may have moved its origin.
+		FollowSceneOrigin();
 	}
 }
 
@@ -348,6 +357,7 @@ void FEditor::StepPlay(int32 FrameCount)
 {
 	WW_CHECKF(IsPlaying(), "A game was played a frame at a time in the editor while none was playing");
 	PlaySession->Step(FrameCount);
+	FollowSceneOrigin();
 }
 
 void FEditor::StopPlay()
@@ -373,6 +383,8 @@ void FEditor::StopPlay()
 	// found by entities that were copied in the game and are pasted after it.
 	SetSelection(GetSelection());
 	CopiedEntities.NoteGameStopped(Edited->GetNextId());
+	// The game may have moved its origin, and the scene being edited is measured from the one that it was.
+	FollowSceneOrigin();
 	WW_LOG(
 		LogEditor, Log, "The game ended at frame {}, after {} seconds of game time.", PlayedFrameCount, PlayedSeconds);
 }
@@ -810,6 +822,31 @@ void FEditor::RestoreState(const std::string& State)
 	// would seem to have changed them. It is the same text unless something does not survive being saved and loaded
 	// exactly, or an asset's value could not be put back.
 	History.ReplaceCurrentState(WriteState());
+	// A state may be of the scene measured from another origin, as one before or after Scene.SetWorldOrigin.
+	FollowSceneOrigin();
+}
+
+void FEditor::FollowSceneOrigin()
+{
+	const FWorldSector& SceneOrigin = GetScene().GetWorldOrigin();
+	if (SceneOrigin == CameraOrigin)
+	{
+		return;
+	}
+
+	const std::optional<FVector> Shift = FWorldSector::FindShift(CameraOrigin, SceneOrigin);
+	CameraOrigin = SceneOrigin;
+	if (Shift.has_value())
+	{
+		// A finite place moved by at most 2^53 metres is finite, so the camera stays one that a picture is drawn from.
+		ViewportCamera.Location += *Shift;
+	}
+	else
+	{
+		// Where the two origins are too far apart for a shift, so is any place in the one from the other's: the camera
+		// begins again where a new one is, in sight of the new origin.
+		ViewportCamera = FViewportCamera();
+	}
 }
 
 void FEditor::ReplaceScene(WScene& NewScene)

@@ -11,6 +11,7 @@
 #include "History/CopiedEntities.h"
 #include "History/UndoHistory.h"
 #include "Logging/MemoryLogSink.h"
+#include "Math/WorldSector.h"
 #include "Object/WeakObjectPtr.h"
 #include "Play/PlayState.h"
 #include "Project/Project.h"
@@ -336,7 +337,13 @@ public:
 	 */
 	EDITOR_API int64 FindSharedIdLimit(const FJsonValue& Document) const;
 
-	/** Returns the point of view from which the viewport shows the scene. */
+	/**
+	 * Returns the point of view from which the viewport shows the scene, in the places of the scene that it shows:
+	 * measured from that scene's world origin. When the scene that is shown comes to be measured from another origin,
+	 * by a command, a frame of a game or its end, an undo or a redo or another scene, the camera is moved by the shift
+	 * between the two, so that it stays where it was in the world (D-131), or put where a new camera is where the two
+	 * are too far apart for a shift.
+	 */
 	const FViewportCamera& GetViewportCamera() const
 	{
 		return ViewportCamera;
@@ -344,9 +351,10 @@ public:
 
 	/**
 	 * Moves the camera of the viewport. It is the user's point of view and not part of the scene, so moving it is
-	 * not a step of the history, and it stays where it is when another scene is opened.
+	 * not a step of the history, and it stays where it is in the world when another scene is opened.
 	 *
-	 * @param NewCamera A valid camera (FViewportCamera::IsValid). Anything else is a fatal error.
+	 * @param NewCamera A valid camera (FViewportCamera::IsValid), in the places of the scene that is shown. Anything
+	 * else is a fatal error.
 	 */
 	EDITOR_API void SetViewportCamera(const FViewportCamera& NewCamera);
 
@@ -577,6 +585,14 @@ private:
 	/** Makes NewScene the scene being edited and destroys the one it replaces. */
 	void ReplaceScene(WScene& NewScene);
 
+	/**
+	 * Moves the camera of the viewport to the world origin of the scene that is shown, if it is measured from another:
+	 * by the shift between the two, or to where a new camera is where FWorldSector::FindShift gives none, as for a
+	 * scene that is opened very far from the last. Called after whatever can change which scene is shown or the origin
+	 * of the one that is.
+	 */
+	void FollowSceneOrigin();
+
 	/** Reads the settings from their file, if they are kept in one and it is there. */
 	void ReadSettings();
 
@@ -637,6 +653,9 @@ private:
 	FCopiedEntities CopiedEntities;
 
 	FViewportCamera ViewportCamera;
+
+	/** The world origin that the camera of the viewport is measured from (FollowSceneOrigin). */
+	FWorldSector CameraOrigin;
 
 	ESceneViewMode ViewMode = ESceneViewMode::Lit;
 

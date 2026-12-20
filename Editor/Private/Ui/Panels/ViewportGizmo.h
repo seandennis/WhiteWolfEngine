@@ -4,6 +4,7 @@
 
 #include "Math/Transform.h"
 #include "Math/Vector.h"
+#include "Math/WorldSector.h"
 #include "Viewport/GizmoDrag.h"
 #include "Viewport/GizmoHandle.h"
 #include "Viewport/GizmoMode.h"
@@ -70,8 +71,9 @@ private:
 	};
 
 	/**
-	 * Returns true if the drag can go on: what was selected when it began still is, and the parent of each thing
-	 * that it moves is where it was then. Where a drag puts a thing is worked out from there.
+	 * Returns true if the drag can go on: the scene that is shown is measured from the world origin that it was
+	 * measured from when the drag began, what was selected then still is, and the parent of each thing that it moves is
+	 * where it was then. Where a drag puts a thing is worked out from there.
 	 */
 	bool CanDragGoOn(const FEditor& Editor) const;
 
@@ -106,6 +108,12 @@ private:
 	/** What was selected when that drag began, and those of it that the drag moves. */
 	std::vector<int64> DraggedSelection;
 	std::vector<FDraggedEntity> DraggedEntities;
+
+	/**
+	 * The world origin of the scene that was shown when that drag began: the places of the world that the drag keeps,
+	 * as those of DraggedEntities, are measured from it (D-131).
+	 */
+	FWorldSector DraggedOrigin;
 
 	/** True while the drag is to be of copies of what it moves, and has not made them yet. */
 	bool bWantsCopies = false;

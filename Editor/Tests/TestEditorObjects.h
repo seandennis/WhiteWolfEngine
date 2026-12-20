@@ -25,6 +25,7 @@
 #include "Scene/Component.h"
 #include "Scene/EndPlayReason.h"
 #include "Scene/Entity.h"
+#include "Scene/Scene.h"
 
 #include <doctest/doctest.h>
 
@@ -236,6 +237,46 @@ protected:
 		++Events.EndPlayCount;
 		Events.EndPlayContentDirectory = FAssetManager::GetContentDirectory();
 		Super::EndPlay(Reason);
+	}
+};
+
+/**
+ * A component that asks its scene for another world origin from its tick in one frame of a game (D-130): the scene
+ * keeps the request and is measured from Origin at the end of that frame, as a script would have it.
+ */
+WCLASS()
+class WEditorTestRebaserComponent : public WComponent
+{
+	WW_DECLARE_CLASS(WEditorTestRebaserComponent, WComponent)
+
+public:
+	WEditorTestRebaserComponent()
+	{
+		bCanEverTick = true;
+	}
+
+	/** The world origin that the component asks for. */
+	WPROPERTY()
+	FWorldSector Origin;
+
+	/** The frame of the game, counted from one, in whose tick the component asks. */
+	WPROPERTY()
+	int32 Frame = 1;
+
+	/** The frames that the component ticked in. Saved, so that a command reads it. */
+	WPROPERTY()
+	int32 FrameCount = 0;
+
+protected:
+	void Tick(double DeltaSeconds) override
+	{
+		Super::Tick(DeltaSeconds);
+		++FrameCount;
+		if (FrameCount == Frame)
+		{
+			const bool bIsTaken = GetOwner()->GetScene()->SetWorldOrigin(Origin);
+			CHECK(bIsTaken);
+		}
 	}
 };
 

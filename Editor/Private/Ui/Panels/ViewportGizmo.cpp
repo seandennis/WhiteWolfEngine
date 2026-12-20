@@ -215,7 +215,8 @@ void FViewportGizmo::Draw(FUiFrame& Frame, const FVector2f& PictureCorner, const
 
 	// A drag moves what was selected when it began, each thing from where it and its parent were then. Once
 	// something else is selected, one of those things is gone, or one of them has another parent or a parent that
-	// has moved, as a command may have it in the middle of a drag, the drag is over.
+	// has moved, as a command may have it in the middle of a drag, the drag is over; and so it is once the scene is
+	// measured from another world origin, which moves every place that the drag keeps.
 	if (Drag.has_value() && !CanDragGoOn(Editor))
 	{
 		EndDrag(Frame);
@@ -288,12 +289,16 @@ void FViewportGizmo::LetGo(FUiFrame& Frame)
 
 bool FViewportGizmo::CanDragGoOn(const FEditor& Editor) const
 {
+	const WScene& Scene = Editor.GetScene();
+	if (Scene.GetWorldOrigin() != DraggedOrigin)
+	{
+		return false;
+	}
 	if (Editor.GetSelection() != DraggedSelection)
 	{
 		return false;
 	}
 
-	const WScene& Scene = Editor.GetScene();
 	return std::ranges::all_of(DraggedEntities,
 		[&Scene](const FDraggedEntity& Dragged)
 		{
@@ -316,6 +321,7 @@ void FViewportGizmo::BeginDrag(
 	const WScene& Scene = Editor.GetScene();
 
 	// What is below a thing that is dragged goes with it, and is not dragged a second time by itself.
+	DraggedOrigin = Scene.GetWorldOrigin();
 	DraggedSelection = Editor.GetSelection();
 	DraggedEntities.clear();
 	for (const int64 EntityId : FUiCommands::GetTopmostEntities(Editor, DraggedSelection))

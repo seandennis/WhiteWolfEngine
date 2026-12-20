@@ -5,8 +5,8 @@
 class FCommandRegistry;
 
 /**
- * The commands that act on the scene as a whole: Scene.New, Scene.Open, Scene.Save, Scene.List and
- * Scene.GetHierarchy.
+ * The commands that act on the scene as a whole: Scene.New, Scene.Open, Scene.Save, Scene.List, Scene.GetHierarchy,
+ * Scene.GetWorldOrigin and Scene.SetWorldOrigin.
  */
 class FSceneCommands
 {
