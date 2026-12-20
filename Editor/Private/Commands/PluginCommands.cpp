@@ -217,8 +217,10 @@ void FPluginCommands::Register(FCommandRegistry& Registry)
 			"file and are active from now on, and the components of their classes in the scene, which were kept with "
 			"their data, are real again. The scene is loaded again for it, keeping what is selected, what is hidden, "
 			"what was not saved and what can be undone and redone; enabling is no step of the history. A plugin that "
-			"is enabled already is left as it is. Fails, and changes nothing, if a library cannot be loaded or the "
-			"project file cannot be written. Returns the plugins that the project enables (\"Plugins\").",
+			"is enabled already is left as it is. Fails, and changes nothing, if this build has no plugin of that "
+			"name, "
+			"letter for letter, if a library cannot be loaded or if the project file cannot be written. Returns the "
+			"plugins that the project enables (\"Plugins\").",
 			{FCommandParameter::Required(
 				"Name", ECommandArgumentType::String, "The plugin's name, as Plugin.List gives it.")},
 			ECommandEffect::LeavesScene,
@@ -231,8 +233,9 @@ void FPluginCommands::Register(FCommandRegistry& Registry)
 			"components of its classes in the scene are kept, with their data, as components whose class is missing, "
 			"which are saved as they were. The scene is loaded again for it, keeping what is selected, what is "
 			"hidden, what was not saved and what can be undone and redone; disabling is no step of the history. The "
-			"plugins that it depends on stay enabled. Fails, and changes nothing, while another plugin that the "
-			"project enables depends on it, or if the project file cannot be written. Returns the plugins that the "
+			"plugins that it depends on stay enabled. Fails, and changes nothing, if the project enables no plugin of "
+			"that name, letter for letter, while another plugin that the project enables depends on it, or if the "
+			"project file cannot be written. Returns the plugins that the "
 			"project enables (\"Plugins\").",
 			{FCommandParameter::Required("Name",
 				ECommandArgumentType::String,

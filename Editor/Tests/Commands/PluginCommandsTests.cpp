@@ -1,3 +1,5 @@
+#include "Commands/CommandDescription.h"
+#include "Commands/CommandRegistry.h"
 #include "Commands/CommandResult.h"
 #include "Commands/TestAssetCommands.h"
 #include "Core/FileHelper.h"
@@ -666,5 +668,26 @@ TEST_SUITE("Plugin commands")
 		CHECK(ReadFile(Test.Editor.GetProject()->GetFile()) == Text);
 		CHECK(FPluginManager::GetActive() == std::vector<std::string>{"TestPluginBase"});
 		CHECK(Test.Editor.IsPlaying());
+	}
+
+	TEST_CASE("Plugin.Enable and Plugin.Disable say each name that they refuse")
+	{
+		const FScopedEditorTest EditorTest;
+		const FEditor Editor;
+		const FCommandDescription* const Enable = Editor.GetCommands().Find("Plugin.Enable");
+		const FCommandDescription* const Disable = Editor.GetCommands().Find("Plugin.Disable");
+		REQUIRE(Enable != nullptr);
+		REQUIRE(Disable != nullptr);
+
+		// The descriptions are all that an agent knows of a command: they say what is refused before a refusal does,
+		// which the editor would log as a warning for the user to see.
+		INFO("Plugin.Enable: ", Enable->Summary);
+		CHECK(Enable->Summary.find("Fails, and changes nothing, if this build has no plugin of that name, letter "
+								   "for letter, if a library cannot be loaded or if the project file cannot be "
+								   "written.") != std::string::npos);
+		INFO("Plugin.Disable: ", Disable->Summary);
+		CHECK(Disable->Summary.find("Fails, and changes nothing, if the project enables no plugin of that name, "
+									"letter for letter, while another plugin that the project enables depends on "
+									"it, or if the project file cannot be written.") != std::string::npos);
 	}
 }
