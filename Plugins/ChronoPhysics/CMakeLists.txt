@@ -53,4 +53,15 @@ if(TARGET ChronoPhysicsTests)
     # The editor, whose commands enable the plugin in a project and play a game with it, as a person and an agent
     # do (D-127). The editor's own tests use only the plugins of the tests.
     target_link_libraries(ChronoPhysicsTests PRIVATE Editor)
+
+    # Proves that the plugin manager, first asked without being told a directory, reads Plugins beside the
+    # engine's library, where it finds this plugin (D-116). The test needs a process in which nothing has asked the
+    # manager yet, so it is skipped in the run of all tests and runs here by itself. A run in which no test case
+    # matched the name fails, as does a leak.
+    add_test(NAME ChronoPhysicsTests.ReadsTheDefaultPluginDirectory
+        COMMAND ChronoPhysicsTests
+            "--test-case=The manager reads Plugins beside the engine's library when it is first asked without being told a directory"
+            --no-skip)
+    set_tests_properties(ChronoPhysicsTests.ReadsTheDefaultPluginDirectory PROPERTIES
+        FAIL_REGULAR_EXPRESSION "Detected memory leaks!;test cases: *0 [|]")
 endif()

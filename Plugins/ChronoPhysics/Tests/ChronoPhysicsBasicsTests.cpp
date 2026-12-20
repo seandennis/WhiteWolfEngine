@@ -20,6 +20,7 @@
 #include "Physics/PhysicsShapeKind.h"
 #include "Physics/RigidBodyComponent.h"
 #include "Physics/SphereColliderComponent.h"
+#include "Plugins/PluginDescriptor.h"
 #include "Plugins/PluginManager.h"
 #include "Scene/Entity.h"
 #include "Scene/PlayServices.h"
@@ -108,6 +109,24 @@ namespace
 	 * frame (D-125).
 	 */
 	constexpr double SolvedLinkTolerance = 1.0e-12;
+}
+
+TEST_SUITE("FPluginManager")
+{
+	// Run by itself, by the CTest entry ChronoPhysicsTests.ReadsTheDefaultPluginDirectory, in a process in which
+	// nothing has asked the manager anything yet: in a run of all tests, another test may have asked it first. The
+	// case's name is in Plugins/ChronoPhysics/CMakeLists.txt, which runs it.
+	TEST_CASE(
+		"The manager reads Plugins beside the engine's library when it is first asked without being told a directory" *
+		doctest::skip())
+	{
+		const std::vector<FPluginDescriptor> Available = FPluginManager::GetAvailable();
+
+		CHECK(FPluginManager::GetDirectory() == FPluginManager::GetDefaultDirectory());
+		CHECK(std::ranges::any_of(
+			Available, [](const FPluginDescriptor& Descriptor) { return Descriptor.Name == "ChronoPhysics"; }));
+		CHECK(FPluginManager::GetActive().empty());
+	}
 }
 
 TEST_SUITE("FChronoPhysicsScene")
