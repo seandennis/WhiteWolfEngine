@@ -353,6 +353,43 @@ TEST_SUITE("WScene RayCastPhysics")
 		CHECK(Physics.Calls.empty());
 	}
 
+	TEST_CASE(
+		"RayCastPhysics refuses each bad argument outside a game, and of several names the start, then the direction")
+	{
+		const FRayCastTest Test;
+		constexpr double NotANumber = std::numeric_limits<double>::quiet_NaN();
+		constexpr float InfinityFloat = std::numeric_limits<float>::infinity();
+		const FVector3f Down(0.0f, -1.0f, 0.0f);
+
+		// No game has begun: each argument is refused by itself, and the first of several bad ones is the one named.
+		const std::vector<FRayCastResult> Results = {Test.Cast(FVector(NotANumber, 0.0, 0.0), Down, 5.0),
+			Test.Cast(FVector(0.0), FVector3f(InfinityFloat, 0.0f, 0.0f), 5.0),
+			Test.Cast(FVector(0.0), Down, -1.0),
+			Test.Cast(FVector(NotANumber, 0.0, 0.0), FVector3f(0.0f), 0.0),
+			Test.Cast(FVector(0.0), FVector3f(0.0f), NotANumber),
+			Test.Cast(FVector(0.0), FVector3f(InfinityFloat, 0.0f, 0.0f), -1.0)};
+
+		for (const FRayCastResult& Result : Results)
+		{
+			Test.CheckMissed(Result);
+		}
+		CHECK(GetPhysicsWarnings(Test.Capture) ==
+			std::vector<std::string>{"Scene 'Level': RayCastPhysics was given the start (nan, 0, 0), which is not "
+									 "finite, and meets nothing.",
+				"Scene 'Level': RayCastPhysics was given the direction (inf, 0, 0), which is not finite, and meets "
+				"nothing.",
+				"Scene 'Level': RayCastPhysics was given the distance -1, which is not finite and above zero, and "
+				"meets "
+				"nothing.",
+				"Scene 'Level': RayCastPhysics was given the start (nan, 0, 0), which is not finite, and meets "
+				"nothing.",
+				"Scene 'Level': RayCastPhysics was given the direction (0, 0, 0), which has no length, and meets "
+				"nothing.",
+				"Scene 'Level': RayCastPhysics was given the direction (inf, 0, 0), which is not finite, and meets "
+				"nothing."});
+		CHECK(FTestPhysicsRecord::Get().Calls.empty());
+	}
+
 	TEST_CASE("RayCastPhysics takes the shortest direction and the shortest distance there are")
 	{
 		const FRayCastTest Test;
