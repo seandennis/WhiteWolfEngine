@@ -274,9 +274,9 @@ private:
 	 * them anew, the nearest, so that the far end of a thin box that comes down at a slant over the triangle that its
 	 * near end rests on had no contact until it was inside the mesh.
 	 *
-	 * Each corner is the point of the box as Bullet rounds it that is nearest the plane: the corner of its core moved
-	 * by the safe margin toward the plane, with its distance from the plane and the triangle's normal on the box's
-	 * side. AddMeshContacts gives the solver those that IsCornerWanted wants.
+	 * Which corners those are, and where each is, FMeshBoxCorners::FindOverTriangle says, of the box in the world; each
+	 * is a contact at its point and foot, at its distance from the plane, which pushes along the triangle's normal on
+	 * the box's side. AddMeshContacts gives the solver those that IsCornerWanted wants.
 	 *
 	 * @param Contact The contact, with the box as A and the triangle as B, its normal mended.
 	 * @param Key What the contacts of the body and the mesh are put together by.
@@ -296,16 +296,13 @@ private:
 
 	/**
 	 * Returns whether the solver is to be given a corner that GatherBoxCorners gathered, among the contacts of its body
-	 * and mesh that WeighedMeshContactOrder holds so far: not where it is deeper behind the triangle's plane than the
-	 * box can move sideways to leave the triangle, by the deepest of
-	 * Bullet's points of its box and triangle whose normal leans from the triangle's by more than the angle of
-	 * SidewaysCosine, as a corner past the triangle's edge is, nor where a contact of the same box that is given
-	 * already is within TouchDistance of it and pushes the same way, within FMeshContactChoice::GroupCosine, as the
-	 * same corner over the next triangle of a flat part of the mesh is.
+	 * and mesh that WeighedMeshContactOrder holds so far: not where it is beyond the bound of its box and triangle
+	 * (FMeshBoxCorners::IsWithinBound), as a corner past the triangle's edge is, nor where a contact of the same box
+	 * that is given already gives it (FMeshBoxCorners::IsGivenBy), as the same corner over the next triangle of a flat
+	 * part of the mesh does.
 	 *
 	 * @param Corner The corner, as a contact.
-	 * @param PairDistance The distance of the deepest of Bullet's points of the corner's box and triangle whose normal
-	 * leans sideways, or infinity where none does.
+	 * @param PairDistance The bound of the corner's box and triangle (FMeshBoxCorners::DeepenBound).
 	 */
 	bool IsCornerWanted(const chrono::ChCollisionInfo& Corner, double PairDistance) const;
 
@@ -370,14 +367,6 @@ private:
 	/** The key of each contact of GatheredMeshContacts. */
 	std::vector<FMeshContactKey> GatheredMeshContactKeys;
 
-	/**
-	 * How far from a triangle's normal, either way, the normal of a point of a box that Bullet found leans where the
-	 * box leaves the triangle sideways by it, as a cosine: that of 45 degrees. A box that has gone through a mesh at
-	 * one end is found to leave a triangle there through its plane, the other way, which says nothing of where its
-	 * corners are.
-	 */
-	static constexpr double SidewaysCosine = 0.70710678118654752;
-
 	/** What GatheredCornerPairs holds for a contact that Bullet found, which is no corner. */
 	static constexpr int32 NoCornerPair = -1;
 
@@ -388,9 +377,9 @@ private:
 	std::vector<int32> GatheredCornerPairs;
 
 	/**
-	 * For each box and triangle whose corners GatherBoxCorners gathered in the sub-step that is being taken, the
-	 * distance of the deepest of the points of the two that Bullet found while they were the last and whose normal
-	 * leans from the triangle's by more than the angle of SidewaysCosine, or infinity where none did.
+	 * For each box and triangle whose corners GatherBoxCorners gathered in the sub-step that is being taken, the bound
+	 * of the pair after the points of the two that Bullet found while they were the last
+	 * (FMeshBoxCorners::DeepenBound).
 	 */
 	std::vector<double> CorneredPairDistances;
 

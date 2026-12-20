@@ -2,6 +2,8 @@
 
 #include "ChronoConversions.h"
 #include "Logging/Log.h"
+#include "MeshBoxCorner.h"
+#include "MeshBoxCorners.h"
 #include "MeshContact.h"
 #include "MeshContactChoice.h"
 #include "MeshSide.h"
@@ -48,7 +50,6 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
-#include <limits>
 #include <memory>
 #include <numeric>
 #include <tuple>
@@ -1179,12 +1180,8 @@ void FChronoPhysicsScene::GatherMeshContact(const chrono::ChCollisionInfo& Info,
 	const FVector LocalPoint = FChronoConversions::ToLocation(Point);
 	const FVector LocalMiddle = FChronoConversions::ToLocation(Frame.TransformPointParentToLocal(ShapeMiddle));
 	const FVector Mended = Mesh.Surface.MendNormal(*Number, LocalPoint, Normal, LocalMiddle);
-	// How far the box can move sideways to leave the triangle, by what Bullet found: below zero by how far one shape
-	// must move to leave the other, where that way leans from the triangle's normal by more than the angle of
-	// SidewaysCosine, and no bound where it goes out through the triangle's plane, as of a body that has gone through a
-	// mesh at one end.
-	const bool bIsFoundSideways = std::abs(glm::dot(Normal, TriangleNormal)) < SidewaysCosine;
-	const double SidewaysDistance = bIsFoundSideways ? Contact.distance : std::numeric_limits<double>::infinity();
+	// The bound of the box's corners is of the point as Bullet found it, before its normal is mended.
+	const double FoundDistance = Contact.distance;
 	if (Mended != Normal)
 	{
 		Contact.vN = -Frame.TransformDirectionLocalToParent(FChronoConversions::ToChronoVector(Mended));
@@ -1202,18 +1199,21 @@ void FChronoPhysicsScene::GatherMeshContact(const chrono::ChCollisionInfo& Info,
 		return;
 	}
 	// Bullet reports the points of one box and one triangle one after another, the one that it found and those that
-	// it found by turning the box a little: the corners are gathered with the first, and are wanted no deeper than the
-	// deepest of them that leans sideways. Bullet keeps the points of each pair of shapes of two bodies in a manifold
-	// of their own, and Chrono reports a manifold's points together (ChCollisionSystemBullet::ReportContacts).
+	// it found by turning the box a little: the corners are gathered with the first, and the bound of the pair is
+	// deepened by each (FMeshBoxCorners::DeepenBound). Bullet keeps the points of each pair of shapes of two bodies in
+	// a manifold of their own, and Chrono reports a manifold's points together
+	// (ChCollisionSystemBullet::ReportContacts).
 	const std::pair<const chrono::ChCollisionShape*, const chrono::ChCollisionShape*> Shapes = {
 		Contact.shapeA, Contact.shapeB};
 	if (Shapes == LastCorneredShapes)
 	{
-		CorneredPairDistances.back() = std::min(CorneredPairDistances.back(), SidewaysDistance);
+		CorneredPairDistances.back() =
+			FMeshBoxCorners::DeepenBound(CorneredPairDistances.back(), Normal, TriangleNormal, FoundDistance);
 		return;
 	}
 	LastCorneredShapes = Shapes;
-	CorneredPairDistances.push_back(SidewaysDistance);
+	CorneredPairDistances.push_back(
+		FMeshBoxCorners::DeepenBound(FMeshBoxCorners::NoBound, Normal, TriangleNormal, FoundDistance));
 	const double SideSign = Mesh.Surface.FindSide(*Number, LocalPoint, LocalMiddle) == EMeshSide::Front ? 1.0 : -1.0;
 	const FVector SideNormal = FChronoConversions::ToLocation(
 		Frame.TransformDirectionLocalToParent(FChronoConversions::ToChronoVector(TriangleNormal * SideSign)));
@@ -1239,52 +1239,30 @@ void FChronoPhysicsScene::GatherBoxCorners(const chrono::ChCollisionInfo& Contac
 	const chrono::ChCollisionShapeMeshTriangle* const Triangle =
 		static_cast<const chrono::ChCollisionShapeMeshTriangle*>(Contact.shapeB);
 	const chrono::ChFrameMoving<double>& PartFrame = Part.ChronoBody->GetFrameRefToAbs();
-	const std::array<chrono::ChVector3d, 3> Corners = {PartFrame.TransformPointLocalToParent(*Triangle->V1),
-		PartFrame.TransformPointLocalToParent(*Triangle->V2),
-		PartFrame.TransformPointLocalToParent(*Triangle->V3)};
-	const chrono::ChVector3d Side = FChronoConversions::ToChronoVector(Normal);
-	// Whether a point of the triangle's plane is over the triangle: inside each of its edges, or on one, seen from the
-	// side, along which its corners run counter-clockwise from the front and clockwise from the back.
-	const auto IsOverTriangle = [&Corners, &Side](const chrono::ChVector3d& Foot)
-	{
-		double Turn = 0.0;
-		for (std::size_t Edge = 0; Edge < 3; ++Edge)
-		{
-			const double EdgeTurn = (Corners[(Edge + 1) % 3] - Corners[Edge]).Cross(Foot - Corners[Edge]).Dot(Side);
-			if (EdgeTurn != 0.0 && Turn != 0.0 && (EdgeTurn > 0.0) != (Turn > 0.0))
-			{
-				return false;
-			}
-			Turn = EdgeTurn != 0.0 ? EdgeTurn : Turn;
-		}
-		return true;
-	};
-
-	const chrono::ChVector3d HalfLengths =
-		static_cast<const chrono::ChCollisionShapeBox*>(Contact.shapeA)->GetHalflengths();
-	const chrono::ChVector3d Core(std::max(HalfLengths.x() - SafeMargin, 0.0),
-		std::max(HalfLengths.y() - SafeMargin, 0.0),
-		std::max(HalfLengths.z() - SafeMargin, 0.0));
+	const std::array<FVector, 3> Corners = {
+		FChronoConversions::ToLocation(PartFrame.TransformPointLocalToParent(*Triangle->V1)),
+		FChronoConversions::ToLocation(PartFrame.TransformPointLocalToParent(*Triangle->V2)),
+		FChronoConversions::ToLocation(PartFrame.TransformPointLocalToParent(*Triangle->V3))};
+	const chrono::ChMatrix33<double>& BoxAxes = BoxFrame.GetRotMat();
+	const FMeshBoxCorners Box(FChronoConversions::ToLocation(BoxFrame.GetPos()),
+		{FChronoConversions::ToLocation(BoxAxes.GetAxisX()),
+			FChronoConversions::ToLocation(BoxAxes.GetAxisY()),
+			FChronoConversions::ToLocation(BoxAxes.GetAxisZ())},
+		FChronoConversions::ToLocation(
+			static_cast<const chrono::ChCollisionShapeBox*>(Contact.shapeA)->GetHalflengths()),
+		SafeMargin);
 	const double Reach = static_cast<double>(Contact.modelA->GetEnvelope()) + Contact.modelB->GetEnvelope();
-	for (int32 Corner = 0; Corner < 8; ++Corner)
+	std::array<FMeshBoxCorner, FMeshBoxCorners::CornerCount> Found;
+	const int32 FoundCount = Box.FindOverTriangle(Corners, Normal, Reach, Found);
+	const chrono::ChVector3d Pushes = -FChronoConversions::ToChronoVector(Normal);
+	for (int32 Index = 0; Index < FoundCount; ++Index)
 	{
-		const chrono::ChVector3d Local((Corner & 1) != 0 ? Core.x() : -Core.x(),
-			(Corner & 2) != 0 ? Core.y() : -Core.y(),
-			(Corner & 4) != 0 ? Core.z() : -Core.z());
-		// The point of the box as Bullet rounds it that is nearest the plane: the corner of its core, moved by the
-		// margin toward the plane. The sharp corner of the box would be further out than any point of Bullet's box.
-		const chrono::ChVector3d Point = BoxFrame.TransformPointLocalToParent(Local) - Side * SafeMargin;
-		const double Distance = (Point - Corners[0]).Dot(Side);
-		const chrono::ChVector3d Foot = Point - Side * Distance;
-		if (Distance > Reach || !IsOverTriangle(Foot))
-		{
-			continue;
-		}
+		const FMeshBoxCorner& Corner = Found[static_cast<std::size_t>(Index)];
 		chrono::ChCollisionInfo CornerContact(Contact);
-		CornerContact.vpA = Point;
-		CornerContact.vpB = Foot;
-		CornerContact.vN = -Side;
-		CornerContact.distance = Distance;
+		CornerContact.vpA = FChronoConversions::ToChronoVector(Corner.Point);
+		CornerContact.vpB = FChronoConversions::ToChronoVector(Corner.Foot);
+		CornerContact.vN = Pushes;
+		CornerContact.distance = Corner.Distance;
 		// Chrono keeps what a contact solved in the cache of the point that Bullet found, which a corner has none of.
 		CornerContact.reaction_cache = nullptr;
 		GatheredMeshContacts.push_back(CornerContact);
@@ -1349,25 +1327,23 @@ void FChronoPhysicsScene::AddMeshContacts()
 
 bool FChronoPhysicsScene::IsCornerWanted(const chrono::ChCollisionInfo& Corner, double PairDistance) const
 {
-	// A corner deeper behind the triangle's plane than the box can move sideways to leave the triangle is past the
-	// triangle's edge, as the top corners of a box pushed into the riser of a step are below the step's top, beside
-	// it: given, it would lift the box by the height of the step.
-	const bool bHasSidewaysWay = PairDistance != std::numeric_limits<double>::infinity();
-	if (bHasSidewaysWay && Corner.distance < PairDistance)
+	if (!FMeshBoxCorners::IsWithinBound(Corner.distance, PairDistance))
 	{
 		return false;
 	}
 	// A corner of a box over an edge or a corner of the triangles of a flat part of the mesh is over each of them, and
-	// Bullet may have found it too: it is one contact, the first of them. Given twice, the solver pushes the corner
-	// twice as hard there as at the box's other corners, and a small box creeps across the mesh.
+	// Bullet may have found it too: it is one contact, the first of them, of the same box.
+	const FVector CornerPoint = FChronoConversions::ToLocation(Corner.vpA);
+	const FVector CornerNormal = FChronoConversions::ToLocation(Corner.vN);
 	return std::ranges::none_of(WeighedMeshContactOrder,
-		[this, &Corner](std::size_t Weighed)
+		[this, &Corner, &CornerPoint, &CornerNormal](std::size_t Weighed)
 		{
 			const chrono::ChCollisionInfo& Earlier = GatheredMeshContacts[MeshContactOrder[Weighed]];
 			return Earlier.shapeA == Corner.shapeA &&
-				(Earlier.vpA - Corner.vpA).Length2() <=
-				FMeshContactChoice::TouchDistance * FMeshContactChoice::TouchDistance &&
-				Earlier.vN.Dot(Corner.vN) >= FMeshContactChoice::GroupCosine;
+				FMeshBoxCorners::IsGivenBy(CornerPoint,
+					CornerNormal,
+					FChronoConversions::ToLocation(Earlier.vpA),
+					FChronoConversions::ToLocation(Earlier.vN));
 		});
 }
 
