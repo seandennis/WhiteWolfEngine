@@ -261,9 +261,9 @@ namespace
 		}
 
 		/** Has every tick of a frame ask for the origins given, in order, and write down the origin that it reads. */
-		void AskInFrame(int64 Frame, std::vector<FWorldSector> Origins, std::vector<std::string>& OutLines) const
+		void AskInFrame(int64 Frame, std::vector<FWorldSector> AskedOrigins, std::vector<std::string>& OutLines) const
 		{
-			FTestComponentStats::Get().OnTick = [Frame, Origins = std::move(Origins), &OutLines](
+			FTestComponentStats::Get().OnTick = [Frame, Origins = std::move(AskedOrigins), &OutLines](
 													WTestComponent& Component)
 			{
 				WScene* const Playing = Component.GetScene();
