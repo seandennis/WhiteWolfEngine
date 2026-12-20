@@ -108,15 +108,18 @@ void FPluginsDialog::Draw(FUiFrame& Frame)
 		ImGui::TextUnformatted(Descriptor.Name.c_str());
 		ImGui::SameLine();
 		ImGui::TextDisabled("%s", Descriptor.Version.ToString().c_str());
+		Frame.Items.NameLastItem(std::format("Plugins/Version/{}", Descriptor.Name));
 
 		ImGui::Indent(NameIndent);
 		if (!Descriptor.Description.empty())
 		{
 			ImGui::TextUnformatted(Descriptor.Description.c_str());
+			Frame.Items.NameLastItem(std::format("Plugins/Description/{}", Descriptor.Name));
 		}
 		if (!Descriptor.Dependencies.empty())
 		{
 			ImGui::TextDisabled("%s", DescribeDependencies(Descriptor.Dependencies).c_str());
+			Frame.Items.NameLastItem(std::format("Plugins/Dependencies/{}", Descriptor.Name));
 		}
 		ImGui::Unindent(NameIndent);
 		ImGui::PopID();

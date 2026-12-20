@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <ostream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -150,6 +151,35 @@ TEST_SUITE("FPluginsDialog")
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
+	TEST_CASE("A row says the plugin's version and description, and the plugins that it depends on if it has any")
+	{
+		const FScopedTempDirectory Directory;
+		const FScopedTestPlugins Plugins;
+		FEditorUiTest Test;
+		CreateTestProject(Test.Editor, Directory.GetPath());
+
+		OpenPluginsWindow(Test);
+
+		for (const std::string_view Name : {"TestPluginBase", "TestPluginDependent"})
+		{
+			INFO("Plugin: ", Name);
+			const FUiRectangle Box = Test.RequireItem(std::format("Plugins/Box/{}", Name));
+			// The version is on the line of the box, after it; the description is below it.
+			const FUiRectangle Version = Test.RequireItem(std::format("Plugins/Version/{}", Name));
+			CHECK(Version.Left > Box.Right);
+			CHECK(Version.Top < Box.Bottom);
+			CHECK(Version.Bottom > Box.Top);
+			CHECK(Test.RequireItem(std::format("Plugins/Description/{}", Name)).Top >= Box.Bottom);
+		}
+		// Only the dependent plugin depends on another, and says so below its description.
+		CHECK_FALSE(Test.HasItem("Plugins/Dependencies/TestPluginBase"));
+		CHECK(Test.RequireItem("Plugins/Dependencies/TestPluginDependent").Top >=
+			Test.RequireItem("Plugins/Description/TestPluginDependent").Bottom);
+		// Each row is above the next.
+		CHECK(Test.RequireItem("Plugins/Description/TestPluginBase").Bottom <=
+			Test.RequireItem("Plugins/Box/TestPluginDependent").Top);
+	}
+
 	TEST_CASE("Ticking the dependent plugin enables it with its dependency, and unticking it disables it alone")
 	{
 		const FScopedTempDirectory Directory;
@@ -200,10 +230,11 @@ TEST_SUITE("FPluginsDialog")
 		CHECK(CountMessagesBeginningWith(Test.Capture, "LogEditor", RefusedDisable) == 1);
 		// What a sentence says cannot be read off the surface. The command's is long enough to be broken into two
 		// lines, which are higher than a box, where a line is lower, and is written in the colour of errors, below the
-		// rows, of which the dependent plugin's is the last, and above Close.
+		// rows, of which the dependent plugin's is the last and ends in the plugins that it depends on, and above
+		// Close.
 		const FUiRectangle Sentence = Test.RequireItem("Plugins/Error");
 		CHECK(Sentence.GetHeight() > Test.RequireItem("Plugins/Box/TestPluginBase").GetHeight());
-		CHECK(Sentence.Top >= Test.RequireItem("Plugins/Box/TestPluginDependent").Bottom);
+		CHECK(Sentence.Top >= Test.RequireItem("Plugins/Dependencies/TestPluginDependent").Bottom);
 		CHECK(Sentence.Bottom <= Test.RequireItem("Plugins/Close").Top);
 		CHECK(CountErrorPixels(Test.ReadPicture(), Sentence) > MinErrorPixelCount);
 
