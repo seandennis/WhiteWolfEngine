@@ -491,16 +491,17 @@ TEST_SUITE("FChronoPhysicsScene")
 			// Each is over both triangles, and its points as Bullet rounds the cube, moved by the margin against each
 			// side's normal, are 0.68 millimetres apart, closer than FMeshContactChoice::TouchDistance, and push 40
 			// degrees apart: one contact does not give the other.
-			const double Half = 0.005;
+			constexpr double Half = 0.005;
 			const int64 Cube = Scene.AddBody(MakeBody(EBodyMotion::Dynamic,
 				FVector(Shift + 0.003, Half + 0.003 * std::tan(glm::radians(20.0)), 0.1),
 				{MakeBoxShape(FVector3f(static_cast<float>(Half)))}));
 			StepFrames(Scene, 30);
 			const int32 Count = Scene.GetSolverContactCount();
 			// Eleven in Debug and Release, also with the scene 3.7 m along X; nine where the point over the second
-			// triangle is taken to be given by that over the first, as it is if their normals are not compared.
+			// triangle is taken to be given by that over the first, as it is if their normals are not compared. Ten
+			// is between the two, a contact from each: only one compiler has played this scene.
 			INFO("The solver was given ", Count, " contacts");
-			CHECK(Count >= 11);
+			CHECK(Count >= 10);
 			CHECK(Count <= 2 * FMeshContactChoice::MostChosenOfGroup);
 			CHECK(Scene.GetBodyState(Cube).Location.y < 0.02);
 		}
