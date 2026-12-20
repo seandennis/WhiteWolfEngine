@@ -237,16 +237,6 @@ bool WScene::SetWorldOrigin(const FWorldSector& NewOrigin)
 		WW_LOG(LogScene, Warning, "{}: it has been destroyed", Refusal);
 		return false;
 	}
-	if (bIsPlaying)
-	{
-		WW_LOG(LogScene, Warning, "{}: it plays, and its world origin is moved only outside a game", Refusal);
-		return false;
-	}
-	if (NewOrigin == WorldOrigin)
-	{
-		return true;
-	}
-
 	const std::optional<FVector> Shift = FWorldSector::FindShift(WorldOrigin, NewOrigin);
 	if (!Shift.has_value())
 	{
@@ -261,6 +251,30 @@ bool WScene::SetWorldOrigin(const FWorldSector& NewOrigin)
 		return false;
 	}
 
+	// Inside a play call the frame goes on, and has to see one origin to its end: the step of the physics compares the
+	// entities with what it read back from them, and the sound measures every source from the listener.
+	if (PlayCallDepth > 0)
+	{
+		KeptWorldOrigin = NewOrigin;
+		return true;
+	}
+	KeptWorldOrigin.reset();
+	if (NewOrigin != WorldOrigin)
+	{
+		MoveWorldOrigin(NewOrigin, *Shift);
+	}
+	return true;
+}
+
+void WScene::MoveWorldOrigin(const FWorldSector& NewOrigin, const FVector& Added)
+{
+	// Before the roots move, so that the physics can tell the entities that something moved since its last step from
+	// those that only the shift moves.
+	if (PhysicsWorld != nullptr)
+	{
+		PhysicsWorld->NoteUnseenMoves();
+	}
+
 	// A finite place plus a shift of at most 2^53 metres is finite, and a coordinate that is not finite stays what it
 	// was, so every root is moved and none can stop the move.
 	for (const TObjectPtr<WEntity>& Root : RootEntities)
@@ -270,11 +284,15 @@ bool WScene::SetWorldOrigin(const FWorldSector& NewOrigin)
 			continue;
 		}
 		FTransform Transform = Root->GetRelativeTransform();
-		Transform.Location += *Shift;
+		Transform.Location += Added;
 		Root->SetRelativeTransform(Transform);
 	}
 	WorldOrigin = NewOrigin;
-	return true;
+
+	if (PhysicsWorld != nullptr)
+	{
+		PhysicsWorld->ShiftOrigin(Added);
+	}
 }
 
 void WScene::BeginPlay(double FrameSeconds, const FPlayServices& Services)
@@ -369,6 +387,25 @@ void WScene::StepFrame()
 	// Last, so that a sound that anything in the frame played, also in a collision callback, begins with the frame,
 	// and is heard where the physics has put its entity.
 	AudioWorld->Step(*this);
+
+	// After everything else in the frame, which has seen one origin. The origin is the one that the request was taken
+	// against, as nothing between a play call and here moves it, so FindShift gives the shift that it gave then.
+	if (KeptWorldOrigin.has_value())
+	{
+		const FWorldSector NewOrigin = *KeptWorldOrigin;
+		KeptWorldOrigin.reset();
+		if (NewOrigin != WorldOrigin)
+		{
+			const std::optional<FVector> Shift = FWorldSector::FindShift(WorldOrigin, NewOrigin);
+			WW_CHECKF(Shift.has_value(),
+				"Scene '{}' kept a world origin [{}, {}, {}] that it cannot be measured from",
+				Name,
+				NewOrigin.X,
+				NewOrigin.Y,
+				NewOrigin.Z);
+			MoveWorldOrigin(NewOrigin, *Shift);
+		}
+	}
 }
 
 void WScene::EndPlay()
@@ -398,6 +435,9 @@ void WScene::EndPlay()
 	PhysicsWorld.reset();
 	PhysicsBackend = nullptr;
 	AudioWorld.reset();
+
+	// A request of the last frames' play calls, or of the components as they ended, has no frame left to end.
+	KeptWorldOrigin.reset();
 }
 
 bool WScene::IsPlaying() const

@@ -143,6 +143,44 @@ void FPhysicsWorld::Step(WScene& Scene, double Seconds)
 	TellTouches(Scene, Contacts);
 }
 
+void FPhysicsWorld::NoteUnseenMoves()
+{
+	for (std::pair<const int64, FBody>& Entry : Bodies)
+	{
+		FBody& Body = Entry.second;
+		const WEntity* const Entity = Body.Entity.Get();
+		if (Entity != nullptr && Body.Inputs.Motion == EBodyMotion::Dynamic &&
+			IsMovedFromReadBack(Body, Entity->GetWorldTransform()))
+		{
+			Body.bWasMovedBeforeShift = true;
+		}
+	}
+}
+
+void FPhysicsWorld::ShiftOrigin(const FVector& Added)
+{
+	// Whole metres added to whole metres, exact. The points of the touches that are kept are not moved: a point is read
+	// only by the telling of the step that found the touch, and a touch that is kept has been told of.
+	if (Origin.has_value())
+	{
+		*Origin += Added;
+	}
+
+	// Read again, never moved by arithmetic: below a parent the entity's place is a sum of the parent's and the
+	// child's, which after the shift can come out a step of double precision apart from the place moved by the shift,
+	// and would then be taken for a move. A body noted as moved keeps its mark, which moves it in the next step
+	// whatever was read back.
+	for (std::pair<const int64, FBody>& Entry : Bodies)
+	{
+		FBody& Body = Entry.second;
+		const WEntity* const Entity = Body.Entity.Get();
+		if (Entity != nullptr && Body.Inputs.Motion == EBodyMotion::Dynamic)
+		{
+			Body.ReadBack = Entity->GetWorldTransform();
+		}
+	}
+}
+
 void FPhysicsWorld::RemoveBody(const WRigidBodyComponent& RigidBody)
 {
 	const auto Found = Bodies.find(RigidBody.GetId());
@@ -364,6 +402,11 @@ void FPhysicsWorld::WarnOfChange(const WRigidBodyComponent& RigidBody, FBody& Bo
 			JoinWithAnd(Changes)));
 }
 
+bool FPhysicsWorld::IsMovedFromReadBack(const FBody& Body, const FTransform& World)
+{
+	return World.Location != Body.ReadBack.Location || World.Rotation != Body.ReadBack.Rotation;
+}
+
 void FPhysicsWorld::MoveMovedBodies(const std::vector<WRigidBodyComponent*>& RigidBodies)
 {
 	for (const WRigidBodyComponent* const RigidBody : RigidBodies)
@@ -376,9 +419,11 @@ void FPhysicsWorld::MoveMovedBodies(const std::vector<WRigidBodyComponent*>& Rig
 
 		// Compared with what was read back after the last write, not with what was written: below a parent, the entity
 		// holds the place a little apart from the value written, and that is no move. The write of this step reads the
-		// entity back again after a move.
+		// entity back again after a move. A move that the origin's shift came after was noted before the shift, which
+		// moved the entity again.
 		const FTransform World = RigidBody->GetOwner()->GetWorldTransform();
-		const bool bWasMoved = World.Location != Body->ReadBack.Location || World.Rotation != Body->ReadBack.Rotation;
+		const bool bWasMoved = Body->bWasMovedBeforeShift || IsMovedFromReadBack(*Body, World);
+		Body->bWasMovedBeforeShift = false;
 		if (!bWasMoved)
 		{
 			continue;

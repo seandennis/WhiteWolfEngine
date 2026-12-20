@@ -226,37 +226,188 @@ TEST_SUITE("WScene")
 		CHECK(Capture.GetMessages().empty());
 	}
 
-	TEST_CASE("A scene that plays, or that has been destroyed, is not moved")
+	TEST_CASE("A scene that has been destroyed is not moved")
 	{
 		const FScopedSceneTest SceneTest;
 		const FScopedTestScene Scene;
 		Scene->SetName("Field");
 		CreatePlaced(*Scene.Get(), "Crate", nullptr, FVector(1.0, 0.0, 0.0), 1.0f);
-		const std::string Before = FSceneSerializer::SaveToText(*Scene.Get());
+		Scene->Destroy();
+		const FScopedLogCapture Capture;
+		CHECK_FALSE(Scene->SetWorldOrigin(MakeSector(0, 0, 1)));
+		CHECK(Scene->GetWorldOrigin() == FWorldSector());
+		CHECK(GetOnlyWarning(Capture) ==
+			"Scene 'Field' cannot be measured from the sector [0, 0, 1]: it has been destroyed");
+	}
+}
 
-		SUBCASE("Playing")
-		{
-			Scene->BeginPlay();
-			const FScopedLogCapture Capture;
-			CHECK_FALSE(Scene->SetWorldOrigin(MakeSector(0, 0, 1)));
-			CHECK(GetOnlyWarning(Capture) ==
-				"Scene 'Field' cannot be measured from the sector [0, 0, 1]: it plays, and its world origin is moved "
-				"only outside a game");
-			Scene->EndPlay();
-			CHECK(FSceneSerializer::SaveToText(*Scene.Get()) == Before);
+namespace
+{
+	/** A scene that plays, with a root that a ticking component carries, and the origin read in every tick. */
+	struct FGameOriginTest
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		WEntity* Crate = nullptr;
+		WTestPlayComponent* Mover = nullptr;
 
-			// Once the game has ended, it is moved.
-			CHECK(Scene->SetWorldOrigin(MakeSector(0, 0, 1)));
-		}
-		SUBCASE("Destroyed")
+		FGameOriginTest()
 		{
-			Scene->Destroy();
-			const FScopedLogCapture Capture;
-			CHECK_FALSE(Scene->SetWorldOrigin(MakeSector(0, 0, 1)));
-			CHECK(Scene->GetWorldOrigin() == FWorldSector());
-			CHECK(GetOnlyWarning(Capture) ==
-				"Scene 'Field' cannot be measured from the sector [0, 0, 1]: it has been destroyed");
+			Scene->SetName("Field");
+			Crate = CreatePlaced(*Scene.Get(), "Crate", nullptr, FVector(1.0, 2.0, 3.0), 1.0f);
+			Mover = Crate->AddComponent<WTestPlayComponent>();
+			REQUIRE(Mover != nullptr);
+			Mover->Label = "Mover";
 		}
+
+		/** Has every tick of a frame ask for the origins given, in order, and write down the origin that it reads. */
+		void AskInFrame(int64 Frame, std::vector<FWorldSector> Origins, std::vector<std::string>& OutLines) const
+		{
+			FTestComponentStats::Get().OnTick = [Frame, Origins = std::move(Origins), &OutLines](
+													WTestComponent& Component)
+			{
+				WScene* const Playing = Component.GetScene();
+				if (Playing->GetPlayedFrameCount() != Frame)
+				{
+					return;
+				}
+				for (const FWorldSector& Origin : Origins)
+				{
+					const bool bTaken = Playing->SetWorldOrigin(Origin);
+					const FWorldSector Now = Playing->GetWorldOrigin();
+					OutLines.push_back(
+						std::format("{} [{}, {}, {}]", bTaken ? "taken" : "refused", Now.X, Now.Y, Now.Z));
+				}
+			};
+		}
+	};
+}
+
+TEST_SUITE("WScene world origin in a game")
+{
+	TEST_CASE("Between frames a game is measured from another sector at once")
+	{
+		const FGameOriginTest Test;
+		Test.Scene->BeginPlay();
+		Test.Scene->StepFrame();
+		const FScopedLogCapture Capture;
+
+		CHECK(Test.Scene->SetWorldOrigin(MakeSector(1, 0, -1)));
+
+		CHECK(Test.Scene->GetWorldOrigin() == MakeSector(1, 0, -1));
+		CHECK(Test.Crate->GetRelativeTransform().Location == FVector(1.0 - 1024.0, 2.0, 3.0 + 1024.0));
+		CHECK(Capture.GetMessages().empty());
+		Test.Scene->StepFrame();
+		CHECK(Test.Scene->GetWorldOrigin() == MakeSector(1, 0, -1));
+		Test.Scene->EndPlay();
+	}
+
+	TEST_CASE("A request from a tick is kept, the last winning, and done at the end of the frame")
+	{
+		const FGameOriginTest Test;
+		std::vector<std::string> Lines;
+		Test.AskInFrame(2, {MakeSector(5, 0, 0), MakeSector(0, 3, 0)}, Lines);
+		Test.Scene->BeginPlay();
+		Test.Scene->StepFrame();
+		CHECK(Test.Scene->GetWorldOrigin() == FWorldSector());
+
+		const FScopedLogCapture Capture;
+		Test.Scene->StepFrame();
+
+		// The ticks read the origin as it was; the frame ends measured from the last request.
+		CHECK(Lines == std::vector<std::string>{"taken [0, 0, 0]", "taken [0, 0, 0]"});
+		CHECK(Test.Scene->GetWorldOrigin() == MakeSector(0, 3, 0));
+		CHECK(Test.Crate->GetRelativeTransform().Location == FVector(1.0, 2.0 - 3.0 * 1024.0, 3.0));
+		CHECK(Capture.GetMessages().empty());
+
+		// Nothing is kept for the next frame.
+		Test.Scene->StepFrame();
+		CHECK(Test.Scene->GetWorldOrigin() == MakeSector(0, 3, 0));
+		Test.Scene->EndPlay();
+	}
+
+	TEST_CASE("A request for the origin that the scene has, after another in the same frame, leaves it there")
+	{
+		const FGameOriginTest Test;
+		std::vector<std::string> Lines;
+		Test.AskInFrame(1, {MakeSector(5, 0, 0), FWorldSector()}, Lines);
+		Test.Scene->BeginPlay();
+
+		Test.Scene->StepFrame();
+
+		CHECK(Lines.size() == 2);
+		CHECK(Test.Scene->GetWorldOrigin() == FWorldSector());
+		CHECK(Test.Crate->GetRelativeTransform().Location == FVector(1.0, 2.0, 3.0));
+		Test.Scene->EndPlay();
+	}
+
+	TEST_CASE("A request from a tick that no shift reaches is refused, and what was kept before it stays")
+	{
+		const FGameOriginTest Test;
+		std::vector<std::string> Lines;
+		Test.AskInFrame(1, {MakeSector(0, 0, 7), MakeSector(FWorldSector::MaxShiftSectors + 1, 0, 0)}, Lines);
+		Test.Scene->BeginPlay();
+		const FScopedLogCapture Capture;
+
+		Test.Scene->StepFrame();
+
+		CHECK(Lines == std::vector<std::string>{"taken [0, 0, 0]", "refused [0, 0, 0]"});
+		CHECK(GetOnlyWarning(Capture) ==
+			"Scene 'Field' cannot be measured from the sector [8796093022209, 0, 0]: it is measured from [0, 0, 0], "
+			"and "
+			"the two are more than 8796093022208 sectors apart along an axis");
+		CHECK(Test.Scene->GetWorldOrigin() == MakeSector(0, 0, 7));
+		Test.Scene->EndPlay();
+	}
+
+	TEST_CASE("A request from a component that begins play is done at the end of the first frame")
+	{
+		const FGameOriginTest Test;
+		FTestComponentStats::Get().OnBeginPlay = [](WTestComponent& Component)
+		{
+			CHECK(Component.GetScene()->SetWorldOrigin(MakeSector(-2, 0, 0)));
+		};
+
+		Test.Scene->BeginPlay();
+		CHECK(Test.Scene->GetWorldOrigin() == FWorldSector());
+		Test.Scene->StepFrame();
+		CHECK(Test.Scene->GetWorldOrigin() == MakeSector(-2, 0, 0));
+		CHECK(Test.Crate->GetRelativeTransform().Location == FVector(1.0 + 2048.0, 2.0, 3.0));
+		Test.Scene->EndPlay();
+	}
+
+	TEST_CASE("A request that is kept when the game ends is dropped")
+	{
+		const FGameOriginTest Test;
+
+		SUBCASE("Kept as play begins, and no frame played")
+		{
+			FTestComponentStats::Get().OnBeginPlay = [](WTestComponent& Component)
+			{
+				CHECK(Component.GetScene()->SetWorldOrigin(MakeSector(4, 0, 0)));
+			};
+			Test.Scene->BeginPlay();
+		}
+		SUBCASE("Asked as a component ends play")
+		{
+			FTestComponentStats::Get().OnEndPlay = [](WTestComponent& Component, EEndPlayReason)
+			{
+				CHECK(Component.GetScene()->SetWorldOrigin(MakeSector(4, 0, 0)));
+			};
+			Test.Scene->BeginPlay();
+			Test.Scene->StepFrame();
+		}
+		Test.Scene->EndPlay();
+
+		CHECK(Test.Scene->GetWorldOrigin() == FWorldSector());
+		CHECK(Test.Crate->GetRelativeTransform().Location == FVector(1.0, 2.0, 3.0));
+		// The next game begins with nothing kept.
+		FTestComponentStats::Get().OnBeginPlay = nullptr;
+		FTestComponentStats::Get().OnEndPlay = nullptr;
+		Test.Scene->BeginPlay();
+		Test.Scene->StepFrame();
+		CHECK(Test.Scene->GetWorldOrigin() == FWorldSector());
+		Test.Scene->EndPlay();
 	}
 }
 

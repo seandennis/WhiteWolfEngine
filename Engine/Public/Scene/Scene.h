@@ -14,6 +14,7 @@
 #include "Scene/PlayServices.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -142,11 +143,20 @@ public:
 	 * eighths of a metre does within 2^49 metres of it, comes out exact. A root at a place that is not finite along an
 	 * axis keeps that coordinate and has the others moved. The same sector again does nothing.
 	 *
-	 * Refused, with a warning to LogScene and nothing changed, for a scene that has been destroyed, for one that plays
-	 * and for a sector that FindShift gives no shift to.
+	 * In a game, the physics origin moves with the roots, by the same whole metres, so that the physics backend is
+	 * given the numbers that it would have been given without the move, and a dynamic body whose entity something
+	 * moved since the last step is still moved to it by the next step. Between frames the move is done at once. From
+	 * inside a play call, a component's BeginPlay, Tick or EndPlay or a collision or trigger callback, it is kept, the
+	 * last request taken winning, and done at the end of the frame, after the sound of the game has stepped, so that a
+	 * frame sees one origin; until then GetWorldOrigin says the origin as it was. A request that is kept when the game
+	 * ends is dropped.
+	 *
+	 * Refused, with a warning to LogScene and nothing changed or kept, for a scene that has been destroyed and for a
+	 * sector that FindShift gives no shift to from the origin that the scene is measured from now. A request that is
+	 * taken is done.
 	 *
 	 * @param NewOrigin The sector to measure the scene from.
-	 * @return True if the scene is measured from NewOrigin.
+	 * @return True if the scene is measured from NewOrigin, or will be at the end of the frame.
 	 */
 	WFUNCTION(BlueprintCallable, Category = "World")
 	bool SetWorldOrigin(const FWorldSector& NewOrigin);
@@ -273,6 +283,15 @@ private:
 	/** Returns the audio of the game, from BeginPlay until EndPlay has ended the play of every component, or null. */
 	FAudioWorld* GetAudioWorld() const;
 
+	/**
+	 * Measures the scene from another sector, which FindShift has given the shift to: the roots, the origin and, in a
+	 * game, the physics. Nothing in it can fail.
+	 *
+	 * @param NewOrigin The sector to measure the scene from.
+	 * @param Added What is added to every place of the scene, FindShift from the origin to NewOrigin.
+	 */
+	void MoveWorldOrigin(const FWorldSector& NewOrigin, const FVector& Added);
+
 	/** Has a component begin play, counting the call in PlayCallDepth. */
 	void BeginComponentPlay(WComponent& Component);
 
@@ -334,6 +353,9 @@ private:
 	 * structure ("WorldOrigin"), and only SetWorldOrigin changes it, moving the roots with it.
 	 */
 	FWorldSector WorldOrigin;
+
+	/** The sector that a play call of the frame asked to measure the scene from last, done at the end of the frame. */
+	std::optional<FWorldSector> KeptWorldOrigin;
 
 	/** Every entity and component of the scene by identifier. Weak, because the tree above is what owns them. */
 	std::unordered_map<int64, FWeakObjectPtr> ObjectsById;

@@ -109,6 +109,25 @@ public:
 	void Step(WScene& Scene, double Seconds);
 
 	/**
+	 * Notes the dynamic bodies whose entities something other than the physics moved since the last step, by the
+	 * comparison of step 2, before the scene moves its origin (WScene::SetWorldOrigin): the shift, which moves every
+	 * entity, would hide that, and the next step moves those bodies to their entities as it would have without it.
+	 */
+	void NoteUnseenMoves();
+
+	/**
+	 * Moves the physics with a scene whose origin moved, after its roots were moved (D-130): the physics origin, if the
+	 * game has made a body, by the metres added to every place of the scene; and what was read back from the entity of
+	 * every dynamic body, read again, as below a parent the entity's place is a sum that comes out in the last bit
+	 * apart from one moved by arithmetic. The physics scene is told nothing: every number that it is given after is the
+	 * number that it would have been given, as the bodies and the physics origin move by the same whole metres. The
+	 * origin is not brought nearer the bodies.
+	 *
+	 * @param Added What was added to every place of the scene, whole sectors of metres.
+	 */
+	void ShiftOrigin(const FVector& Added);
+
+	/**
 	 * Takes the body of a rigid body out of the physics scene, if it has one. The pairs of bodies that it is one of end
 	 * in the next step, as the physics scene reports it in no contact from now on.
 	 */
@@ -205,6 +224,12 @@ private:
 		 */
 		FTransform ReadBack;
 
+		/**
+		 * True where a dynamic body's entity had been moved by something other than the physics when the scene's origin
+		 * moved (NoteUnseenMoves), until the next step moves the body to it (step 2).
+		 */
+		bool bWasMovedBeforeShift = false;
+
 		/** True once the game has warned that what the body was made from changed. */
 		bool bHasWarnedOfChange = false;
 	};
@@ -272,7 +297,13 @@ private:
 	/** Warns once if what a body would be made from now is not what it was made from. */
 	static void WarnOfChange(const WRigidBodyComponent& RigidBody, FBody& Body);
 
-	/** Step 2: moves the dynamic bodies whose entities were moved by something other than the physics. */
+	/** Returns true if the entity of a dynamic body is elsewhere than what was read back from it (step 2). */
+	static bool IsMovedFromReadBack(const FBody& Body, const FTransform& World);
+
+	/**
+	 * Step 2: moves the dynamic bodies whose entities were moved by something other than the physics, also those that
+	 * were noted as moved when the scene's origin moved.
+	 */
 	void MoveMovedBodies(const std::vector<WRigidBodyComponent*>& RigidBodies);
 
 	/** Step 3: gives every kinematic body its entity's place as a target. */
