@@ -16,6 +16,7 @@
 #include <cmath>
 #include <functional>
 #include <numbers>
+#include <utility>
 #include <vector>
 
 namespace
@@ -404,7 +405,7 @@ TEST_SUITE("FChronoPhysicsScene")
 		CHECK(Runs[1].End.y < -1.0);
 	}
 
-	TEST_CASE("Pushes a crate begun 2 cm inside the wall of a step of a mesh out of the wall, and holds it against it")
+	TEST_CASE("Pushes a crate begun 2 cm inside the wall of a step of a mesh out of the wall, as a step of boxes does")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;
 		constexpr float StepX = 1.0f;
@@ -413,7 +414,7 @@ TEST_SUITE("FChronoPhysicsScene")
 		{
 			CAPTURE(StepHeight);
 			// A floor at y = 0 up to a wall across X at StepX, which faces -X, and the top of the step beyond it, each
-			// two triangles that share their corners.
+			// two triangles that share their corners; and the same step of two box colliders.
 			FPhysicsShape Shape;
 			Shape.Kind = EPhysicsShapeKind::Mesh;
 			Shape.Friction = 0.5f;
@@ -426,30 +427,46 @@ TEST_SUITE("FChronoPhysicsScene")
 				FVector3f(StepX + 2.0f, StepHeight, 1.0f),
 				FVector3f(StepX + 2.0f, StepHeight, -1.0f)};
 			Shape.Indices = {0, 1, 2, 0, 2, 3, 3, 2, 4, 3, 4, 5, 5, 4, 6, 5, 6, 7};
-			FChronoPhysicsScene Scene;
-			Scene.AddBody(MakeBody(EBodyMotion::Static, FVector(0.0), {Shape}));
-			const int64 Crate = Scene.AddBody(MakeBody(EBodyMotion::Dynamic,
-				FVector(StepX - HalfSize + 0.02, HalfSize, 0.0),
-				{MakeBoxShape(FVector3f(HalfSize))}));
-			// Thrown against the wall at a metre a second, as the crate of D-126's test that slides into a step comes.
-			Scene.SetLinearVelocity(Crate, FVector3f(1.0f, 0.0f, 0.0f));
-			double Highest = 0.0;
-			for (int32 Frame = 0; Frame < PlayFrames; ++Frame)
+			FPhysicsShape Floor = MakeBoxShape(FVector3f(2.0f, 0.5f, 1.0f));
+			Floor.Offset = FVector3f(StepX - 2.0f, -0.5f, 0.0f);
+			FPhysicsShape Step = MakeBoxShape(FVector3f(1.0f, (StepHeight + 1.0f) / 2.0f, 1.0f));
+			Step.Offset = FVector3f(StepX + 1.0f, (StepHeight - 1.0f) / 2.0f, 0.0f);
+			// Where the crate ends, and how high its middle goes.
+			const auto Play = [&](const std::vector<FPhysicsShape>& Ground)
 			{
-				StepFrames(Scene, 1);
-				Highest = std::max(Highest, Scene.GetBodyState(Crate).Location.y);
-			}
-			const FPhysicsBodyState State = Scene.GetBodyState(Crate);
+				FChronoPhysicsScene Scene;
+				Scene.AddBody(MakeBody(EBodyMotion::Static, FVector(0.0), Ground));
+				const int64 Crate = Scene.AddBody(MakeBody(EBodyMotion::Dynamic,
+					FVector(StepX - HalfSize + 0.02, HalfSize, 0.0),
+					{MakeBoxShape(FVector3f(HalfSize))}));
+				// Thrown against the wall at a metre a second, as the crate of D-126's test that slides into a step
+				// comes. Pushed out of the wall, it comes back off it at 0.65 to 0.8 m/s, and friction stops it 8 to
+				// 9 cm from the wall, as much off a step of boxes as off the mesh.
+				Scene.SetLinearVelocity(Crate, FVector3f(1.0f, 0.0f, 0.0f));
+				double Highest = 0.0;
+				for (int32 Frame = 0; Frame < PlayFrames; ++Frame)
+				{
+					StepFrames(Scene, 1);
+					Highest = std::max(Highest, Scene.GetBodyState(Crate).Location.y);
+				}
+				return std::pair<FVector, double>(Scene.GetBodyState(Crate).Location, Highest);
+			};
+			const auto [MeshEnd, MeshHighest] = Play({Shape});
+			const auto [BoxEnd, BoxHighest] = Play({Floor, Step});
 			INFO("step x ",
-				State.Location.x - (StepX - HalfSize),
+				MeshEnd.x - (StepX - HalfSize),
+				" boxes ",
+				BoxEnd.x - (StepX - HalfSize),
 				" y ",
-				State.Location.y - HalfSize,
+				MeshEnd.y - HalfSize,
 				" highest ",
-				Highest - HalfSize);
-			CHECK(State.Location.x <= StepX - HalfSize + 0.005);
-			CHECK(State.Location.x >= StepX - HalfSize - 0.2);
-			CheckNear(State.Location.y, HalfSize, 0.001);
-			CHECK(Highest <= HalfSize + 0.06);
+				MeshHighest - HalfSize,
+				" boxes ",
+				BoxHighest - HalfSize);
+			CHECK(MeshEnd.x <= StepX - HalfSize + 0.005);
+			CheckNear(MeshEnd.x, BoxEnd.x, 0.012);
+			CheckNear(MeshEnd.y, HalfSize, 0.001);
+			CHECK(MeshHighest <= HalfSize + 0.06);
 		}
 	}
 
