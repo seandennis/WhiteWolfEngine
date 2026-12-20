@@ -382,6 +382,60 @@ TEST_SUITE("WComponent physics callbacks")
 		CHECK(AfterEnd.empty());
 	}
 
+	TEST_CASE("An entity that gets a new body while it touches is told the end of the old pair and a new beginning")
+	{
+		const FTouchTest Test;
+		WEntity* const Crate = CreateBody(*Test.Scene.Get(), "Crate", FVector(0.0, 1.0, 0.0), EBodyMotion::Dynamic);
+		CreateBody(*Test.Scene.Get(), "Floor", FVector(0.0), EBodyMotion::Static);
+		Test.BeginPlay();
+		const FCalls Began = Test.StepWith({MakeCollision(1, 2)});
+
+		// Between two frames: the crate's rigid body goes, taking body 1 out, and a new one comes, which begins in the
+		// next frame and is made body 3 by its step. Pairs are kept by bodies, so the crate on the floor is a new pair.
+		WRigidBodyComponent* const OldBody = Crate->FindComponent<WRigidBodyComponent>();
+		REQUIRE(OldBody != nullptr);
+		OldBody->Destroy();
+		REQUIRE(Crate->AddComponent<WRigidBodyComponent>() != nullptr);
+		// The test's physics reports no contact of the removed body 1.
+		const FCalls Replaced = Test.StepWith({MakeCollision(1, 2), MakeCollision(3, 2)});
+
+		CHECK(Began ==
+			FCalls{"Crate CollisionBegin Floor (0, 1, 0) (0.48, 0.6, 0.64)",
+				"Floor CollisionBegin Crate (0, 1, 0) (-0.48, -0.6, -0.64)"});
+		CHECK(FTestPhysicsRecord::Get().FindCalls({"AddBody ", "RemoveBody "}) == FCalls{"AddBody 3"});
+		CHECK(Replaced ==
+			FCalls{"Crate CollisionEnd Floor",
+				"Floor CollisionEnd Crate",
+				"Crate CollisionBegin Floor (0, 1, 0) (0.48, 0.6, 0.64)",
+				"Floor CollisionBegin Crate (0, 1, 0) (-0.48, -0.6, -0.64)"});
+		CHECK(GetPhysicsWarnings(Test.Capture).empty());
+	}
+
+	TEST_CASE("The end of a game ends no pair: its components end play and are told nothing of what touched")
+	{
+		const FTouchTest Test;
+		CreateBody(*Test.Scene.Get(), "Crate", FVector(0.0, 1.0, 0.0), EBodyMotion::Dynamic);
+		CreateBody(*Test.Scene.Get(), "Floor", FVector(0.0), EBodyMotion::Static);
+		CreateBody(*Test.Scene.Get(), "Zone", FVector(0.0, 2.0, 0.0), EBodyMotion::Static);
+		Test.BeginPlay();
+		const FCalls Began = Test.StepWith({MakeCollision(1, 2), MakeTriggerContact(1, 3)});
+		FTestPhysicsRecord::Get().Calls.clear();
+
+		Test.Scene->EndPlay();
+
+		CHECK(Began.size() == 4);
+		// The rigid bodies end play in the reverse of the scene's order, each taking its body out, and the physics
+		// scene goes: no collision ends and no trigger is left.
+		CHECK(
+			FTestPhysicsRecord::Get().Calls == FCalls{"RemoveBody 3", "RemoveBody 2", "RemoveBody 1", "DestroyScene"});
+		for (const WEntity* const Entity : Test.Scene->GetAllEntities())
+		{
+			const WTestTouchComponent* const Touch = Entity->FindComponent<WTestTouchComponent>();
+			REQUIRE(Touch != nullptr);
+			CHECK_FALSE(Touch->HasBegunPlay());
+		}
+	}
+
 	TEST_CASE("A component that destroys its own entity when it is told ends the telling of that entity")
 	{
 		const FTouchTest Test;
