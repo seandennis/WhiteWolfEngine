@@ -3,6 +3,9 @@
 #include "Math/Transform.h"
 #include "Math/Vector.h"
 #include "Math/WorldSector.h"
+#include "Object/Class.h"
+#include "Reflection/Function.h"
+#include "Reflection/Property.h"
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
@@ -19,6 +22,7 @@
 #include <optional>
 #include <ostream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // The world origin of a scene (WScene::GetWorldOrigin, SetWorldOrigin, D-130): the sector of the world that the
@@ -256,5 +260,316 @@ TEST_SUITE("WScene")
 			CHECK(GetOnlyWarning(Capture) ==
 				"Scene 'Field' cannot be measured from the sector [0, 0, 1]: it has been destroyed");
 		}
+	}
+}
+
+namespace
+{
+	/** What GetAbsoluteLocation gave, with outputs that start at values it never gives, to see them left alone. */
+	struct FAbsolutePlace
+	{
+		bool bFound = false;
+		FWorldSector Sector = MakeSector(77, 77, 77);
+		FVector Location = FVector(7777.0);
+	};
+
+	FAbsolutePlace FindAbsolutePlace(const WEntity& Entity)
+	{
+		FAbsolutePlace Place;
+		Place.bFound = Entity.GetAbsoluteLocation(Place.Sector, Place.Location);
+		return Place;
+	}
+
+	/** Checks that GetAbsoluteLocation failed and left its outputs as they were. */
+	void CheckNotFound(const FAbsolutePlace& Place)
+	{
+		CHECK_FALSE(Place.bFound);
+		CHECK(Place.Sector == MakeSector(77, 77, 77));
+		CHECK(Place.Location == FVector(7777.0));
+	}
+}
+
+TEST_SUITE("WEntity absolute location")
+{
+	TEST_CASE("The absolute place is the nearest sector and the metres from it, halfway away from zero")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		WEntity* const Crate = CreatePlaced(*Scene.Get(), "Crate", nullptr, FVector(1500.5, -300.25, 2047.0), 1.0f);
+		WEntity* const Halfway = CreatePlaced(*Scene.Get(), "Halfway", nullptr, FVector(512.0, -512.0, 0.0), 1.0f);
+		WEntity* const Base = CreatePlaced(*Scene.Get(), "Base", nullptr, FVector(2048.0, 0.0, -3072.0), 1.0f);
+		WEntity* const Arm = CreatePlaced(*Scene.Get(), "Arm", Base, FVector(100.25, 0.0, -600.0), 1.0f);
+		const FScopedLogCapture Capture;
+
+		const FAbsolutePlace CratePlace = FindAbsolutePlace(*Crate);
+		CHECK(CratePlace.bFound);
+		CHECK(CratePlace.Sector == MakeSector(1, 0, 2));
+		CHECK(CratePlace.Location == FVector(476.5, -300.25, -1.0));
+
+		const FAbsolutePlace HalfwayPlace = FindAbsolutePlace(*Halfway);
+		CHECK(HalfwayPlace.bFound);
+		CHECK(HalfwayPlace.Sector == MakeSector(1, -1, 0));
+		CHECK(HalfwayPlace.Location == FVector(-512.0, 512.0, 0.0));
+
+		// A child is placed by where it is in the world, not by its relative transform.
+		const FAbsolutePlace ArmPlace = FindAbsolutePlace(*Arm);
+		CHECK(ArmPlace.bFound);
+		CHECK(ArmPlace.Sector == MakeSector(2, 0, -4));
+		CHECK(ArmPlace.Location == FVector(100.25, 0.0, 424.0));
+
+		CHECK(Capture.GetMessages().empty());
+	}
+
+	TEST_CASE("A place where no sector is taken off is given as it is, a zero below zero too")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		WEntity* const Crate = CreatePlaced(*Scene.Get(), "Crate", nullptr, FVector(-0.0, 511.75, -0.0), 1.0f);
+
+		const FAbsolutePlace Place = FindAbsolutePlace(*Crate);
+
+		CHECK(Place.bFound);
+		CHECK(Place.Sector == FWorldSector());
+		CHECK(std::signbit(Place.Location.x));
+		CHECK(Place.Location.y == 511.75);
+		CHECK(std::signbit(Place.Location.z));
+	}
+
+	TEST_CASE("One place in the world gives the same absolute place at every world origin")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		// On quarters of a metre, which double precision holds 2^50 metres out, where a shift of 2^40 sectors takes
+		// them.
+		WEntity* const Crate = CreatePlaced(*Scene.Get(), "Crate", nullptr, FVector(1500.5, -300.25, 2047.0), 1.0f);
+		WEntity* const Base = CreatePlaced(*Scene.Get(), "Base", nullptr, FVector(-2048.0, 0.0, 3072.0), 1.0f);
+		WEntity* const Arm = CreatePlaced(*Scene.Get(), "Arm", Base, FVector(100.25, 0.0, -600.0), 1.0f);
+		const FAbsolutePlace CrateBefore = FindAbsolutePlace(*Crate);
+		const FAbsolutePlace ArmBefore = FindAbsolutePlace(*Arm);
+		REQUIRE(CrateBefore.bFound);
+		REQUIRE(ArmBefore.bFound);
+		const int64 Far = int64{1} << 40;
+
+		const std::array<FWorldSector, 4> Origins = {
+			MakeSector(1, 0, 0), MakeSector(0, -1, -1), MakeSector(Far, -Far, Far), MakeSector(0, 0, 0)};
+		for (const FWorldSector& Origin : Origins)
+		{
+			CAPTURE(Origin.X);
+			CAPTURE(Origin.Y);
+			REQUIRE(Scene->SetWorldOrigin(Origin));
+			const FAbsolutePlace CrateAfter = FindAbsolutePlace(*Crate);
+			const FAbsolutePlace ArmAfter = FindAbsolutePlace(*Arm);
+			CHECK(CrateAfter.bFound);
+			CHECK(CrateAfter.Sector == CrateBefore.Sector);
+			CHECK(CrateAfter.Location == CrateBefore.Location);
+			CHECK(ArmAfter.bFound);
+			CHECK(ArmAfter.Sector == ArmBefore.Sector);
+			CHECK(ArmAfter.Location == ArmBefore.Location);
+		}
+	}
+
+	TEST_CASE("An entity is put at an absolute place, at its scene's origin or at another sector, with its children")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		REQUIRE(Scene->SetWorldOrigin(MakeSector(3, 0, -2)));
+		WEntity* const Base = CreatePlaced(*Scene.Get(), "Base", nullptr, FVector(0.0), 2.0f);
+		WEntity* const Arm = CreatePlaced(*Scene.Get(), "Arm", Base, FVector(1.0, 0.0, 0.0), 1.0f);
+		WEntity* const Hand = CreatePlaced(*Scene.Get(), "Hand", Arm, FVector(0.5, 0.0, 0.0), 1.0f);
+		const FScopedLogCapture Capture;
+
+		// The sector of the scene's origin.
+		REQUIRE(Base->SetAbsoluteLocation(MakeSector(3, 0, -2), FVector(10.0, 20.0, 30.0)));
+		CHECK(Base->GetRelativeTransform().Location == FVector(10.0, 20.0, 30.0));
+		CHECK(Base->GetRelativeTransform().Scale == FVector3f(2.0f));
+
+		// Another sector: from [5, -1, -2] to [3, 0, -2] is 2 sectors along X and -1 along Y.
+		REQUIRE(Base->SetAbsoluteLocation(MakeSector(5, -1, -2), FVector(10.0, 20.0, 30.0)));
+		CHECK(Base->GetRelativeTransform().Location == FVector(2058.0, -1004.0, 30.0));
+		CHECK(Arm->GetWorldLocation() == FVector(2060.0, -1004.0, 30.0));
+
+		// A child keeps its parent and is given the relative transform that takes it there.
+		REQUIRE(Hand->SetAbsoluteLocation(MakeSector(3, 0, -3), FVector(-6.0, 4.0, 0.0)));
+		CHECK(Hand->GetParent() == Arm);
+		CHECK(Hand->GetWorldLocation() == FVector(-6.0, 4.0, -1024.0));
+		const FAbsolutePlace HandPlace = FindAbsolutePlace(*Hand);
+		CHECK(HandPlace.Sector == MakeSector(3, 0, -3));
+		CHECK(HandPlace.Location == FVector(-6.0, 4.0, 0.0));
+
+		// As far as a shift reaches: 2^43 sectors, 2^53 metres.
+		REQUIRE(
+			Base->SetAbsoluteLocation(MakeSector(3 + FWorldSector::MaxShiftSectors, 0, -2), FVector(2.0, 0.0, 0.0)));
+		CHECK(Base->GetRelativeTransform().Location == FVector(9007199254740994.0, 0.0, 0.0));
+
+		CHECK(Capture.GetMessages().empty());
+	}
+
+	TEST_CASE("An entity is not put at a sector further than a shift reaches, or at a place that is not finite")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		REQUIRE(Scene->SetWorldOrigin(MakeSector(-1, 0, 0)));
+		WEntity* const Crate = CreatePlaced(*Scene.Get(), "Crate", nullptr, FVector(1.0, 2.0, 3.0), 1.0f);
+		const std::string Before = FSceneSerializer::SaveToText(*Scene.Get());
+		const int64 Max = FWorldSector::MaxShiftSectors;
+		const double Infinity = std::numeric_limits<double>::infinity();
+		const double NotANumber = std::numeric_limits<double>::quiet_NaN();
+
+		struct FRefusal
+		{
+			FWorldSector Sector;
+			FVector Location;
+			std::string Warning;
+		};
+		const std::string FarStart = "SetAbsoluteLocation: entity 'Crate' was not moved: the sector ";
+		const std::string FarEnd =
+			" is more than 8796093022208 sectors from the scene's origin [-1, 0, 0] along an axis";
+		const std::vector<FRefusal> Refusals = {
+			{MakeSector(Max, 0, 0), FVector(0.0), FarStart + "[8796093022208, 0, 0]" + FarEnd},
+			{MakeSector(-1, Max + 1, 0), FVector(0.0), FarStart + "[-1, 8796093022209, 0]" + FarEnd},
+			{MakeSector(-1, 0, -Max - 1), FVector(0.0), FarStart + "[-1, 0, -8796093022209]" + FarEnd},
+			{MakeSector(std::numeric_limits<int64>::max(), 0, 0),
+				FVector(0.0),
+				FarStart + "[9223372036854775807, 0, 0]" + FarEnd},
+			{MakeSector(-1, 0, 0),
+				FVector(Infinity, 0.0, 0.0),
+				"SetAbsoluteLocation: entity 'Crate' was not moved: (inf, 0, 0) is not a place"},
+			{MakeSector(-1, 0, 0),
+				FVector(0.0, 0.0, NotANumber),
+				"SetAbsoluteLocation: entity 'Crate' was not moved: (0, 0, nan) is not a place"},
+		};
+		for (const FRefusal& Refusal : Refusals)
+		{
+			CAPTURE(Refusal.Warning);
+			const FScopedLogCapture Capture;
+			CHECK_FALSE(Crate->SetAbsoluteLocation(Refusal.Sector, Refusal.Location));
+			CHECK(GetOnlyWarning(Capture) == Refusal.Warning);
+			CHECK(FSceneSerializer::SaveToText(*Scene.Get()) == Before);
+		}
+
+		// One sector short of the furthest along X from the origin at -1 is the furthest from it.
+		CHECK(Crate->SetAbsoluteLocation(MakeSector(Max - 1, 0, 0), FVector(0.0)));
+	}
+
+	TEST_CASE("No absolute place is given of a destroyed entity, a place that is not finite, or one past every sector")
+	{
+		const FScopedSceneTest SceneTest;
+		const double Infinity = std::numeric_limits<double>::infinity();
+
+		SUBCASE("Not finite")
+		{
+			const FScopedTestScene Scene;
+			WEntity* const Lost = CreatePlaced(*Scene.Get(), "Lost", nullptr, FVector(0.0, -Infinity, 0.0), 1.0f);
+			const FScopedLogCapture Capture;
+			CheckNotFound(FindAbsolutePlace(*Lost));
+			CHECK(GetOnlyWarning(Capture) ==
+				"GetAbsoluteLocation: entity 'Lost' is at (0, -inf, 0), which is not a place");
+		}
+		SUBCASE("Past every sector, from the sector at the origin")
+		{
+			const FScopedTestScene Scene;
+			WEntity* const Far = CreatePlaced(*Scene.Get(), "Far", nullptr, FVector(0.0, 0.0, 1.0e300), 1.0f);
+			const FScopedLogCapture Capture;
+			CheckNotFound(FindAbsolutePlace(*Far));
+			CHECK(GetOnlyWarning(Capture) ==
+				"GetAbsoluteLocation: entity 'Far' is at (0, 0, 1e+300) from the sector [0, 0, 0], in a sector further "
+				"than 4611686018427387904 sectors from sector zero along an axis");
+		}
+		SUBCASE("At the last sector and one past it, from scenes measured from the ends")
+		{
+			const auto LoadAt = [](std::string_view Origin)
+			{
+				std::string Error;
+				WScene* const Loaded = FSceneSerializer::LoadFromText(
+					std::format(R"({{"Format": "WhiteWolfScene", "Version": 2, "Properties": {{"Name": "Edge"}}, )"
+								R"("WorldOrigin": {}, "Entities": []}})",
+						Origin),
+					Error);
+				REQUIRE(Loaded != nullptr);
+				Loaded->AddToRoot();
+				return Loaded;
+			};
+			WScene* const Last = LoadAt("[-4611686018427387904, 0, 0]");
+			WScene* const End = LoadAt("[-4611686018427387904, 0, 9223372036854775807]");
+			WEntity* const Inside = CreatePlaced(*Last, "Inside", nullptr, FVector(-511.5, 0.0, 0.0), 1.0f);
+			WEntity* const Past = CreatePlaced(*Last, "Past", nullptr, FVector(-512.0, 0.0, 0.0), 1.0f);
+			WEntity* const AtEnd = CreatePlaced(*End, "AtEnd", nullptr, FVector(-511.5, 0.0, 0.0), 1.0f);
+			const FScopedLogCapture Capture;
+
+			const FAbsolutePlace InsidePlace = FindAbsolutePlace(*Inside);
+			CHECK(InsidePlace.bFound);
+			CHECK(InsidePlace.Sector == MakeSector(-FWorldSector::MaxNearestSector, 0, 0));
+			CHECK(InsidePlace.Location == FVector(-511.5, 0.0, 0.0));
+			// Half a sector further is the next sector, which is past the last.
+			CheckNotFound(FindAbsolutePlace(*Past));
+			// A scene at the end of int64 along Z has no sector within MaxNearestSector of zero there.
+			CheckNotFound(FindAbsolutePlace(*AtEnd));
+
+			const std::vector<FLogMessage> Messages = Capture.GetMessages();
+			REQUIRE(Messages.size() == 2);
+			CHECK(Messages[0].Text ==
+				"GetAbsoluteLocation: entity 'Past' is at (-512, 0, 0) from the sector [-4611686018427387904, 0, 0], "
+				"in a sector further than 4611686018427387904 sectors from sector zero along an axis");
+			CHECK(Messages[1].Text ==
+				"GetAbsoluteLocation: entity 'AtEnd' is at (-511.5, 0, 0) from the sector [-4611686018427387904, 0, "
+				"9223372036854775807], in a sector further than 4611686018427387904 sectors from sector zero along an "
+				"axis");
+			Last->RemoveFromRoot();
+			End->RemoveFromRoot();
+		}
+		SUBCASE("Destroyed")
+		{
+			const FScopedTestScene Scene;
+			WEntity* const Crate = CreatePlaced(*Scene.Get(), "Crate", nullptr, FVector(1.0), 1.0f);
+			Crate->Destroy();
+			const FScopedLogCapture Capture;
+			CheckNotFound(FindAbsolutePlace(*Crate));
+			CHECK_FALSE(Crate->SetAbsoluteLocation(FWorldSector(), FVector(2.0)));
+			const std::vector<FLogMessage> Messages = Capture.GetMessages();
+			REQUIRE(Messages.size() == 2);
+			CHECK(Messages[0].Text == "GetAbsoluteLocation: entity 'Crate' has been destroyed");
+			CHECK(Messages[1].Text == "SetAbsoluteLocation: entity 'Crate' has been destroyed");
+		}
+	}
+
+	TEST_CASE("Scripts reach the absolute place of an entity through reflection")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		WEntity* const Crate = CreatePlaced(*Scene.Get(), "Crate", nullptr, FVector(1500.5, 0.0, 0.0), 1.0f);
+
+		const FFunction* const Get = WEntity::StaticClass()->FindFunction("GetAbsoluteLocation");
+		REQUIRE(Get != nullptr);
+		CHECK(Get->GetCategory() == "World");
+		CHECK(Get->HasAnyFlags(EFunctionFlags::BlueprintPure));
+		CHECK(Get->HasAnyFlags(EFunctionFlags::Const));
+		REQUIRE(Get->GetParameters().size() == 2);
+		CHECK(Get->GetParameters()[0]->GetName() == "OutSector");
+		CHECK(Get->GetParameters()[0]->GetTypeName() == "FWorldSector");
+		CHECK(Get->GetParameters()[0]->HasAnyFlags(EPropertyFlags::OutParameter));
+		CHECK(Get->GetParameters()[1]->GetName() == "OutLocation");
+		CHECK(Get->GetParameters()[1]->HasAnyFlags(EPropertyFlags::OutParameter));
+		FWorldSector Sector;
+		FVector Location(0.0);
+		const std::array<void*, 2> GetArguments{&Sector, &Location};
+		bool bFound = false;
+		Get->Invoke(Crate, GetArguments, &bFound);
+		CHECK(bFound);
+		CHECK(Sector == MakeSector(1, 0, 0));
+		CHECK(Location == FVector(476.5, 0.0, 0.0));
+
+		const FFunction* const Set = WEntity::StaticClass()->FindFunction("SetAbsoluteLocation");
+		REQUIRE(Set != nullptr);
+		CHECK(Set->GetCategory() == "World");
+		CHECK(Set->HasAnyFlags(EFunctionFlags::BlueprintCallable));
+		REQUIRE(Set->GetParameters().size() == 2);
+		CHECK_FALSE(Set->GetParameters()[0]->HasAnyFlags(EPropertyFlags::OutParameter));
+		FWorldSector NewSector = MakeSector(0, 2, 0);
+		FVector NewLocation(1.0, -3.0, 0.0);
+		const std::array<void*, 2> SetArguments{&NewSector, &NewLocation};
+		bool bMoved = false;
+		Set->Invoke(Crate, SetArguments, &bMoved);
+		CHECK(bMoved);
+		CHECK(Crate->GetWorldLocation() == FVector(1.0, 2045.0, 0.0));
 	}
 }

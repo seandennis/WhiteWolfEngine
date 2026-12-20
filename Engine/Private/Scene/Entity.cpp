@@ -4,6 +4,8 @@
 #include "Scene/EndPlayReason.h"
 #include "Scene/Scene.h"
 
+#include <cmath>
+#include <optional>
 #include <utility>
 
 const std::string& WEntity::GetName() const
@@ -146,6 +148,106 @@ void WEntity::SetWorldLocation(const FVector& NewLocation)
 	FTransform WorldTransform = GetWorldTransform();
 	WorldTransform.Location = NewLocation;
 	SetWorldTransform(WorldTransform);
+}
+
+bool WEntity::GetAbsoluteLocation(FWorldSector& OutSector, FVector& OutLocation) const
+{
+	const WScene* const OwningScene = Scene;
+	if (!IsValid(this) || OwningScene == nullptr)
+	{
+		WW_LOG(LogScene, Warning, "GetAbsoluteLocation: entity '{}' has been destroyed", Name);
+		return false;
+	}
+
+	const FVector World = GetWorldLocation();
+	const bool bIsFinite = std::isfinite(World.x) && std::isfinite(World.y) && std::isfinite(World.z);
+	if (!bIsFinite)
+	{
+		WW_LOG(LogScene,
+			Warning,
+			"GetAbsoluteLocation: entity '{}' is at ({}, {}, {}), which is not a place",
+			Name,
+			World.x,
+			World.y,
+			World.z);
+		return false;
+	}
+
+	const FWorldSector Origin = OwningScene->GetWorldOrigin();
+	const std::optional<FWorldSector> Nearest = FWorldSector::FindNearest(Origin, World);
+	if (!Nearest.has_value())
+	{
+		WW_LOG(LogScene,
+			Warning,
+			"GetAbsoluteLocation: entity '{}' is at ({}, {}, {}) from the sector [{}, {}, {}], in a sector further "
+			"than "
+			"{} sectors from sector zero along an axis",
+			Name,
+			World.x,
+			World.y,
+			World.z,
+			Origin.X,
+			Origin.Y,
+			Origin.Z,
+			FWorldSector::MaxNearestSector);
+		return false;
+	}
+
+	// FindNearest rounded World / SectorSize as std::round does; the same number of sectors is taken off here. A
+	// multiple of a power of two is exact, and so is the difference, which is at most half of it (Sterbenz). Along an
+	// axis where no sector is taken off, the place is given as it is, a zero below zero too.
+	const auto ToSector = [](double Coordinate)
+	{
+		const double Sectors = std::round(Coordinate / FWorldSector::SectorSize);
+		return Sectors == 0.0 ? Coordinate : Coordinate - Sectors * FWorldSector::SectorSize;
+	};
+	OutSector = *Nearest;
+	OutLocation = FVector(ToSector(World.x), ToSector(World.y), ToSector(World.z));
+	return true;
+}
+
+bool WEntity::SetAbsoluteLocation(const FWorldSector& Sector, const FVector& Location)
+{
+	const WScene* const OwningScene = Scene;
+	if (!IsValid(this) || OwningScene == nullptr)
+	{
+		WW_LOG(LogScene, Warning, "SetAbsoluteLocation: entity '{}' has been destroyed", Name);
+		return false;
+	}
+	const bool bIsFinite = std::isfinite(Location.x) && std::isfinite(Location.y) && std::isfinite(Location.z);
+	if (!bIsFinite)
+	{
+		WW_LOG(LogScene,
+			Warning,
+			"SetAbsoluteLocation: entity '{}' was not moved: ({}, {}, {}) is not a place",
+			Name,
+			Location.x,
+			Location.y,
+			Location.z);
+		return false;
+	}
+
+	const FWorldSector Origin = OwningScene->GetWorldOrigin();
+	const std::optional<FVector> Shift = FWorldSector::FindShift(Sector, Origin);
+	if (!Shift.has_value())
+	{
+		WW_LOG(LogScene,
+			Warning,
+			"SetAbsoluteLocation: entity '{}' was not moved: the sector [{}, {}, {}] is more than {} sectors from the "
+			"scene's origin [{}, {}, {}] along an axis",
+			Name,
+			Sector.X,
+			Sector.Y,
+			Sector.Z,
+			FWorldSector::MaxShiftSectors,
+			Origin.X,
+			Origin.Y,
+			Origin.Z);
+		return false;
+	}
+
+	SetWorldLocation(Location + *Shift);
+	return true;
 }
 
 WComponent* WEntity::AddComponent(WClass* ComponentClass)

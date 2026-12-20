@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 
+#include "Math/Vector.h"
+#include "Math/WorldSector.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/ObjectMacros.h"
 #include "Object/ObjectPtr.h"
@@ -88,6 +90,32 @@ public:
 	/** Moves the entity to a position in world space, keeping its rotation and scale. */
 	WFUNCTION(BlueprintCallable, Category = "Transform")
 	void SetWorldLocation(const FVector& NewLocation);
+
+	/**
+	 * Says where the entity is in the whole world, whatever sector its scene is measured from: the sector whose origin
+	 * is nearest to it along each axis, halfway away from zero, and its place in metres from that sector's origin,
+	 * which is at most half a sector along each axis. So one place in the world gives the same two at every world
+	 * origin, and the place is exact: per axis, K = llround(World / SectorSize), OutLocation = World - K x SectorSize,
+	 * which loses nothing, and OutSector = the scene's origin + K.
+	 *
+	 * @return False, with a warning to LogScene and the outputs left as they were, for an entity that has been
+	 *         destroyed, one at a place that is not finite, and one whose sector would be further than
+	 *         FWorldSector::MaxNearestSector from sector zero along an axis.
+	 */
+	WFUNCTION(BlueprintPure, Category = "World")
+	bool GetAbsoluteLocation(FWorldSector& OutSector, FVector& OutLocation) const;
+
+	/**
+	 * Moves the entity to a place in the whole world, given as a sector and the metres from that sector's origin,
+	 * keeping its rotation and scale: to Location plus the shift from that sector to the one its scene is measured
+	 * from (FWorldSector::FindShift). Its children move with it.
+	 *
+	 * @return False, with a warning to LogScene and nothing changed, for an entity that has been destroyed, a Location
+	 *         that is not finite, and a Sector more than FWorldSector::MaxShiftSectors from the scene's origin along an
+	 *         axis.
+	 */
+	WFUNCTION(BlueprintCallable, Category = "World")
+	bool SetAbsoluteLocation(const FWorldSector& Sector, const FVector& Location);
 
 	/**
 	 * Creates a component of the given class and adds it to this entity.
