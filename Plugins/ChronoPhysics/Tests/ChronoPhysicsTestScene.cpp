@@ -1,6 +1,7 @@
 #include "ChronoPhysicsTestScene.h"
 
 #include "Math/Quat.h"
+#include "Math/WorldSector.h"
 #include "Physics/BodyMotion.h"
 #include "Physics/BoxColliderComponent.h"
 #include "Physics/RigidBodyComponent.h"
@@ -10,6 +11,8 @@
 #include "TestChronoPhysics.h"
 
 #include <doctest/doctest.h>
+
+#include <optional>
 
 namespace
 {
@@ -41,8 +44,10 @@ namespace
 
 FChronoPhysicsTestScene::FChronoPhysicsTestScene(const FChronoGame& InGame, const FVector& InOffset)
 	: Game(InGame)
-	, Offset(InOffset)
+	, StartOffset(InOffset)
+	, StartOrigin(InGame.GetScene().GetWorldOrigin())
 {
+	const FVector Offset = GetOffset();
 	const WRigidBodyComponent* const Floor = Game.AddBody(Offset + FVector(0.0, -1.0, 0.0), EBodyMotion::Static);
 	FChronoGame::AddBox(*Floor, FVector3f(6.0f, 1.0f, 6.0f));
 	AddTouch(*Floor, "Floor");
@@ -92,6 +97,13 @@ void FChronoPhysicsTestScene::PlayFrames(int32 FrameCount)
 	}
 }
 
+FVector FChronoPhysicsTestScene::GetOffset() const
+{
+	const std::optional<FVector> Shift = FWorldSector::FindShift(StartOrigin, Game.GetScene().GetWorldOrigin());
+	REQUIRE(Shift.has_value());
+	return StartOffset + *Shift;
+}
+
 std::vector<WRigidBodyComponent*> FChronoPhysicsTestScene::GetBodies() const
 {
 	return Game.GetScene().GetComponents<WRigidBodyComponent>();
@@ -109,12 +121,12 @@ WRigidBodyComponent& FChronoPhysicsTestScene::GetCrate() const
 
 FVector FChronoPhysicsTestScene::GetPusherLocation(int32 Frame) const
 {
-	return Offset + FVector(0.0, PusherHeight, PusherStartZ + PusherStep * Frame);
+	return GetOffset() + FVector(0.0, PusherHeight, PusherStartZ + PusherStep * Frame);
 }
 
 FVector FChronoPhysicsTestScene::GetCrateMovedLocation() const
 {
-	return Offset + FVector(0.0, CrateHeight, 0.0);
+	return GetOffset() + FVector(0.0, CrateHeight, 0.0);
 }
 
 WRigidBodyComponent& FChronoPhysicsTestScene::FindRigidBody(int64 EntityId) const

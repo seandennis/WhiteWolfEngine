@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Math/Vector.h"
+#include "Math/WorldSector.h"
 
 #include <vector>
 
@@ -12,7 +13,8 @@ class WRigidBodyComponent;
 /**
  * The test scene of the ChronoPhysics plugin (D-127): a body of every motion, a collider of every kind, a trigger and
  * contacts, and a body that is moved during the game, all placed from an offset, so that a test can play it at the
- * world's origin and far from it and compare.
+ * world's origin and far from it and compare. The offset moves with the world origin of the scene (D-130), so that a
+ * test can move the origin in the middle of the game and the scene goes on where it is in the world.
  *
  * Every body is placed a multiple of an eighth of a metre from the offset, and the kinematic body moves by a multiple
  * of 2^-9 metres in each frame. Double precision holds such places exactly up to 2^44 metres from the origin, beyond
@@ -60,6 +62,12 @@ public:
 	 */
 	void PlayFrames(int32 FrameCount);
 
+	/**
+	 * Returns what every body is placed from, in the places of the scene as they are now: the offset that the scene was
+	 * made with, moved by the shift from the world origin that the scene had then to the one that it has now.
+	 */
+	FVector GetOffset() const;
+
 	/** Returns the rigid bodies of the scene, in the order above. */
 	std::vector<WRigidBodyComponent*> GetBodies() const;
 
@@ -82,8 +90,11 @@ private:
 	/** The game whose scene has the bodies. */
 	const FChronoGame& Game;
 
-	/** What every body is placed from. */
-	FVector Offset;
+	/** What every body is placed from, in the places of the scene as they were when it was made. */
+	FVector StartOffset;
+
+	/** The world origin that the scene was measured from when it was made. */
+	FWorldSector StartOrigin;
 
 	/** The identifier of Pusher's entity. */
 	int64 PusherId = 0;

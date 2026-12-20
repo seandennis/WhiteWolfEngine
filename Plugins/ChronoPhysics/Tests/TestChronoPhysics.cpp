@@ -437,6 +437,12 @@ void WChronoTestTouchComponent::OnTriggerLeave(WEntity* Other)
 	WriteDown("TriggerLeave", Other);
 }
 
+void WChronoTestTouchComponent::OnWorldOriginShifted(const FVector& Shift)
+{
+	Super::OnWorldOriginShifted(Shift);
+	LastPoint -= Shift;
+}
+
 void WChronoTestTouchComponent::WriteDown(std::string_view Change, const WEntity* Other)
 {
 	Calls.push_back(std::string(Change) + " " + (Other != nullptr ? Other->GetName() : std::string("null")));

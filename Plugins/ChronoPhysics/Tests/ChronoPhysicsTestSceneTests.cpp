@@ -3,6 +3,7 @@
 #include "Math/Quat.h"
 #include "Math/Transform.h"
 #include "Math/Vector.h"
+#include "Math/WorldSector.h"
 #include "Object/Class.h"
 #include "Object/ObjectPtr.h"
 #include "Physics/BodyMotion.h"
@@ -29,6 +30,17 @@ namespace
 {
 	/** How many frames the games of the test scene play: two seconds. */
 	constexpr int32 GameFrameCount = 120;
+
+	/** The frame after which a game of the test scene that is rebased moves its world origin: the middle of the game.
+	 */
+	constexpr int32 RebaseFrame = GameFrameCount / 2;
+
+	/** Whether a game of the test scene moves its world origin after RebaseFrame. */
+	enum class ESceneRebase : uint8
+	{
+		No,
+		Yes,
+	};
 
 	/** How far the rays through the test scene look, in metres. */
 	constexpr double RayLength = 20.0;
@@ -125,15 +137,44 @@ namespace
 	};
 
 	/**
-	 * Plays the test scene, placed from an offset, for GameFrameCount frames, casts the rays of GetSceneRays through
-	 * it, and returns where its bodies ended and what the rays met.
+	 * Returns the world origin that a game of the test scene placed from an offset moves to in its middle: the sector
+	 * beyond the one nearest to the offset by one along each axis, up, down and up, so that the places of the scene
+	 * change at every offset, the origin too, and end within two sectors of the new origin.
 	 */
-	FPlayedScene PlayTestScene(const FVector& Offset)
+	FWorldSector FindRebaseOrigin(const FWorldSector& Origin, const FVector& Offset)
+	{
+		const std::optional<FWorldSector> Nearest = FWorldSector::FindNearest(Origin, Offset);
+		REQUIRE(Nearest.has_value());
+		FWorldSector Moved = *Nearest;
+		Moved.X += 1;
+		Moved.Y -= 1;
+		Moved.Z += 1;
+		return Moved;
+	}
+
+	/**
+	 * Plays the test scene, placed from an offset, for GameFrameCount frames, casts the rays of GetSceneRays through
+	 * it, and returns where its bodies ended and what the rays met, measured from the offset as it is at the end. A
+	 * game that is rebased moves its world origin between frames after RebaseFrame (FindRebaseOrigin).
+	 */
+	FPlayedScene PlayTestScene(const FVector& Offset, ESceneRebase Rebase = ESceneRebase::No)
 	{
 		const FChronoGame Game;
 		FChronoPhysicsTestScene Scene(Game, Offset);
 		Game.BeginPlay();
-		Scene.PlayFrames(GameFrameCount);
+		if (Rebase == ESceneRebase::Yes)
+		{
+			Scene.PlayFrames(RebaseFrame);
+			const FWorldSector NewOrigin = FindRebaseOrigin(Game.GetScene().GetWorldOrigin(), Offset);
+			REQUIRE(Game.GetScene().SetWorldOrigin(NewOrigin));
+			REQUIRE(Game.GetScene().GetWorldOrigin() == NewOrigin);
+			Scene.PlayFrames(GameFrameCount - RebaseFrame);
+		}
+		else
+		{
+			Scene.PlayFrames(GameFrameCount);
+		}
+		const FVector EndOffset = Scene.GetOffset();
 
 		FPlayedScene Played;
 		for (const WRigidBodyComponent* const Body : Scene.GetBodies())
@@ -144,14 +185,14 @@ namespace
 			const FTransform World = Entity->GetWorldTransform();
 			FPlayedBody& PlayedBody = Played.Bodies.emplace_back();
 			PlayedBody.Name = Entity->GetName();
-			PlayedBody.Location = World.Location - Offset;
+			PlayedBody.Location = World.Location - EndOffset;
 			PlayedBody.Rotation = World.Rotation;
 			PlayedBody.Calls = Touch->Calls;
 			const bool bHasCollided = std::ranges::any_of(
 				Touch->Calls, [](const std::string& Call) { return Call.starts_with("CollisionBegin "); });
 			if (bHasCollided)
 			{
-				PlayedBody.LastPoint = Touch->LastPoint - Offset;
+				PlayedBody.LastPoint = Touch->LastPoint - EndOffset;
 				PlayedBody.LastNormal = Touch->LastNormal;
 			}
 		}
@@ -161,12 +202,12 @@ namespace
 			TObjectPtr<WEntity> HitEntity;
 			FPlayedRay& PlayedRay = Played.Rays.emplace_back();
 			const bool bHasHit = Game.GetScene().RayCastPhysics(
-				Offset + Ray.Start, Ray.Direction, RayLength, HitEntity, PlayedRay.Point, PlayedRay.Normal);
+				EndOffset + Ray.Start, Ray.Direction, RayLength, HitEntity, PlayedRay.Point, PlayedRay.Normal);
 			if (bHasHit)
 			{
 				REQUIRE(HitEntity != nullptr);
 				PlayedRay.Name = HitEntity->GetName();
-				PlayedRay.Point -= Offset;
+				PlayedRay.Point -= EndOffset;
 			}
 		}
 		CHECK(CountProblems(Game.GetMessages()) == 0);
@@ -186,14 +227,17 @@ namespace
 	 * Checks that the test scene, placed a distance from the origin along each axis, ends a game as it ends one at the
 	 * origin: the physics is given the same numbers in both, and gives back the same, so the places differ only by the
 	 * rounding of the physics origin added back, and the rotations, the normals and what the bodies are told not at
-	 * all.
+	 * all. A game that is rebased ends within two sectors of its new origin, where a step of double precision is
+	 * 2^-41 metres, and what it was told before the move was rounded where it was then.
 	 */
-	void CheckSameAsAtOrigin(double Distance)
+	void CheckSameAsAtOrigin(double Distance, ESceneRebase Rebase = ESceneRebase::No)
 	{
 		const FPlayedScene AtOrigin = PlayTestScene(FVector(0.0));
-		const FPlayedScene FarAway = PlayTestScene(FVector(Distance, -Distance, Distance));
+		const FPlayedScene FarAway = PlayTestScene(FVector(Distance, -Distance, Distance), Rebase);
 		// A place with the physics origin added is the nearest number there, at most half a step from where it is.
-		const double Tolerance = GetStepAt(Distance);
+		const double EndStep = GetStepAt(2.0 * FWorldSector::SectorSize);
+		const double Tolerance =
+			Rebase == ESceneRebase::Yes ? std::max(GetStepAt(Distance), EndStep) : GetStepAt(Distance);
 
 		REQUIRE(FarAway.Bodies.size() == AtOrigin.Bodies.size());
 		for (std::size_t Index = 0; Index < AtOrigin.Bodies.size(); ++Index)
@@ -348,5 +392,57 @@ TEST_SUITE("FChronoPhysicsTestScene")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;
 		CheckSameAsAtOrigin(1.0e13);
+	}
+
+	TEST_CASE("Rebased in the middle of its game at the origin, the test scene ends as the game not rebased")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		CheckSameAsAtOrigin(0.0, ESceneRebase::Yes);
+	}
+
+	TEST_CASE("Rebased in the middle of its game 1,000 km from the origin, the test scene ends as at the origin")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		CheckSameAsAtOrigin(1.0e6, ESceneRebase::Yes);
+	}
+
+	TEST_CASE("Rebased in the middle of its game 10 billion km from the origin, the test scene ends as at the origin")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		CheckSameAsAtOrigin(1.0e13, ESceneRebase::Yes);
+	}
+
+	TEST_CASE("A game of the test scene that is rebased in its middle ends within two sectors of its new origin")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		for (const double Distance : {0.0, 1.0e6, 1.0e13})
+		{
+			CAPTURE(Distance);
+			const FChronoGame Game;
+			FChronoPhysicsTestScene Scene(Game, FVector(Distance, -Distance, Distance));
+			Game.BeginPlay();
+			Scene.PlayFrames(RebaseFrame);
+			const FWorldSector NewOrigin = FindRebaseOrigin(FWorldSector(), FVector(Distance, -Distance, Distance));
+			REQUIRE(Game.GetScene().SetWorldOrigin(NewOrigin));
+			Scene.PlayFrames(GameFrameCount - RebaseFrame);
+
+			// Measured from the new origin, the offset is the sector nearest to it and one more along each axis away.
+			const FVector Offset = Scene.GetOffset();
+			for (int32 Axis = 0; Axis < 3; ++Axis)
+			{
+				CAPTURE(Axis);
+				CHECK(std::abs(Offset[Axis]) >= 0.5 * FWorldSector::SectorSize);
+				CHECK(std::abs(Offset[Axis]) <= 1.5 * FWorldSector::SectorSize);
+			}
+			for (const WRigidBodyComponent* const Body : Scene.GetBodies())
+			{
+				const FVector Location = Body->GetOwner()->GetWorldTransform().Location;
+				CAPTURE(Body->GetOwner()->GetName());
+				CHECK(std::abs(Location.x) < 2.0 * FWorldSector::SectorSize);
+				CHECK(std::abs(Location.y) < 2.0 * FWorldSector::SectorSize);
+				CHECK(std::abs(Location.z) < 2.0 * FWorldSector::SectorSize);
+			}
+			CHECK(CountProblems(Game.GetMessages()) == 0);
+		}
 	}
 }

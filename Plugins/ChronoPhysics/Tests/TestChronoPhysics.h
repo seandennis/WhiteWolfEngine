@@ -251,7 +251,9 @@ void StepFrames(IPhysicsScene& Scene, int32 FrameCount);
 /**
  * A component that writes down every collision and trigger that it is told of, in the order it is told: "CollisionBegin
  * Floor", "CollisionEnd Floor", "TriggerEnter Zone" and "TriggerLeave Zone", with "null" in the place of an other
- * entity that has been destroyed. It keeps the point and the normal of the last collision that began.
+ * entity that has been destroyed. It keeps the point and the normal of the last collision that began, the point moved
+ * with the world origin of its scene (WComponent::OnWorldOriginShifted), as a component that keeps a place of the world
+ * moves it.
  */
 WCLASS()
 class WChronoTestTouchComponent : public WComponent
@@ -262,7 +264,7 @@ public:
 	/** What the component was told, oldest first. */
 	std::vector<std::string> Calls;
 
-	/** Where the last collision that began touched, in the world. */
+	/** Where the last collision that began touched, in the places of the scene as they are now. */
 	FVector LastPoint = FVector(0.0);
 
 	/** The normal of the last collision that began, from the other entity toward this one. */
@@ -276,6 +278,7 @@ protected:
 	void OnCollisionEnd(WEntity* Other) override;
 	void OnTriggerEnter(WEntity* Other) override;
 	void OnTriggerLeave(WEntity* Other) override;
+	void OnWorldOriginShifted(const FVector& Shift) override;
 
 private:
 	/** Writes a call down, as the change and the name of the other entity. */
