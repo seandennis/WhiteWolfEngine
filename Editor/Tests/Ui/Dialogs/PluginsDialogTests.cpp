@@ -309,6 +309,28 @@ TEST_SUITE("FPluginsDialog")
 		CHECK(GetProjectPlugins(Test) == std::vector<std::string>{"ChronoVehicle", "TestPluginBase"});
 	}
 
+	TEST_CASE("The sentence of a refused command is below the rows of the plugins that the build lacks as well")
+	{
+		const FScopedTempDirectory Directory;
+		const FScopedTestPlugins Plugins;
+		FEditorUiTest Test;
+		const std::vector<std::string> Enabled{"ChronoVehicle", "TestPluginBase", "TestPluginDependent"};
+		OpenProjectWithPlugins(Test, Directory.GetPath(), Enabled);
+		OpenPluginsWindow(Test);
+
+		Test.Click("Plugins/Box/TestPluginBase");
+
+		CHECK(GetProjectPlugins(Test) == Enabled);
+		CHECK(CountMessagesBeginningWith(Test.Capture, "LogEditor", RefusedDisable) == 1);
+		// The last row is that of the plugin that the build lacks, after the rows of those that it has.
+		const FUiRectangle Missing = Test.RequireItem("Plugins/Missing/ChronoVehicle");
+		REQUIRE(Missing.Top >= Test.RequireItem("Plugins/Dependencies/TestPluginDependent").Bottom);
+		const FUiRectangle Sentence = Test.RequireItem("Plugins/Error");
+		CHECK(Sentence.Top >= Missing.Bottom);
+		CHECK(Sentence.Bottom <= Test.RequireItem("Plugins/Close").Top);
+		CHECK(CountErrorPixels(Test.ReadPicture(), Sentence) > MinErrorPixelCount);
+	}
+
 	TEST_CASE("A build without plugins has a window that says so, unless the project enables one that it lacks")
 	{
 		const FScopedTempDirectory Directory;
