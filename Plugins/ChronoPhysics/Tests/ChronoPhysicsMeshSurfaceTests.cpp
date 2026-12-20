@@ -201,6 +201,31 @@ namespace
 			EMeshCorners::Split);
 		return Shape;
 	}
+
+	/**
+	 * Returns a static mesh of two slopes of 20 degrees that meet along Z at x = 0, whose normals are 40 degrees apart,
+	 * each of two triangles that face up.
+	 */
+	FPhysicsShape MakeSmallValleyShape()
+	{
+		const float Rise = 2.0f * std::tan(glm::radians(20.0f));
+		FPhysicsShape Shape;
+		Shape.Kind = EPhysicsShapeKind::Mesh;
+		Shape.Friction = 0.5f;
+		AddQuad(Shape,
+			{FVector3f(-2.0f, Rise, -1.0f),
+				FVector3f(-2.0f, Rise, 1.0f),
+				FVector3f(0.0f, 0.0f, 1.0f),
+				FVector3f(0.0f, 0.0f, -1.0f)},
+			EMeshCorners::Shared);
+		AddQuad(Shape,
+			{FVector3f(0.0f, 0.0f, -1.0f),
+				FVector3f(0.0f, 0.0f, 1.0f),
+				FVector3f(2.0f, Rise, 1.0f),
+				FVector3f(2.0f, Rise, -1.0f)},
+			EMeshCorners::Shared);
+		return Shape;
+	}
 }
 
 TEST_SUITE("FChronoPhysicsScene")
@@ -451,6 +476,34 @@ TEST_SUITE("FChronoPhysicsScene")
 		// Within 0.4 micrometres in Debug and Release, also without the corners that the scene adds, and 4.2 mm higher
 		// with sharp corners in their place.
 		CheckNear(Scene.GetBodyState(Crate).Location, FVector(0.0, Resting, 0.0), 1.0e-3);
+	}
+
+	TEST_CASE("Gives the solver a small cube's corner over the line of a valley for each side, as the two push apart")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		for (const double Shift : {0.0, 3.7})
+		{
+			CAPTURE(Shift);
+			FChronoPhysicsScene Scene;
+			Scene.AddBody(MakeBody(EBodyMotion::Static, FVector(Shift, 0.0, 0.0), {MakeSmallValleyShape()}));
+			// A cube of a centimetre, whose margin is a millimetre, begun with corners of its core over the line, where
+			// it comes to rest on the slope at -X with two of its upper corners, which bear nothing, over the line.
+			// Each is over both triangles, and its points as Bullet rounds the cube, moved by the margin against each
+			// side's normal, are 0.68 millimetres apart, closer than FMeshContactChoice::TouchDistance, and push 40
+			// degrees apart: one contact does not give the other.
+			const double Half = 0.005;
+			const int64 Cube = Scene.AddBody(MakeBody(EBodyMotion::Dynamic,
+				FVector(Shift + 0.003, Half + 0.003 * std::tan(glm::radians(20.0)), 0.1),
+				{MakeBoxShape(FVector3f(static_cast<float>(Half)))}));
+			StepFrames(Scene, 30);
+			const int32 Count = Scene.GetSolverContactCount();
+			// Eleven in Debug and Release, also with the scene 3.7 m along X; nine where the point over the second
+			// triangle is taken to be given by that over the first, as it is if their normals are not compared.
+			INFO("The solver was given ", Count, " contacts");
+			CHECK(Count >= 11);
+			CHECK(Count <= 2 * FMeshContactChoice::MostChosenOfGroup);
+			CHECK(Scene.GetBodyState(Cube).Location.y < 0.02);
+		}
 	}
 
 	TEST_CASE("Keeps crates at rest on a mesh of many triangles where their edges and corners lie on its edges")
