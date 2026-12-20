@@ -314,8 +314,9 @@ Editor/                   The editor module (WhiteWolfEditorCore.dll): everythin
     PlatformClipboard.h   FPlatformClipboard: the clipboard of the platform layer, which the editor's window gives
                           its user interface
   Tests/                  Unit tests (EditorTests executable)
-    TestEditorObjects.h   Component classes for the tests, FScopedEditorTest, JSON written as text, and
-                          RunRequestedCollection: the collection that the code under test asked for
+    TestEditorObjects.h   Component classes for the tests, FScopedEditorTest, JSON written as text,
+                          RunRequestedCollection: the collection that the code under test asked for, and
+                          WriteUnloadablePlugin: a plugin whose library the system cannot load
     TestEditorGraphics.h  OpenValidatedGraphics: the editor's render device, validated, for a test that draws
     Commands/TestAssetCommands.h  FAssetCommandTest: an editor with a project in a temporary directory, and files
                           beside it to import

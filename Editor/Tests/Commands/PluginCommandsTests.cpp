@@ -126,28 +126,6 @@ namespace
 		return Text;
 	}
 
-	/**
-	 * Writes the descriptor of a plugin into a directory of descriptors, and a file of text where its library belongs,
-	 * in the directory above, which the system cannot load.
-	 *
-	 * @param Dependencies The JSON text of the descriptor's "Dependencies".
-	 */
-	void WriteUnloadablePlugin(
-		const std::filesystem::path& Directory, std::string_view Name, std::string_view Dependencies = "[]")
-	{
-		const std::string Descriptor = std::format(
-			R"({{"Format": "WhiteWolfPlugin", "Version": 1, "Name": "{}", "PluginVersion": "1.0.0", "Dependencies": {}}})",
-			Name,
-			Dependencies);
-		std::string Error;
-		REQUIRE_MESSAGE(FFileHelper::SaveStringToFile(
-							Descriptor, Directory / FFileHelper::PathFromUtf8(std::format("{}.wwplugin", Name)), Error),
-			Error);
-		const std::filesystem::path Library =
-			Directory.parent_path() / FFileHelper::PathFromUtf8(FPluginManager::GetLibraryFileName(Name));
-		REQUIRE_MESSAGE(FFileHelper::SaveStringToFile("This is no library.\n", Library, Error), Error);
-	}
-
 	/** Makes a project in a directory that enables the given plugins, and opens it in the editor with Project.Open. */
 	void OpenProject(FEditor& Editor, const std::filesystem::path& Directory, const std::vector<std::string>& Plugins)
 	{

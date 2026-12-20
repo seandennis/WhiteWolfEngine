@@ -4,6 +4,7 @@
 
 #include "Assets/AssetManager.h"
 #include "Audio/Sound.h"
+#include "Core/FileHelper.h"
 #include "Json/JsonReader.h"
 #include "Json/JsonValue.h"
 #include "Json/JsonWriter.h"
@@ -16,6 +17,7 @@
 #include "Object/ObjectMacros.h"
 #include "Object/ObjectPtr.h"
 #include "Object/WeakObjectPtr.h"
+#include "Plugins/PluginManager.h"
 #include "Reflection/EnumNames.h"
 #include "Reflection/EnumValueName.h"
 #include "Rendering/Texture.h"
@@ -27,6 +29,7 @@
 
 #include <array>
 #include <filesystem>
+#include <format>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -282,4 +285,26 @@ inline void RunRequestedCollection()
 		FGarbageCollector::Tick(0.0);
 	}
 	REQUIRE_FALSE(FGarbageCollector::IsCollectionInProgress());
+}
+
+/**
+ * Writes the descriptor of a plugin into a directory of descriptors, and a file of text where its library belongs,
+ * in the directory above, which the system cannot load.
+ *
+ * @param Dependencies The JSON text of the descriptor's "Dependencies".
+ */
+inline void WriteUnloadablePlugin(
+	const std::filesystem::path& Directory, std::string_view Name, std::string_view Dependencies = "[]")
+{
+	const std::string Descriptor = std::format(
+		R"({{"Format": "WhiteWolfPlugin", "Version": 1, "Name": "{}", "PluginVersion": "1.0.0", "Dependencies": {}}})",
+		Name,
+		Dependencies);
+	std::string Error;
+	REQUIRE_MESSAGE(FFileHelper::SaveStringToFile(
+						Descriptor, Directory / FFileHelper::PathFromUtf8(std::format("{}.wwplugin", Name)), Error),
+		Error);
+	const std::filesystem::path Library =
+		Directory.parent_path() / FFileHelper::PathFromUtf8(FPluginManager::GetLibraryFileName(Name));
+	REQUIRE_MESSAGE(FFileHelper::SaveStringToFile("This is no library.\n", Library, Error), Error);
 }
