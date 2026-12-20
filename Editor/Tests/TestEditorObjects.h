@@ -12,6 +12,7 @@
 #include "Math/Quat.h"
 #include "Math/Transform.h"
 #include "Math/Vector.h"
+#include "Math/WorldSector.h"
 #include "Object/GarbageCollector.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/ObjectMacros.h"
@@ -142,6 +143,12 @@ public:
 
 	WPROPERTY(Category = "Links")
 	std::vector<std::string> Tags;
+
+	WPROPERTY(Category = "World")
+	FWorldSector Home;
+
+	WPROPERTY(Category = "World")
+	std::vector<FWorldSector> Waypoints;
 };
 
 /** A component that refers to a sound, for the tests of the list that a sound is chosen from. */

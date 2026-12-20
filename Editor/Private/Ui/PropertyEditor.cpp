@@ -7,6 +7,7 @@
 #include "Math/LinearColor.h"
 #include "Math/Srgb.h"
 #include "Math/Vector.h"
+#include "Math/WorldSector.h"
 #include "Object/Class.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/ObjectPtr.h"
@@ -292,15 +293,34 @@ namespace
 	}
 
 	/**
+	 * Lays out one number of a value that has several, to drag or to type: one with a point as DragNumber does, and
+	 * a whole number as the library does, which keeps it within the range of its type.
+	 *
+	 * @return True if the user changed the number.
+	 */
+	template <typename NumberType>
+	bool DragPart(NumberType& Number, float Speed, int32 MaxDecimals)
+	{
+		if constexpr (std::floating_point<NumberType>)
+		{
+			return DragNumber("##Part", Number, Speed, MaxDecimals);
+		}
+		else
+		{
+			return ImGui::DragScalar("##Part", GetDataType<NumberType>(), &Number, Speed);
+		}
+	}
+
+	/**
 	 * Lays out the numbers of a value that has several side by side, each a number to drag or to type, with a mark
 	 * in the colour of its part.
 	 *
 	 * @param Parts The numbers, which are changed to what the user made them.
 	 * @param Names What each number is called in the names of the items: "X", "Y", "Z".
-	 * @param MaxDecimals The most digits after the point that each number is shown with.
+	 * @param MaxDecimals The most digits after the point that each number is shown with; whole numbers have none.
 	 * @param ItemName Each number is given the name "<ItemName>/<its name>".
 	 */
-	template <std::floating_point NumberType, std::size_t Count>
+	template <typename NumberType, std::size_t Count>
 	FPartsEdit EditParts(FUiFrame& Frame,
 		std::array<NumberType, Count>& Parts,
 		const std::array<const char*, Count>& Names,
@@ -320,7 +340,7 @@ namespace
 				ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
 			}
 			ImGui::PushID(static_cast<int>(Index));
-			if (DragNumber("##Part", Parts[Index], Speed, MaxDecimals))
+			if (DragPart(Parts[Index], Speed, MaxDecimals))
 			{
 				Edit.bChanged = true;
 			}
@@ -371,6 +391,35 @@ namespace
 			return false;
 		}
 		Vector = VectorType(Parts[0], Parts[1], Parts[2]);
+		return true;
+	}
+
+	/**
+	 * Lays out the three whole numbers of a sector of the world, which move by one sector for every five pixels
+	 * that they are dragged.
+	 *
+	 * @param Sector The sector, which is changed to what the user made it.
+	 * @param OutHeldItemId Set to the number that the user is still holding, if any; left alone otherwise.
+	 * @return True if the user changed the sector.
+	 */
+	bool EditSector(
+		FUiFrame& Frame, FWorldSector& Sector, const std::string& ItemName, float Width, ImGuiID& OutHeldItemId)
+	{
+		constexpr int32 WholeNumberDecimals = 0;
+		std::array<int64, 3> Parts = {Sector.X, Sector.Y, Sector.Z};
+		const FPartsEdit PartsEdit =
+			EditParts(Frame, Parts, AxisNames, IntegerDragSpeed, WholeNumberDecimals, ItemName, Width);
+		if (PartsEdit.HeldItemId != 0)
+		{
+			OutHeldItemId = PartsEdit.HeldItemId;
+		}
+		if (!PartsEdit.bChanged)
+		{
+			return false;
+		}
+		Sector.X = Parts[0];
+		Sector.Y = Parts[1];
+		Sector.Z = Parts[2];
 		return true;
 	}
 
@@ -463,8 +512,8 @@ namespace
 
 	/**
 	 * Returns the value that a new element of a list begins with, as JSON: false, zero, no text, no rotation,
-	 * white, the first value of an enum, an empty list, no reference. It is what the user then changes, so all it
-	 * has to be is a value of the type.
+	 * white, the sector at the origin, the first value of an enum, an empty list, no reference. It is what the user
+	 * then changes, so all it has to be is a value of the type.
 	 */
 	FJsonValue MakeNewElement(const FProperty& ElementProperty)
 	{
@@ -506,6 +555,10 @@ namespace
 		if (IsOfType<FLinearColor>(TypeName))
 		{
 			return TPropertyValueTraits<FLinearColor>::ToJson(FLinearColor(1.0f, 1.0f, 1.0f, 1.0f));
+		}
+		if (IsOfType<FWorldSector>(TypeName))
+		{
+			return TPropertyValueTraits<FWorldSector>::ToJson(FWorldSector());
 		}
 		if (dynamic_cast<const FArrayProperty*>(&ElementProperty) != nullptr)
 		{
@@ -972,6 +1025,14 @@ FPropertyEditor::FValueEdit FPropertyEditor::EditValue(
 		if (const std::optional<FQuat> Turned = EditRotation(Frame, Rotation, ItemName, Width, Edit.HeldItemId))
 		{
 			Edit.NewValue = TPropertyValueTraits<FQuat>::ToJson(*Turned);
+		}
+	}
+	else if (IsOfType<FWorldSector>(TypeName))
+	{
+		FWorldSector Sector = *static_cast<const FWorldSector*>(Value);
+		if (EditSector(Frame, Sector, ItemName, Width, Edit.HeldItemId))
+		{
+			Edit.NewValue = TPropertyValueTraits<FWorldSector>::ToJson(Sector);
 		}
 	}
 	else if (IsOfType<FLinearColor>(TypeName))

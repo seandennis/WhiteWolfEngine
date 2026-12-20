@@ -21,9 +21,9 @@ struct FUiFrame;
 
 /**
  * Lays out the rows that show the values of reflected properties and let the user change them: a box to tick for
- * a bool, a number to drag or type for a number, three for a vector, angles for a rotation, a colour to pick, a
- * list to choose from for an enum and for a reference to an entity or component, and so on for every type that can
- * be a property.
+ * a bool, a number to drag or type for a number, three for a vector, three whole numbers for a sector of the world,
+ * angles for a rotation, a colour to pick, a list to choose from for an enum and for a reference to an entity or
+ * component, and so on for every type that can be a property.
  *
  * The rows go into a table of two columns, what a value is called and the value, begun with BeginRows. A widget
  * does not change the value it shows. When the user has changed what it shows, the function that laid it out

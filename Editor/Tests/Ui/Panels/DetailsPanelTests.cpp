@@ -7,6 +7,7 @@
 #include "Math/LinearColor.h"
 #include "Math/Rotator.h"
 #include "Math/Transform.h"
+#include "Math/WorldSector.h"
 #include "Object/ObjectGlobals.h"
 #include "Plugins/PluginManager.h"
 #include "Reflection/PropertyValueTraits.h"
@@ -25,9 +26,12 @@
 #include <doctest/doctest.h>
 #include <glm/gtc/quaternion.hpp>
 
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <filesystem>
 #include <format>
+#include <limits>
 #include <ostream>
 #include <string>
 #include <string_view>
@@ -656,6 +660,102 @@ TEST_SUITE("FDetailsPanel")
 		FRotator Expected;
 		Expected.Roll = 45.0f;
 		CheckSameRotation(GetGadget(Test, Ids).Facing, Expected.ToQuat());
+	}
+
+	TEST_CASE("A sector of the world is three whole numbers, each typed or dragged in one step")
+	{
+		FEditorUiTest Test(SurfaceWidth, SurfaceHeight);
+		const FGadgetIds Ids = AddSelectedGadget(Test);
+		REQUIRE(GetGadget(Test, Ids).Home == FWorldSector());
+		CHECK_FALSE(Test.HasItem(Row(Ids.Component, "Home/Reset")));
+		const auto CountSteps = [&Test]()
+		{
+			return Test.Editor.GetHistory().GetUndoStepNames().size();
+		};
+		const auto GetPart = [&Test, &Ids](int32 Axis)
+		{
+			const FWorldSector& Home = GetGadget(Test, Ids).Home;
+			return Axis == 0 ? Home.X : Axis == 1 ? Home.Y : Home.Z;
+		};
+		const std::array<std::string_view, 3> Axes = {"X", "Y", "Z"};
+		// A command first, so that the history has seen the gadget and counts only what the rows do.
+		TypeNumber(Test, Row(Ids.Component, "Level"), "4");
+		REQUIRE(GetGadget(Test, Ids).Level == 4);
+
+		for (int32 Axis = 0; Axis < 3; ++Axis)
+		{
+			CAPTURE(Axis);
+			const std::string Item = Row(Ids.Component, std::format("Home/{}", Axes[static_cast<std::size_t>(Axis)]));
+
+			// A drag goes through many sectors and is one step; a sector moves by one for every five pixels.
+			std::size_t StepsBefore = CountSteps();
+			Test.DragBy(Item, FVector2D(60.0, 0.0));
+			CHECK(GetPart(Axis) > 0);
+			CHECK(GetPart(Axis) <= 12);
+			CHECK_FALSE(Test.Editor.IsStepOpen());
+			CHECK(CountSteps() == StepsBefore + 1);
+			CHECK(GetLastStepName(Test) == "Set Home");
+
+			const int64 Typed = -40 - Axis;
+			StepsBefore = CountSteps();
+			TypeNumber(Test, Item, std::to_string(Typed));
+			CHECK(GetPart(Axis) == Typed);
+			CHECK(CountSteps() == StepsBefore + 1);
+			CHECK(GetLastStepName(Test) == "Set Home");
+		}
+		// The other parts are left as they are by the change of one.
+		FWorldSector Expected;
+		Expected.X = -40;
+		Expected.Y = -41;
+		Expected.Z = -42;
+		CHECK(GetGadget(Test, Ids).Home == Expected);
+
+		// An undo takes back the last of them only.
+		Test.PressKey(EKey::Z, {EKey::LeftControl});
+		CHECK(GetGadget(Test, Ids).Home.X == -40);
+		CHECK(GetGadget(Test, Ids).Home.Y == -41);
+		CHECK(GetGadget(Test, Ids).Home.Z > 0);
+
+		// The ends of int64 are typed whole, and a drag beyond one stays at it and changes nothing.
+		const int64 Highest = std::numeric_limits<int64>::max();
+		const int64 Lowest = std::numeric_limits<int64>::min();
+		TypeNumber(Test, Row(Ids.Component, "Home/X"), std::to_string(Highest));
+		TypeNumber(Test, Row(Ids.Component, "Home/Y"), std::to_string(Lowest));
+		REQUIRE(GetGadget(Test, Ids).Home.X == Highest);
+		REQUIRE(GetGadget(Test, Ids).Home.Y == Lowest);
+		const std::size_t StepsAtEnds = CountSteps();
+		Test.DragBy(Row(Ids.Component, "Home/X"), FVector2D(60.0, 0.0));
+		Test.DragBy(Row(Ids.Component, "Home/Y"), FVector2D(-60.0, 0.0));
+		CHECK(GetGadget(Test, Ids).Home.X == Highest);
+		CHECK(GetGadget(Test, Ids).Home.Y == Lowest);
+		CHECK(CountSteps() == StepsAtEnds);
+
+		// The arrow puts back the sector of a new component, the one at the origin.
+		Test.Click(Row(Ids.Component, "Home/Reset"));
+		CHECK(GetGadget(Test, Ids).Home == FWorldSector());
+		CHECK(GetLastStepName(Test) == "Reset Home");
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A new element of a list of sectors is the sector at the origin, and its parts are typed like any")
+	{
+		FEditorUiTest Test(SurfaceWidth, SurfaceHeight);
+		const FGadgetIds Ids = AddSelectedGadget(Test);
+		REQUIRE(GetGadget(Test, Ids).Waypoints.empty());
+
+		Test.Click(Row(Ids.Component, "Waypoints/Add"));
+		REQUIRE(GetGadget(Test, Ids).Waypoints.size() == 1);
+		CHECK(GetGadget(Test, Ids).Waypoints[0] == FWorldSector());
+
+		TypeNumber(Test, Row(Ids.Component, "Waypoints/0/Y"), "1099511627776");
+		Test.Click(Row(Ids.Component, "Waypoints/Add"));
+
+		FWorldSector Typed;
+		Typed.Y = int64{1} << 40;
+		const std::vector<FWorldSector> Expected = {Typed, FWorldSector()};
+		CHECK(GetGadget(Test, Ids).Waypoints == Expected);
+		CHECK(GetLastStepName(Test) == "Set Waypoints");
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
 	TEST_CASE("A transform that is a property has a row for each of its parts, and an arrow for all of it")
