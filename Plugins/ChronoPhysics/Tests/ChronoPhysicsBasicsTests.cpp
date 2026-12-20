@@ -479,6 +479,64 @@ TEST_SUITE("FChronoPhysicsScene")
 		}
 	}
 
+	TEST_CASE("A crate that a force brings to 3 metres a second within a second stays on a box and on a mesh")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		const FActiveChronoPhysics Physics;
+		constexpr float Friction = 0.5f;
+		constexpr float Speed = 3.0f;
+		constexpr int32 PushFrames = 60;
+		FPhysicsShape BoxFloor = MakeBoxShape(FVector3f(30.0f, 0.5f, 30.0f));
+		BoxFloor.Offset = FVector3f(0.0f, -0.5f, 0.0f);
+		BoxFloor.Friction = Friction;
+		// Two triangles of 60 metres, facing up.
+		FPhysicsShape MeshFloor;
+		MeshFloor.Kind = EPhysicsShapeKind::Mesh;
+		MeshFloor.Friction = Friction;
+		MeshFloor.Vertices = {FVector3f(-30.0f, 0.0f, -30.0f),
+			FVector3f(-30.0f, 0.0f, 30.0f),
+			FVector3f(30.0f, 0.0f, 30.0f),
+			FVector3f(30.0f, 0.0f, -30.0f)};
+		MeshFloor.Indices = {0, 1, 2, 0, 2, 3};
+		FPhysicsShape Crate = MakeBoxShape(FVector3f(0.1f));
+		Crate.Friction = Friction;
+		for (const double Shift : {0.0, 3.7})
+		{
+			for (const FPhysicsShape& Floor : {BoxFloor, MeshFloor})
+			{
+				CAPTURE(Shift);
+				CAPTURE(Floor.Kind == EPhysicsShapeKind::Mesh);
+				const std::unique_ptr<IPhysicsScene> Scene = Physics.CreateScene();
+				Scene->AddBody(MakeBody(EBodyMotion::Static, FVector(Shift, 0.0, 0.0), {Floor}));
+				const int64 Body =
+					Scene->AddBody(MakeBody(EBodyMotion::Dynamic, FVector(Shift - 3.0, 0.1, 0.7), {Crate}));
+				StepFrames(*Scene, 30);
+				const FVector Rest = Scene->GetBodyState(Body).Location;
+				// A kilogram, pushed by as much more than its friction as brings it to the speed in a second.
+				const float Force = Speed + Friction * static_cast<float>(Gravity);
+				double Highest = 0.0;
+				for (int32 Frame = 0; Frame < 300; ++Frame)
+				{
+					if (Frame < PushFrames)
+					{
+						Scene->AddForce(Body, FVector3f(Force, 0.0f, 0.0f));
+					}
+					StepFrames(*Scene, 1);
+					Highest = std::max(Highest, Scene->GetBodyState(Body).Location.y - Rest.y);
+				}
+				// Chrono's contacts let a body that slides at v rise by friction times v in a sub-step, 0.62
+				// centimetres at the most at 3 metres a second, on the box and the mesh, in Debug and Release and moved
+				// along X; set sliding at once by SetLinearVelocity or an impulse, it is thrown 7.5 centimetres up
+				// (D-126).
+				CHECK(Highest < 0.0125);
+				// It goes 1.5 metres in the second that it is pushed, and v^2 / (2 friction g) after.
+				CheckNear(Scene->GetBodyState(Body).Location.x - Rest.x,
+					1.5 + Speed * Speed / (2.0 * Friction * Gravity),
+					0.02);
+			}
+		}
+	}
+
 	TEST_CASE("Playing the same scene of several bodies twice in one process gives the same transforms to the last bit")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;
