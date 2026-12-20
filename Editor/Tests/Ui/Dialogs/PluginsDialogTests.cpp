@@ -199,10 +199,11 @@ TEST_SUITE("FPluginsDialog")
 		CHECK(FPluginManager::IsActive("TestPluginBase"));
 		CHECK(CountMessagesBeginningWith(Test.Capture, "LogEditor", RefusedDisable) == 1);
 		// What a sentence says cannot be read off the surface. The command's is long enough to be broken into two
-		// lines, which are higher than a box, where a line is lower, and is written in the colour of errors, above
-		// Close.
+		// lines, which are higher than a box, where a line is lower, and is written in the colour of errors, below the
+		// rows, of which the dependent plugin's is the last, and above Close.
 		const FUiRectangle Sentence = Test.RequireItem("Plugins/Error");
 		CHECK(Sentence.GetHeight() > Test.RequireItem("Plugins/Box/TestPluginBase").GetHeight());
+		CHECK(Sentence.Top >= Test.RequireItem("Plugins/Box/TestPluginDependent").Bottom);
 		CHECK(Sentence.Bottom <= Test.RequireItem("Plugins/Close").Top);
 		CHECK(CountErrorPixels(Test.ReadPicture(), Sentence) > MinErrorPixelCount);
 
@@ -347,5 +348,29 @@ TEST_SUITE("FPluginsDialog")
 		OpenPluginsWindow(Test);
 		CHECK_FALSE(Test.HasItem("Plugins/Error"));
 		CHECK(Test.HasItem("Plugins/Box/TestPluginBase"));
+	}
+
+	TEST_CASE("Enter ticks the box that the mark of the keyboard is on and leaves the window open, which Escape closes")
+	{
+		const FScopedTempDirectory Directory;
+		const FScopedTestPlugins Plugins;
+		FEditorUiTest Test;
+		CreateTestProject(Test.Editor, Directory.GetPath());
+		OpenPluginsWindow(Test);
+
+		// Tab brings the mark of the keyboard onto the first item of the window that can have it, the box of the first
+		// plugin.
+		Test.PressKey(EKey::Tab);
+		Test.PressKey(EKey::Enter);
+
+		CHECK(GetProjectPlugins(Test) == std::vector<std::string>{"TestPluginBase"});
+		CHECK(Test.HasItem("Plugins/Close"));
+		CHECK_FALSE(Test.HasItem("Plugins/Error"));
+
+		Test.PressKey(EKey::Escape);
+
+		CHECK_FALSE(Test.HasItem("Plugins/Close"));
+		CHECK(GetProjectPlugins(Test) == std::vector<std::string>{"TestPluginBase"});
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 }
