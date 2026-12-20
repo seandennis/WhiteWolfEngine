@@ -9,6 +9,7 @@
 #include "Plugins/PluginManager.h"
 #include "Project/Project.h"
 #include "TestEditorObjects.h"
+#include "TestSupport/FatalErrorException.h"
 #include "TestSupport/ScopedLogCapture.h"
 #include "TestSupport/ScopedTempDirectory.h"
 #include "TestSupport/ScopedTestPlugins.h"
@@ -296,5 +297,45 @@ TEST_SUITE("FEditor plugins")
 		}
 
 		CHECK(FPluginManager::GetActive() == Expected);
+	}
+
+	TEST_CASE("Changing the plugins of the project while none is open is a fatal error")
+	{
+		const FScopedEditorTest EditorTest;
+		const FScopedTestPlugins Plugins;
+		const FScopedLogCapture Capture;
+		FEditor Editor;
+		REQUIRE(Editor.GetProject() == nullptr);
+		std::string Error;
+
+		CHECK_THROWS_AS(Editor.SetProjectPlugins({"TestPluginBase"}, Error), FFatalErrorException);
+
+		CHECK(FPluginManager::GetActive().empty());
+	}
+
+	TEST_CASE("Changing the plugins of the project and loading the scene again while a game plays are fatal errors")
+	{
+		const FScopedEditorTest EditorTest;
+		const FScopedTestPlugins Plugins;
+		const FScopedTempDirectory Directory;
+		FEditor Editor;
+		FProject Project = MakeProject(Directory.GetPath(), "Game", {"TestPluginBase"});
+		const std::string Text = ReadFile(Project.GetFile());
+		Editor.SetProject(std::move(Project));
+		Editor.StartPlay();
+		const FScopedLogCapture Capture;
+		std::string Error;
+
+		CHECK_THROWS_AS(
+			Editor.SetProjectPlugins({"TestPluginBase", "TestPluginDependent"}, Error), FFatalErrorException);
+		CHECK_THROWS_AS(Editor.ReloadScene(), FFatalErrorException);
+
+		// The error comes before anything is changed: the game plays on, and the project, its file and the active
+		// plugins are as they were.
+		CHECK(Editor.IsPlaying());
+		REQUIRE(Editor.GetProject() != nullptr);
+		CHECK(Editor.GetProject()->GetPlugins() == std::vector<std::string>{"TestPluginBase"});
+		CHECK(ReadFile(Editor.GetProject()->GetFile()) == Text);
+		CHECK(FPluginManager::GetActive() == std::vector<std::string>{"TestPluginBase"});
 	}
 }
