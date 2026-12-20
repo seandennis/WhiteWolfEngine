@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Math/Vector.h"
 #include "Object/ObjectMacros.h"
 #include "Object/ObjectPtr.h"
 #include "Object/WeakObjectPtr.h"
@@ -22,7 +23,8 @@ struct FTestComponentStats
 {
 	/**
 	 * One entry per lifecycle call, in order: "Attached <Label>", "Detached <Label>", "BeginPlay <Label>",
-	 * "Tick <Label> <frame> <DeltaSeconds>" or "EndPlay <Label> <PlayEnded or Destroyed>".
+	 * "Tick <Label> <frame> <DeltaSeconds>", "EndPlay <Label> <PlayEnded or Destroyed>" or
+	 * "Shifted <Label> (<x>, <y>, <z>)" for the shift that OnWorldOriginShifted was given.
 	 */
 	std::vector<std::string> Events;
 
@@ -30,16 +32,18 @@ struct FTestComponentStats
 	int32 DetachedWithOwnerCount = 0;
 
 	/**
-	 * Called by every test component in OnAttached, OnDetached, BeginPlay, Tick and EndPlay, after the event is
-	 * recorded, if they are set: how a test has a component look at something or do something as it joins or leaves
-	 * its entity or in a game. They refer to nothing that a test destroys before the scenes they act in, because a
-	 * scene that still plays when it is destroyed ends its game, which calls them, and detaches its components.
+	 * Called by every test component in OnAttached, OnDetached, BeginPlay, Tick, EndPlay and OnWorldOriginShifted,
+	 * after the event is recorded, if they are set: how a test has a component look at something or do something as it
+	 * joins or leaves its entity or in a game. They refer to nothing that a test destroys before the scenes they act
+	 * in, because a scene that still plays when it is destroyed ends its game, which calls them, and detaches its
+	 * components.
 	 */
 	std::function<void(WTestComponent& Component)> OnAttached;
 	std::function<void(WTestComponent& Component)> OnDetached;
 	std::function<void(WTestComponent& Component)> OnBeginPlay;
 	std::function<void(WTestComponent& Component)> OnTick;
 	std::function<void(WTestComponent& Component, EEndPlayReason Reason)> OnEndPlay;
+	std::function<void(WTestComponent& Component, const FVector& Shift)> OnWorldOriginShifted;
 
 	/** Returns the stats shared by every test component. */
 	static FTestComponentStats& Get();
@@ -90,6 +94,7 @@ protected:
 	void BeginPlay() override;
 	void Tick(double DeltaSeconds) override;
 	void EndPlay(EEndPlayReason Reason) override;
+	void OnWorldOriginShifted(const FVector& Shift) override;
 };
 
 /** A test component that ticks: it counts the frames, moves its entity and records every frame. */

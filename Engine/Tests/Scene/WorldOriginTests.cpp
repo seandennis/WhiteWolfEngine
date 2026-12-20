@@ -748,3 +748,227 @@ TEST_SUITE("WEntity absolute location")
 		CHECK(Crate->GetWorldLocation() == FVector(1.0, 2045.0, 0.0));
 	}
 }
+
+namespace
+{
+	/** A scene of two roots, the first with two components and a child with one, the second with one. */
+	struct FShiftTest
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		WEntity* Crate = nullptr;
+
+		FShiftTest()
+		{
+			Scene->SetName("Field");
+			Crate = CreatePlaced(*Scene.Get(), "Crate", nullptr, FVector(1.0, 2.0, 3.0), 1.0f);
+			WEntity* const Lid = CreatePlaced(*Scene.Get(), "Lid", Crate, FVector(0.0, 1.0, 0.0), 1.0f);
+			WEntity* const Lamp = CreatePlaced(*Scene.Get(), "Lamp", nullptr, FVector(-4.0, 0.0, 0.0), 1.0f);
+			AddTestComponent(*Crate, "Crate1");
+			AddTestComponent(*Crate, "Crate2");
+			AddTestComponent(*Lid, "Lid");
+			AddTestComponent(*Lamp, "Lamp");
+		}
+
+		static void AddTestComponent(WEntity& Entity, const char* Label)
+		{
+			WTestComponent* const Component = Entity.AddComponent<WTestComponent>();
+			REQUIRE(Component != nullptr);
+			Component->Label = Label;
+		}
+
+		/** Returns the events of the shift, in order. */
+		static std::vector<std::string> GetShiftEvents()
+		{
+			std::vector<std::string> Shifts;
+			for (const std::string& Event : FTestComponentStats::Get().Events)
+			{
+				if (Event.starts_with("Shifted "))
+				{
+					Shifts.push_back(Event);
+				}
+			}
+			return Shifts;
+		}
+	};
+}
+
+TEST_SUITE("WComponent OnWorldOriginShifted")
+{
+	TEST_CASE("Every component is told, in the order of the scene, once everything is measured from the new sector")
+	{
+		const FShiftTest Test;
+		std::vector<std::string> Seen;
+		FTestComponentStats::Get().OnWorldOriginShifted = [&Seen](WTestComponent& Component, const FVector&)
+		{
+			const WScene* const Scene = Component.GetScene();
+			const FVector Crate = Scene->FindEntityByName("Crate")->GetRelativeTransform().Location;
+			Seen.push_back(std::format("{} at [{}] crate {}", Component.Label, Scene->GetWorldOrigin().X, Crate.x));
+		};
+
+		// The places of the scene grow by 1,024 metres along X and shrink by as much along Z: that is subtracted.
+		CHECK(Test.Scene->SetWorldOrigin(MakeSector(-1, 0, 1)));
+
+		CHECK(FShiftTest::GetShiftEvents() ==
+			std::vector<std::string>{"Shifted Crate1 (-1024, 0, 1024)",
+				"Shifted Crate2 (-1024, 0, 1024)",
+				"Shifted Lid (-1024, 0, 1024)",
+				"Shifted Lamp (-1024, 0, 1024)"});
+		CHECK(Seen ==
+			std::vector<std::string>{"Crate1 at [-1] crate 1025",
+				"Crate2 at [-1] crate 1025",
+				"Lid at [-1] crate 1025",
+				"Lamp at [-1] crate 1025"});
+	}
+
+	TEST_CASE("No component is told of a move to the sector that the scene has, or of a move that is refused")
+	{
+		const FShiftTest Test;
+		const FScopedLogCapture Capture;
+
+		CHECK(Test.Scene->SetWorldOrigin(FWorldSector()));
+		CHECK_FALSE(Test.Scene->SetWorldOrigin(MakeSector(FWorldSector::MaxShiftSectors + 1, 0, 0)));
+
+		CHECK(FShiftTest::GetShiftEvents().empty());
+		CHECK(Capture.GetMessages().size() == 1);
+	}
+
+	TEST_CASE("Outside a game a move asked for while the components are told is refused, and the others are told")
+	{
+		const FShiftTest Test;
+		std::vector<std::string> Answers;
+		FTestComponentStats::Get().OnWorldOriginShifted = [&Answers](WTestComponent& Component, const FVector&)
+		{
+			if (Component.Label == "Crate2")
+			{
+				Answers.push_back(Component.GetScene()->SetWorldOrigin(MakeSector(9, 0, 0)) ? "taken" : "refused");
+			}
+		};
+		const FScopedLogCapture Capture;
+
+		CHECK(Test.Scene->SetWorldOrigin(MakeSector(0, 2, 0)));
+
+		CHECK(Answers == std::vector<std::string>{"refused"});
+		CHECK(GetOnlyWarning(Capture) ==
+			"Scene 'Field' cannot be measured from the sector [9, 0, 0]: its components are being told that it is "
+			"measured from another sector, and it is moved again only once they have been");
+		CHECK(Test.Scene->GetWorldOrigin() == MakeSector(0, 2, 0));
+		CHECK(FShiftTest::GetShiftEvents().size() == 4);
+
+		// Once they have been, it is moved again.
+		FTestComponentStats::Get().OnWorldOriginShifted = nullptr;
+		CHECK(Test.Scene->SetWorldOrigin(MakeSector(9, 0, 0)));
+		CHECK(Test.Scene->GetWorldOrigin() == MakeSector(9, 0, 0));
+	}
+
+	TEST_CASE("A component that a component destroys while they are told is not told")
+	{
+		const FShiftTest Test;
+		FTestComponentStats::Get().OnWorldOriginShifted = [](WTestComponent& Component, const FVector&)
+		{
+			if (Component.Label == "Crate2")
+			{
+				Component.GetScene()->FindEntityByName("Lid")->Destroy();
+			}
+		};
+
+		CHECK(Test.Scene->SetWorldOrigin(MakeSector(1, 0, 0)));
+
+		CHECK(FShiftTest::GetShiftEvents() ==
+			std::vector<std::string>{
+				"Shifted Crate1 (1024, 0, 0)", "Shifted Crate2 (1024, 0, 0)", "Shifted Lamp (1024, 0, 0)"});
+	}
+
+	TEST_CASE("In a game components are told whether or not they have begun, and a move asked for then is kept")
+	{
+		const FShiftTest Test;
+		Test.Scene->BeginPlay();
+		Test.Scene->StepFrame();
+		// Added between frames, it begins at the start of the next frame, and is told before.
+		FShiftTest::AddTestComponent(*Test.Crate, "Late");
+		std::vector<std::string> Answers;
+		FTestComponentStats::Get().OnWorldOriginShifted = [&Answers](WTestComponent& Component, const FVector&)
+		{
+			if (Component.Label == "Lamp" && Component.GetScene()->GetWorldOrigin() == MakeSector(0, 0, 3))
+			{
+				Answers.push_back(Component.GetScene()->SetWorldOrigin(MakeSector(0, 0, 4)) ? "kept" : "refused");
+			}
+		};
+		const FScopedLogCapture Capture;
+
+		CHECK(Test.Scene->SetWorldOrigin(MakeSector(0, 0, 3)));
+
+		CHECK(FShiftTest::GetShiftEvents() ==
+			std::vector<std::string>{"Shifted Crate1 (0, 0, 3072)",
+				"Shifted Crate2 (0, 0, 3072)",
+				"Shifted Late (0, 0, 3072)",
+				"Shifted Lid (0, 0, 3072)",
+				"Shifted Lamp (0, 0, 3072)"});
+		CHECK(Answers == std::vector<std::string>{"kept"});
+		CHECK(Test.Scene->GetWorldOrigin() == MakeSector(0, 0, 3));
+
+		// The kept move is done at the end of the next frame, and every component is told of it.
+		Test.Scene->StepFrame();
+		CHECK(Test.Scene->GetWorldOrigin() == MakeSector(0, 0, 4));
+		CHECK(FShiftTest::GetShiftEvents().size() == 10);
+		CHECK(FShiftTest::GetShiftEvents().back() == "Shifted Lamp (0, 0, 1024)");
+		CHECK(Capture.GetMessages().empty());
+		Test.Scene->EndPlay();
+	}
+
+	TEST_CASE("In a game a component that is told cannot play or end the game, or destroy its scene")
+	{
+		struct FForbidden
+		{
+			const char* Name;
+			void (*Call)(WScene& Played);
+		};
+		const std::array<FForbidden, 4> Forbidden{{
+			{"BeginPlay",
+				[](WScene& Played)
+				{
+					Played.BeginPlay();
+				}},
+			{"StepFrame",
+				[](WScene& Played)
+				{
+					Played.StepFrame();
+				}},
+			{"EndPlay",
+				[](WScene& Played)
+				{
+					Played.EndPlay();
+				}},
+			{"Destroy",
+				[](WScene& Played)
+				{
+					Played.Destroy();
+				}},
+		}};
+		for (const FForbidden& Call : Forbidden)
+		{
+			CAPTURE(Call.Name);
+			const FShiftTest Test;
+			Test.Scene->BeginPlay();
+			FTestComponentStats::Get().OnWorldOriginShifted = [&Call](WTestComponent& Component, const FVector&)
+			{
+				Call.Call(*Component.GetScene());
+			};
+			const FScopedLogCapture Capture;
+
+			CHECK_THROWS_AS(Test.Scene->SetWorldOrigin(MakeSector(1, 0, 0)), FFatalErrorException);
+
+			const std::vector<FLogMessage> Messages = Capture.GetMessages();
+			REQUIRE_FALSE(Messages.empty());
+			CHECK(Messages.back().Text.find(
+					  "from inside a component's BeginPlay, Tick or EndPlay, or a collision or trigger callback, or "
+					  "OnWorldOriginShifted") != std::string::npos);
+			FTestComponentStats::Get().OnWorldOriginShifted = nullptr;
+			if (std::string_view(Call.Name) != "Destroy")
+			{
+				CHECK(Test.Scene->IsPlaying());
+				CHECK_NOTHROW(Test.Scene->EndPlay());
+			}
+		}
+	}
+}

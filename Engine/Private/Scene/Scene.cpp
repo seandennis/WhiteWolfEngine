@@ -69,8 +69,8 @@ namespace
 	}
 
 	/** Where the fatal errors of play calls made from inside a game say that they were made. */
-	constexpr std::string_view InsideGameWords =
-		"from inside a component's BeginPlay, Tick or EndPlay, or a collision or trigger callback";
+	constexpr std::string_view InsideGameWords = "from inside a component's BeginPlay, Tick or EndPlay, or a collision "
+												 "or trigger callback, or OnWorldOriginShifted";
 
 	/** Returns true if every component of a place is a finite number. */
 	bool IsFinite(const FVector& Vector)
@@ -79,8 +79,9 @@ namespace
 	}
 
 	/**
-	 * Counts a call of a component's BeginPlay, Tick or EndPlay, or a collision or trigger callback, for as long as it
-	 * runs, also when it ends in a fatal error that a test has turned into an exception.
+	 * Counts a call of a component's BeginPlay, Tick or EndPlay, a collision or trigger callback or
+	 * OnWorldOriginShifted in a game, for as long as it runs, also when it ends in a fatal error that a test has turned
+	 * into an exception.
 	 */
 	class FPlayCallScope
 	{
@@ -101,6 +102,33 @@ namespace
 
 	private:
 		int32& Depth;
+	};
+
+	/**
+	 * Marks the scene as telling its components that its origin moved, for as long as it does, also when that ends in
+	 * a fatal error that a test has turned into an exception.
+	 */
+	class FTellingOfShiftScope
+	{
+	public:
+		explicit FTellingOfShiftScope(bool& bInIsTelling)
+			: bIsTelling(bInIsTelling)
+			, bWasTelling(bInIsTelling)
+		{
+			bIsTelling = true;
+		}
+
+		~FTellingOfShiftScope()
+		{
+			bIsTelling = bWasTelling;
+		}
+
+		FTellingOfShiftScope(const FTellingOfShiftScope&) = delete;
+		FTellingOfShiftScope& operator=(const FTellingOfShiftScope&) = delete;
+
+	private:
+		bool& bIsTelling;
+		const bool bWasTelling;
 	};
 }
 
@@ -237,6 +265,15 @@ bool WScene::SetWorldOrigin(const FWorldSector& NewOrigin)
 		WW_LOG(LogScene, Warning, "{}: it has been destroyed", Refusal);
 		return false;
 	}
+	if (bIsTellingOfShift && PlayCallDepth == 0)
+	{
+		WW_LOG(LogScene,
+			Warning,
+			"{}: its components are being told that it is measured from another sector, and it is moved again only "
+			"once they have been",
+			Refusal);
+		return false;
+	}
 	const std::optional<FVector> Shift = FWorldSector::FindShift(WorldOrigin, NewOrigin);
 	if (!Shift.has_value())
 	{
@@ -293,6 +330,32 @@ void WScene::MoveWorldOrigin(const FWorldSector& NewOrigin, const FVector& Added
 	{
 		PhysicsWorld->ShiftOrigin(Added);
 	}
+
+	// Last, once everything is where it is measured from now, and through weak references, as a component may destroy
+	// what comes after it. A move asked for from inside is kept in a game and refused outside one, so this does not
+	// begin again while it goes on.
+	const FVector Shift = -Added;
+	const std::vector<TWeakObjectPtr<WComponent>> Components =
+		GatherComponents(*this, []([[maybe_unused]] const WComponent& Component) { return true; });
+	const FTellingOfShiftScope TellingScope(bIsTellingOfShift);
+	for (const TWeakObjectPtr<WComponent>& Component : Components)
+	{
+		if (WComponent* const Told = Component.Get())
+		{
+			ShiftComponentOrigin(*Told, Shift);
+		}
+	}
+}
+
+void WScene::ShiftComponentOrigin(WComponent& Component, const FVector& Shift)
+{
+	if (bIsPlaying)
+	{
+		const FPlayCallScope CallScope(PlayCallDepth);
+		Component.OnWorldOriginShifted(Shift);
+		return;
+	}
+	Component.OnWorldOriginShifted(Shift);
 }
 
 void WScene::BeginPlay(double FrameSeconds, const FPlayServices& Services)

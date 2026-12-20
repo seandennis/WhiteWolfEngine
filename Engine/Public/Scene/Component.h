@@ -131,6 +131,20 @@ protected:
 	 */
 	virtual void OnTriggerLeave(WEntity* Other);
 
+	/**
+	 * Called when the scene is measured from another sector of the world (WScene::SetWorldOrigin, D-130), once its
+	 * roots, its origin and the physics of its game have all been moved: on every component of the scene, in the order
+	 * of the scene, in a game or not and whether or not the component has begun play. A component that keeps a place
+	 * of the world of its own, outside the transforms of entities, moves it by the shift here. In a game the call is a
+	 * play call (D-082), from which the scene's BeginPlay, StepFrame and EndPlay, and its destruction, are fatal
+	 * errors and SetWorldOrigin is kept for the end of the frame; outside a game SetWorldOrigin is refused from it.
+	 * Overrides call Super::OnWorldOriginShifted.
+	 *
+	 * @param Shift What was subtracted from every place of the world, in metres: the place that was at Shift is at
+	 *              the origin now.
+	 */
+	virtual void OnWorldOriginShifted(const FVector& Shift);
+
 	void OnDestroyed() override;
 
 	/**

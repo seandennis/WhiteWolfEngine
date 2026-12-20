@@ -61,6 +61,10 @@ void WComponent::OnTriggerLeave([[maybe_unused]] WEntity* Other)
 {
 }
 
+void WComponent::OnWorldOriginShifted([[maybe_unused]] const FVector& Shift)
+{
+}
+
 void WComponent::OnDestroyed()
 {
 	Super::OnDestroyed();

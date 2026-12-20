@@ -76,6 +76,18 @@ void WTestComponent::EndPlay(EEndPlayReason Reason)
 	Super::EndPlay(Reason);
 }
 
+void WTestComponent::OnWorldOriginShifted(const FVector& Shift)
+{
+	Super::OnWorldOriginShifted(Shift);
+
+	FTestComponentStats& Stats = FTestComponentStats::Get();
+	Stats.Events.push_back(std::format("Shifted {} ({}, {}, {})", Label, Shift.x, Shift.y, Shift.z));
+	if (Stats.OnWorldOriginShifted)
+	{
+		Stats.OnWorldOriginShifted(*this, Shift);
+	}
+}
+
 WTestPlayComponent::WTestPlayComponent()
 {
 	bCanEverTick = true;

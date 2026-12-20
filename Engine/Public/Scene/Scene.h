@@ -39,7 +39,7 @@ extern ENGINE_API FLogCategory LogScene;
  * Destroy() destroys the scene together with everything in it, and asks the garbage collector to start a
  * collection on its next tick instead of waiting for its timer, so that the memory of the old scene is on its way
  * out before a new one is loaded. A scene that plays ends its game first; destroying it from inside a component's
- * BeginPlay, Tick or EndPlay, or a collision or trigger callback, is a fatal error.
+ * BeginPlay, Tick or EndPlay, a collision or trigger callback, or OnWorldOriginShifted in a game, is a fatal error.
  *
  * A scene is also what plays a game. Between BeginPlay and EndPlay it plays in frames (StepFrame), each of which
  * stands for the same length of game time, and in which its components begin play and tick (WComponent::BeginPlay
@@ -146,14 +146,19 @@ public:
 	 * In a game, the physics origin moves with the roots, by the same whole metres, so that the physics backend is
 	 * given the numbers that it would have been given without the move, and a dynamic body whose entity something
 	 * moved since the last step is still moved to it by the next step. Between frames the move is done at once. From
-	 * inside a play call, a component's BeginPlay, Tick or EndPlay or a collision or trigger callback, it is kept, the
+	 * inside a play call, a component's BeginPlay, Tick, EndPlay or OnWorldOriginShifted or a collision or trigger
+	 * callback, it is kept, the
 	 * last request taken winning, and done at the end of the frame, after the sound of the game has stepped, so that a
 	 * frame sees one origin; until then GetWorldOrigin says the origin as it was. A request that is kept when the game
 	 * ends is dropped.
 	 *
-	 * Refused, with a warning to LogScene and nothing changed or kept, for a scene that has been destroyed and for a
-	 * sector that FindShift gives no shift to from the origin that the scene is measured from now. A request that is
-	 * taken is done.
+	 * Once everything has moved, every component of the scene is told of it, in the order of the scene
+	 * (WComponent::OnWorldOriginShifted): in a game as a play call, from which a request is kept for the end of the
+	 * frame, and outside a game with requests from inside it refused.
+	 *
+	 * Refused, with a warning to LogScene and nothing changed or kept, for a scene that has been destroyed, for one
+	 * outside a game whose components are being told of a move, and for a sector that FindShift gives no shift to from
+	 * the origin that the scene is measured from now. A request that is taken is done.
 	 *
 	 * @param NewOrigin The sector to measure the scene from.
 	 * @return True if the scene is measured from NewOrigin, or will be at the end of the frame.
@@ -175,7 +180,8 @@ public:
 	 * above zero, if the physics backend is not a class of physics backend, is abstract or makes no physics scene, if
 	 * the audio engine is one that the frames of a game advance and another game plays with it, unless this game's
 	 * frames are longer than a second, so that it is not heard and does not take the engine, or if it is called
-	 * from inside a component's BeginPlay, Tick or EndPlay, or a collision or trigger callback.
+	 * from inside a component's BeginPlay, Tick or EndPlay, a collision or trigger callback, or OnWorldOriginShifted in
+	 * a game.
 	 *
 	 * @param FrameSeconds The game time that a frame stands for.
 	 * @param Services What the game is given from outside the scene.
@@ -192,7 +198,7 @@ public:
 	 * during the frame ends play at once and does not tick.
 	 *
 	 * A fatal error if the scene does not play, or if it is called from inside a component's BeginPlay, Tick or
-	 * EndPlay, or a collision or trigger callback.
+	 * EndPlay, a collision or trigger callback, or OnWorldOriginShifted in a game.
 	 */
 	void StepFrame();
 
@@ -285,12 +291,18 @@ private:
 
 	/**
 	 * Measures the scene from another sector, which FindShift has given the shift to: the roots, the origin and, in a
-	 * game, the physics. Nothing in it can fail.
+	 * game, the physics, and then tells every component of it. Nothing in it can fail.
 	 *
 	 * @param NewOrigin The sector to measure the scene from.
 	 * @param Added What is added to every place of the scene, FindShift from the origin to NewOrigin.
 	 */
 	void MoveWorldOrigin(const FWorldSector& NewOrigin, const FVector& Added);
+
+	/**
+	 * Tells a component that the scene is measured from another sector (WComponent::OnWorldOriginShifted), counting
+	 * the call in PlayCallDepth in a game.
+	 */
+	void ShiftComponentOrigin(WComponent& Component, const FVector& Shift);
 
 	/** Has a component begin play, counting the call in PlayCallDepth. */
 	void BeginComponentPlay(WComponent& Component);
@@ -356,6 +368,9 @@ private:
 
 	/** The sector that a play call of the frame asked to measure the scene from last, done at the end of the frame. */
 	std::optional<FWorldSector> KeptWorldOrigin;
+
+	/** True while the components of the scene are told that its origin moved (OnWorldOriginShifted). */
+	bool bIsTellingOfShift = false;
 
 	/** Every entity and component of the scene by identifier. Weak, because the tree above is what owns them. */
 	std::unordered_map<int64, FWeakObjectPtr> ObjectsById;
