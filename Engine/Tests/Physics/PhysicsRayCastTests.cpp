@@ -367,7 +367,8 @@ TEST_SUITE("WScene RayCastPhysics")
 			Test.Cast(FVector(0.0), Down, -1.0),
 			Test.Cast(FVector(NotANumber, 0.0, 0.0), FVector3f(0.0f), 0.0),
 			Test.Cast(FVector(0.0), FVector3f(0.0f), NotANumber),
-			Test.Cast(FVector(0.0), FVector3f(InfinityFloat, 0.0f, 0.0f), -1.0)};
+			Test.Cast(FVector(0.0), FVector3f(InfinityFloat, 0.0f, 0.0f), -1.0),
+			Test.Cast(FVector(NotANumber, 0.0, 0.0), FVector3f(InfinityFloat, 0.0f, 0.0f), 5.0)};
 
 		for (const FRayCastResult& Result : Results)
 		{
@@ -386,6 +387,8 @@ TEST_SUITE("WScene RayCastPhysics")
 				"Scene 'Level': RayCastPhysics was given the direction (0, 0, 0), which has no length, and meets "
 				"nothing.",
 				"Scene 'Level': RayCastPhysics was given the direction (inf, 0, 0), which is not finite, and meets "
+				"nothing.",
+				"Scene 'Level': RayCastPhysics was given the start (nan, 0, 0), which is not finite, and meets "
 				"nothing."});
 		CHECK(FTestPhysicsRecord::Get().Calls.empty());
 	}
