@@ -11,6 +11,7 @@
 #include "Scene/Component.h"
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
+#include "Scene/TestSceneObjects.h"
 #include "TestSupport/ScopedLogCapture.h"
 #include "TestSupport/ScopedTempDirectory.h"
 #include "TestSupport/ScopedTestPlugins.h"
@@ -351,6 +352,26 @@ TEST_SUITE("FPluginManager")
 		CHECK(WClass::FindByName(DependentClassName) == nullptr);
 	}
 
+	TEST_CASE("A set that lacks a dependency is refused before any library is loaded")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path PluginDirectory = Directory.GetPath() / "Plugins";
+		// Libraries that are files of text, which the system cannot load: had the manager tried to load Alpha's, it
+		// would have been refused for that, with the system's reason, and not for the dependency.
+		WriteTestPlugin(PluginDirectory, "Alpha", R"(["Bravo"])");
+		WriteTestPlugin(PluginDirectory, "Bravo");
+		const FScopedTestPlugins Plugins(PluginDirectory);
+		REQUIRE(GetAvailableNames() == std::vector<std::string>{"Alpha", "Bravo"});
+		std::string Error;
+
+		CHECK_FALSE(FPluginManager::Activate({"Alpha"}, Error));
+
+		CHECK(Error == "the plugin Alpha depends on Bravo, which is not among the plugins to activate");
+		CHECK(FPluginManager::GetActive().empty());
+		CHECK_FALSE(FPluginManager::IsLoaded("Alpha"));
+		CHECK_FALSE(FPluginManager::IsLoaded("Bravo"));
+	}
+
 	TEST_CASE("Activating the dependent plugin with its dependency activates both, its class deriving from the base's")
 	{
 		const FScopedTestPlugins Plugins;
@@ -377,8 +398,7 @@ TEST_SUITE("FPluginManager")
 		ActivatePlugins({std::string(BaseName), std::string(DependentName)});
 		WClass* const BaseClass = FindRegisteredClass(BaseClassName);
 		WClass* const DependentClass = FindRegisteredClass(DependentClassName);
-		WScene* const Scene = NewObject<WScene>();
-		Scene->AddToRoot();
+		const FScopedTestScene Scene;
 		WEntity* const Entity = Scene->CreateEntity("Car");
 		WComponent* const Component = Entity->AddComponent(DependentClass);
 		REQUIRE(Component != nullptr);
@@ -421,8 +441,6 @@ TEST_SUITE("FPluginManager")
 		REQUIRE(GetScaledCount != nullptr);
 		GetScaledCount->Invoke(Component, {}, &ScaledCount);
 		CHECK(ScaledCount == 10.0f);
-
-		Scene->RemoveFromRoot();
 	}
 
 	TEST_CASE("Activating a plugin again finds the same class: its library is loaded once")
@@ -431,9 +449,13 @@ TEST_SUITE("FPluginManager")
 		ActivatePlugins({std::string(BaseName)});
 		const WClass* const FirstClass = FindRegisteredClass(BaseClassName);
 		ActivatePlugins({});
+		// The manager logs each library that it loads; activating a plugin whose library is loaded logs nothing.
+		const FScopedLogCapture Capture;
 
 		ActivatePlugins({std::string(BaseName)});
 
+		CHECK(std::ranges::none_of(
+			Capture.GetMessages(), [](const FLogMessage& Message) { return Message.Category == "LogPlugins"; }));
 		CHECK(WClass::FindByName(BaseClassName) == FirstClass);
 		const std::vector<WClass*> Classes = WClass::GetAllClasses();
 		CHECK(
