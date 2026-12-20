@@ -1353,7 +1353,7 @@ bool FChronoPhysicsScene::IsCornerWanted(const chrono::ChCollisionInfo& Corner, 
 	// triangle's edge, as the top corners of a box pushed into the riser of a step are below the step's top, beside
 	// it: given, it would lift the box by the height of the step.
 	const bool bHasSidewaysWay = PairDistance != std::numeric_limits<double>::infinity();
-	if (bHasSidewaysWay && Corner.distance < PairDistance - FMeshContactChoice::TouchDistance)
+	if (bHasSidewaysWay && Corner.distance < PairDistance)
 	{
 		return false;
 	}
