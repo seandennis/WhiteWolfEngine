@@ -208,25 +208,22 @@ TEST_SUITE("WScene")
 		Far->RemoveFromRoot();
 	}
 
-	TEST_CASE("A root that would be at a place that is not finite refuses the move, and no root is moved")
+	TEST_CASE("A root at no finite place is moved along its finite coordinates, and does not stop the move")
 	{
 		const FScopedSceneTest SceneTest;
 		const FScopedTestScene Scene;
 		Scene->SetName("Field");
-		WEntity* const Fine = CreatePlaced(*Scene.Get(), "Fine", nullptr, FVector(1.0, 0.0, 0.0), 1.0f);
 		const double Infinity = std::numeric_limits<double>::infinity();
-		CreatePlaced(*Scene.Get(), "Lost", nullptr, FVector(0.0, 0.0, Infinity), 1.0f);
-		const std::string Before = FSceneSerializer::SaveToText(*Scene.Get());
+		WEntity* const Lost = CreatePlaced(*Scene.Get(), "Lost", nullptr, FVector(2.0, 3.0, Infinity), 1.0f);
+		WEntity* const Fine = CreatePlaced(*Scene.Get(), "Fine", nullptr, FVector(1.0, 0.0, 0.0), 1.0f);
 
 		const FScopedLogCapture Capture;
-		CHECK_FALSE(Scene->SetWorldOrigin(MakeSector(1, 0, 0)));
+		CHECK(Scene->SetWorldOrigin(MakeSector(1, -1, 1)));
 
-		CHECK(Fine->GetRelativeTransform().Location == FVector(1.0, 0.0, 0.0));
-		CHECK(Scene->GetWorldOrigin() == FWorldSector());
-		CHECK(FSceneSerializer::SaveToText(*Scene.Get()) == Before);
-		CHECK(GetOnlyWarning(Capture) ==
-			"Scene 'Field' cannot be measured from the sector [1, 0, 0]: entity 2 'Lost' would be at a place that is "
-			"not finite");
+		CHECK(Scene->GetWorldOrigin() == MakeSector(1, -1, 1));
+		CHECK(Lost->GetRelativeTransform().Location == FVector(2.0 - 1024.0, 3.0 + 1024.0, Infinity));
+		CHECK(Fine->GetRelativeTransform().Location == FVector(1.0 - 1024.0, 1024.0, -1024.0));
+		CHECK(Capture.GetMessages().empty());
 	}
 
 	TEST_CASE("A scene that plays, or that has been destroyed, is not moved")

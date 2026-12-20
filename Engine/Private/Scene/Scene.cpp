@@ -261,26 +261,8 @@ bool WScene::SetWorldOrigin(const FWorldSector& NewOrigin)
 		return false;
 	}
 
-	// Every root is checked before any is moved, so that a refusal leaves the scene as it was.
-	for (const TObjectPtr<WEntity>& Root : RootEntities)
-	{
-		if (Root == nullptr)
-		{
-			continue;
-		}
-		const FVector Moved = Root->GetRelativeTransform().Location + *Shift;
-		const bool bIsFinite = std::isfinite(Moved.x) && std::isfinite(Moved.y) && std::isfinite(Moved.z);
-		if (!bIsFinite)
-		{
-			WW_LOG(LogScene,
-				Warning,
-				"{}: entity {} '{}' would be at a place that is not finite",
-				Refusal,
-				Root->GetId(),
-				Root->GetName());
-			return false;
-		}
-	}
+	// A finite place plus a shift of at most 2^53 metres is finite, and a coordinate that is not finite stays what it
+	// was, so every root is moved and none can stop the move.
 	for (const TObjectPtr<WEntity>& Root : RootEntities)
 	{
 		if (Root == nullptr)

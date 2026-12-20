@@ -139,10 +139,11 @@ public:
 	 * relative location has the shift from the old sector to the new added to it (FWorldSector::FindShift), in the
 	 * order of the roots, and the children, which are relative to their parents, are left as they are. A place that
 	 * lies on the grid of double precision at the new distance from the origin, as a whole number of metres or of
-	 * eighths of a metre does within 2^49 metres of it, comes out exact. The same sector again does nothing.
+	 * eighths of a metre does within 2^49 metres of it, comes out exact. A root at a place that is not finite along an
+	 * axis keeps that coordinate and has the others moved. The same sector again does nothing.
 	 *
-	 * Refused, with a warning to LogScene and nothing changed, for a scene that has been destroyed, for one that plays,
-	 * for a sector that FindShift gives no shift to, and where a root entity would be at a place that is not finite.
+	 * Refused, with a warning to LogScene and nothing changed, for a scene that has been destroyed, for one that plays
+	 * and for a sector that FindShift gives no shift to.
 	 *
 	 * @param NewOrigin The sector to measure the scene from.
 	 * @return True if the scene is measured from NewOrigin.
