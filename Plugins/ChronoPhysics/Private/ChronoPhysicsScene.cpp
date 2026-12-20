@@ -1347,13 +1347,28 @@ void FChronoPhysicsScene::AddMeshContacts()
 	LastCorneredShapes = {nullptr, nullptr};
 }
 
-bool FChronoPhysicsScene::IsCornerWanted(const chrono::ChCollisionInfo& Corner, double PairDistance)
+bool FChronoPhysicsScene::IsCornerWanted(const chrono::ChCollisionInfo& Corner, double PairDistance) const
 {
 	// A corner deeper behind the triangle's plane than the box can move sideways to leave the triangle is past the
 	// triangle's edge, as the top corners of a box pushed into the riser of a step are below the step's top, beside
 	// it: given, it would lift the box by the height of the step.
 	const bool bHasSidewaysWay = PairDistance != std::numeric_limits<double>::infinity();
-	return !bHasSidewaysWay || Corner.distance >= PairDistance - FMeshContactChoice::TouchDistance;
+	if (bHasSidewaysWay && Corner.distance < PairDistance - FMeshContactChoice::TouchDistance)
+	{
+		return false;
+	}
+	// A corner of a box over an edge or a corner of the triangles of a flat part of the mesh is over each of them, and
+	// Bullet may have found it too: it is one contact, the first of them. Given twice, the solver pushes the corner
+	// twice as hard there as at the box's other corners, and a small box creeps across the mesh.
+	return std::ranges::none_of(WeighedMeshContactOrder,
+		[this, &Corner](std::size_t Weighed)
+		{
+			const chrono::ChCollisionInfo& Earlier = GatheredMeshContacts[MeshContactOrder[Weighed]];
+			return Earlier.shapeA == Corner.shapeA &&
+				(Earlier.vpA - Corner.vpA).Length2() <=
+				FMeshContactChoice::TouchDistance * FMeshContactChoice::TouchDistance &&
+				Earlier.vN.Dot(Corner.vN) >= FMeshContactChoice::GroupCosine;
+		});
 }
 
 int32 FChronoPhysicsScene::GetSolverContactCount() const

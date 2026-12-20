@@ -481,6 +481,27 @@ TEST_SUITE("FChronoPhysicsScene")
 		}
 	}
 
+	TEST_CASE("Keeps a small crate at rest on a mesh of many triangles, giving the solver each of its corners once")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		FPhysicsShape Grid = MakeGridShape(2.0f, 0.5f, 0.0f, EMeshCorners::Shared);
+		Grid.Friction = 0.5f;
+		for (const FVector Start : {FVector(0.12, 0.1, 0.37), FVector(0.62, 0.1, -0.13)})
+		{
+			CAPTURE(Start.x);
+			CAPTURE(Start.z);
+			FChronoPhysicsScene Scene;
+			Scene.AddBody(MakeBody(EBodyMotion::Static, FVector(0.0), {Grid}));
+			const int64 Crate = Scene.AddBody(MakeBody(EBodyMotion::Dynamic, Start, {MakeBoxShape(FVector3f(0.1f))}));
+			StepFrames(Scene, 900);
+			// A corner of the box that Bullet finds a point at too is given once, as Bullet's (D-126): it moved 19
+			// micrometres in 15 seconds at worst, in Debug and Release and with the scene 3.7 m along X. Given twice,
+			// the corner is pushed twice as hard as the others, and the crate crept 1.4 to 2.4 millimetres.
+			const FVector End = Scene.GetBodyState(Crate).Location;
+			CheckNear(FVector(End.x, Start.y, End.z), Start, 1.0e-4);
+		}
+	}
+
 	TEST_CASE("Stops a crate that slides into a step of a mesh, low or high, without lifting it onto the step's edge")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;
