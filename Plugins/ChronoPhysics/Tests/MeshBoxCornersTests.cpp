@@ -185,6 +185,36 @@ TEST_SUITE("FMeshBoxCorners")
 		CHECK(CountOverTriangle(MakeSmallBox(FVector(0.5, -0.25, 0.125 - 1.0 / 1024.0)), SmallTriangle, Down) == 2);
 	}
 
+	TEST_CASE(
+		"Finds a corner whose foot is on any edge or on a corner of the triangle seen from behind it, and not one "
+		"just beside it")
+	{
+		const FVector Down(0.0, -1.0, 0.0);
+		const double Hair = 1.0 / 1024.0;
+		// From below, the turn of each edge that a foot is inside of is above zero, and a foot on an edge whose turn
+		// comes after one of those has a turn of zero. On the second edge, x + z = 1, with a corner at (0.75, 0.25),
+		// and beside it.
+		CHECK(CountOverTriangle(MakeSmallBox(FVector(0.625, -0.25, 0.125)), SmallTriangle, Down) == 4);
+		CHECK(CountOverTriangle(MakeSmallBox(FVector(0.625 + Hair, -0.25, 0.125)), SmallTriangle, Down) == 3);
+		// On the last edge, x = 0, and beside it.
+		CHECK(CountOverTriangle(MakeSmallBox(FVector(0.125, -0.25, 0.5)), SmallTriangle, Down) == 4);
+		CHECK(CountOverTriangle(MakeSmallBox(FVector(0.125 - Hair, -0.25, 0.5)), SmallTriangle, Down) == 2);
+		// At the corner where the last edge meets the first, and beside it.
+		CHECK(CountOverTriangle(MakeSmallBox(FVector(0.125, -0.25, 0.125)), SmallTriangle, Down) == 4);
+		CHECK(CountOverTriangle(MakeSmallBox(FVector(0.125 - Hair, -0.25, 0.125 - Hair)), SmallTriangle, Down) == 1);
+	}
+
+	TEST_CASE("Takes a foot on the line of an edge beyond the triangle to be beside it, by the edges before and after")
+	{
+		// Seen from above and from below, the corners on the plane at (-0.5, 1.5) and (-0.75, 1.75) are on the line of
+		// the second edge, x + z = 1, beyond the triangle's corner at (0, 1): inside the first edge, beside the last,
+		// and on the line of the one between, whose turn of zero says nothing. The other two are beside the second
+		// edge.
+		CHECK(CountOverTriangle(MakeSmallBox(FVector(-0.625, 0.25, 1.625)), SmallTriangle, Up) == 0);
+		CHECK(CountOverTriangle(MakeSmallBox(FVector(-0.625, -0.25, 1.625)), SmallTriangle, FVector(0.0, -1.0, 0.0)) ==
+			0);
+	}
+
 	TEST_CASE("Takes a box thinner than twice its margin to have a core of no thickness")
 	{
 		// A plate a quarter of a metre thick with a margin of a quarter: its core is flat, at the middle.
