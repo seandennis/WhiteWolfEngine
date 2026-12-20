@@ -312,7 +312,7 @@ TEST_SUITE("FEditorUi clipboard")
 		const int64 Player = CreateSelectedEntity(Test, "Player");
 		const std::size_t StepCountBefore = CountSteps(Test);
 		// As an editor of a later version would have copied it.
-		Clipboard.Text = R"({"Format": "WhiteWolfEntities", "Version": 2, "Entities": []})";
+		Clipboard.Text = R"({"Format": "WhiteWolfEntities", "Version": 3, "Entities": []})";
 
 		PressPaste(Test);
 
@@ -322,7 +322,7 @@ TEST_SUITE("FEditorUi clipboard")
 		REQUIRE(CountLoggedProblems(Test.Capture) == 1);
 		CHECK(FindLoggedProblem(Test.Capture) ==
 			"Command Entity.Paste failed: The entities were not pasted: the entities were written in format version "
-			"2, but this build reads only up to version 1.");
+			"3, but this build reads only up to version 2.");
 	}
 
 	TEST_CASE("A document without entities is pasted as nothing, and leaves what is selected")

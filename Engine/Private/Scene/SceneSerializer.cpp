@@ -38,6 +38,9 @@ namespace
 	/** The first format version of scene files that has a world origin. */
 	constexpr int64 WorldOriginVersion = 2;
 
+	/** The first format version of documents of entities that says which sector their places are measured from. */
+	constexpr int64 EntitiesWorldOriginVersion = 2;
+
 	/** What a scene's objects are saved with, as the sentence about a property that is not saved says it. */
 	constexpr std::string_view SavedWith = "a scene";
 
@@ -126,6 +129,7 @@ public:
 		FJsonValue Document = FJsonValue::MakeObject();
 		Document.SetMember("Format", EntitiesFormatName);
 		Document.SetMember("Version", EntitiesFormatVersion);
+		Document.SetMember("WorldOrigin", TPropertyValueTraits<FWorldSector>::ToJson(Scene.WorldOrigin));
 		Document.SetMember("Entities", std::move(EntityList));
 		return Document;
 	}
@@ -309,6 +313,29 @@ public:
 			return false;
 		}
 
+		// The places of the document are measured from the sector that it was written at, which need not be the one
+		// that the scene is measured from: they are moved by the shift between the two, and the document is refused
+		// where there is none, as a place moved by less would be elsewhere than it was.
+		const FWorldSector SceneOrigin = InScene.GetWorldOrigin();
+		if (SavedWorldOrigin != SceneOrigin)
+		{
+			EntitiesShift = FWorldSector::FindShift(SavedWorldOrigin, SceneOrigin);
+			if (!EntitiesShift.has_value())
+			{
+				OutError = std::format("the entities were written measured from the sector [{}, {}, {}], and the scene "
+									   "is measured from [{}, {}, {}]: the two are more than {} sectors apart along an "
+									   "axis",
+					SavedWorldOrigin.X,
+					SavedWorldOrigin.Y,
+					SavedWorldOrigin.Z,
+					SceneOrigin.X,
+					SceneOrigin.Y,
+					SceneOrigin.Z,
+					FWorldSector::MaxShiftSectors);
+				return false;
+			}
+		}
+
 		Scene = &InScene;
 		// An identifier that the scene has yet to give out is of nothing in it, whatever it is taken for: the
 		// copies are about to get those.
@@ -437,10 +464,18 @@ private:
 		return true;
 	}
 
-	/** Reads the "WorldOrigin" that a scene of version 2 or later must have. */
+	/**
+	 * Reads the "WorldOrigin" that a scene of version 2 or later must have, and that a document of entities of version
+	 * 2 or later may have: one without it was written, or put together by a person, at the sector at the origin.
+	 */
 	bool ReadWorldOrigin(std::string& OutError)
 	{
+		const bool bIsScene = Kind == EDocumentKind::Scene;
 		const FJsonValue* const OriginValue = Document.FindMember("WorldOrigin");
+		if (OriginValue == nullptr && !bIsScene)
+		{
+			return true;
+		}
 		if (OriginValue == nullptr)
 		{
 			OutError = std::format("a scene of format version {} or later needs a \"WorldOrigin\", the sector of the "
@@ -451,7 +486,8 @@ private:
 		std::string ValueError;
 		if (!TPropertyValueTraits<FWorldSector>::FromJson(*OriginValue, SavedWorldOrigin, ValueError))
 		{
-			OutError = std::format("\"WorldOrigin\" of the scene cannot be read: {}", ValueError);
+			OutError = std::format(
+				"\"WorldOrigin\" of the {} cannot be read: {}", bIsScene ? "scene" : "document", ValueError);
 			return false;
 		}
 		return true;
@@ -518,6 +554,11 @@ private:
 				return false;
 			}
 		}
+		// Version 1 of documents of entities had no world origin either.
+		else if (Version >= EntitiesWorldOriginVersion && !ReadWorldOrigin(OutError))
+		{
+			return false;
+		}
 
 		const FJsonValue* const EntityList = Document.FindMember("Entities");
 		if (EntityList != nullptr)
@@ -571,6 +612,10 @@ private:
 			{
 				WarnAboutUnknownKeys(Document, {"Format", "Version", "NextId", "Properties", "Entities"}, "the scene");
 			}
+		}
+		else if (Version >= EntitiesWorldOriginVersion)
+		{
+			WarnAboutUnknownKeys(Document, {"Format", "Version", "WorldOrigin", "Entities"}, "the document");
 		}
 		else
 		{
@@ -907,7 +952,11 @@ private:
 
 	/**
 	 * Puts each entity that is without the parent it names where the document says it was in the world. Such an
-	 * entity is at the root of the scene, where the relative transform that it was just given is another place.
+	 * entity is at the root of the scene, where the relative transform that it was just given is another place. Then,
+	 * for a document of entities written at another sector than the scene's, moves each place of the world that the
+	 * document has by the shift between the two: the places of entities without the parent they name, and the relative
+	 * transforms of entities that name no parent, which are places of the world. An entity under a parent is relative
+	 * to it, wherever the parent is.
 	 */
 	void PlaceEntitiesWithoutParent()
 	{
@@ -915,7 +964,18 @@ private:
 		{
 			if (Record.bIsWithoutItsParent && Record.WorldTransform.has_value())
 			{
-				Record.Entity->SetWorldTransform(*Record.WorldTransform);
+				FTransform WorldTransform = *Record.WorldTransform;
+				if (EntitiesShift.has_value())
+				{
+					WorldTransform.Location += *EntitiesShift;
+				}
+				Record.Entity->SetWorldTransform(WorldTransform);
+			}
+			else if (!Record.bHasParent && EntitiesShift.has_value())
+			{
+				FTransform RelativeTransform = Record.Entity->GetRelativeTransform();
+				RelativeTransform.Location += *EntitiesShift;
+				Record.Entity->SetRelativeTransform(RelativeTransform);
 			}
 		}
 	}
@@ -1007,7 +1067,15 @@ private:
 	WScene* Scene = nullptr;
 	const FJsonValue* SceneProperties = nullptr;
 	int64 SavedNextId = 1;
+
+	/** The sector that the document's places are measured from: the scene's, or that of a document of entities. */
 	FWorldSector SavedWorldOrigin;
+
+	/**
+	 * What is added to the places of a document of entities to measure them from the sector of the scene that they are
+	 * created in, or nothing where the two sectors are the same, so that a place is then taken exactly as written.
+	 */
+	std::optional<FVector> EntitiesShift;
 	std::vector<FEntityRecord> Entities;
 	std::unordered_set<int64> UsedIds;
 

@@ -64,7 +64,8 @@ class WScene;
  *
  *     {
  *       "Format": "WhiteWolfEntities",
- *       "Version": 1,
+ *       "Version": 2,
+ *       "WorldOrigin": [0, 0, 0],
  *       "Entities": [
  *         {
  *           "Id": 3,
@@ -78,7 +79,10 @@ class WScene;
  *
  * Its entities are written exactly as a scene file has them, with the identifiers that they have in their scene. An
  * entity whose parent is not written with it also says where it is in the world ("WorldTransform"), for a scene
- * that has no such parent.
+ * that has no such parent. "WorldOrigin" is the sector of the world that the scene they were written from was
+ * measured from (D-130), which version 2 always writes: where they are put into a scene measured from another sector,
+ * their places of the world are moved by the shift between the two, so that they are where they were. A document
+ * without it, as one of version 1 or one written by a person, is taken to be measured from the sector at the origin.
  */
 class FSceneSerializer
 {
@@ -89,8 +93,11 @@ public:
 	 */
 	static constexpr int32 FormatVersion = 2;
 
-	/** The format version of documents of entities that this build writes, and the newest one it reads. */
-	static constexpr int32 EntitiesFormatVersion = 1;
+	/**
+	 * The format version of documents of entities that this build writes, and the newest one it reads. Version 2 added
+	 * the world origin; version 1 is still read.
+	 */
+	static constexpr int32 EntitiesFormatVersion = 2;
 
 	/**
 	 * The end of the name that a scene file is given, as in "Scenes/Level1.wwscene": how scene files are told from
@@ -179,9 +186,14 @@ public:
 	 * warning, and the entity is put at the root of the scene, where its "WorldTransform" says it was in the world.
 	 * An entity that finds its parent becomes that parent's last child, with the relative transform it had.
 	 *
+	 * The places of the world that the document has, the "WorldTransform" of an entity that does not find its parent
+	 * and the relative transform of an entity that names no parent, are measured from the document's "WorldOrigin":
+	 * in a scene measured from another sector, the shift between the two (FWorldSector::FindShift) is added to them.
+	 *
 	 * @param Json The document, which is checked as a whole before anything is created: one whose structure is wrong
-	 * (not a document of entities, a newer format version, a duplicate or missing "Id", an entity that is its own
-	 * ancestor) is refused, and the scene is left exactly as it was.
+	 * (not a document of entities, a newer format version, a "WorldOrigin" that cannot be read, a duplicate or missing
+	 * "Id", an entity that is its own ancestor), or whose sector FindShift gives no shift from to the scene's, is
+	 * refused, and the scene is left exactly as it was.
 	 * @param Scene The scene to create the entities in.
 	 * @param SharedIdLimit The identifiers below it are taken to name in Scene what they named where the document
 	 * was written, as they do in the scene that the document was written from for as long as none of them has been

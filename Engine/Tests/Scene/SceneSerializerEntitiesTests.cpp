@@ -7,6 +7,7 @@
 #include "Logging/LogVerbosity.h"
 #include "Math/Transform.h"
 #include "Math/Vector.h"
+#include "Math/WorldSector.h"
 #include "Object/GarbageCollector.h"
 #include "Object/ObjectGlobals.h"
 #include "Reflection/PropertyValueTraits.h"
@@ -20,6 +21,7 @@
 
 #include <doctest/doctest.h>
 
+#include <cmath>
 #include <format>
 #include <limits>
 #include <ostream>
@@ -235,6 +237,7 @@ TEST_SUITE("FSceneSerializer entities")
 		FJsonValue Expected = FJsonValue::MakeObject();
 		Expected.SetMember("Format", "WhiteWolfEntities");
 		Expected.SetMember("Version", FSceneSerializer::EntitiesFormatVersion);
+		Expected.SetMember("WorldOrigin", Parse("[0, 0, 0]"));
 		Expected.SetMember("Entities", *FSceneSerializer::SaveToJson(*Scene.Get()).FindMember("Entities"));
 		CHECK(Document == Expected);
 	}
@@ -1005,8 +1008,8 @@ TEST_SUITE("FSceneSerializer entities")
 		CHECK(LoadInvalidText(R"({"Format": "WhiteWolfEntities"})", *Scene.Get()) == BadVersion);
 		CHECK(LoadInvalidText(R"({"Format": "WhiteWolfEntities", "Version": 0})", *Scene.Get()) == BadVersion);
 		CHECK(LoadInvalidText(R"({"Format": "WhiteWolfEntities", "Version": "1"})", *Scene.Get()) == BadVersion);
-		CHECK(LoadInvalidText(R"({"Format": "WhiteWolfEntities", "Version": 2})", *Scene.Get()) ==
-			"the entities were written in format version 2, but this build reads only up to version 1");
+		CHECK(LoadInvalidText(R"({"Format": "WhiteWolfEntities", "Version": 3})", *Scene.Get()) ==
+			"the entities were written in format version 3, but this build reads only up to version 2");
 
 		CHECK(LoadInvalidText(R"({"Format": "WhiteWolfEntities", "Version": 1, "Entities": {}})", *Scene.Get()) ==
 			"\"Entities\" must be an array, not an object");
@@ -1116,5 +1119,222 @@ TEST_SUITE("FSceneSerializer entities")
 		CHECK(Warnings.size() == 2);
 		// The scene they came from is as it was.
 		CHECK(Source->GetAllEntities().size() == 3);
+	}
+}
+
+TEST_SUITE("FSceneSerializer entities and the world origin")
+{
+	TEST_CASE("A document of entities says which sector of the world its scene is measured from")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		const FSampleEntities Sample = FillSampleScene(*Scene.Get());
+		REQUIRE(Scene->SetWorldOrigin(FWorldSector{3, -2, 1}));
+
+		const FJsonValue Document = Write(*Scene.Get(), {Sample.Player});
+
+		CHECK(Document.FindMember("Version")->GetInteger() == 2);
+		REQUIRE(Document.FindMember("WorldOrigin") != nullptr);
+		CHECK(*Document.FindMember("WorldOrigin") == Parse("[3, -2, 1]"));
+	}
+
+	TEST_CASE("Entities put into a scene measured from another sector are where they were in the world")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		const FScopedTestScene Source;
+		REQUIRE(Source->SetWorldOrigin(FWorldSector{2, 0, -1}));
+		const FSampleEntities Sample = FillSampleScene(*Source.Get());
+		const FJsonValue PlayerDocument = Write(*Source.Get(), {Sample.Player});
+		const FJsonValue ArmDocument = Write(*Source.Get(), {Sample.Arm});
+		const FScopedTestScene Target;
+		REQUIRE(Target->SetWorldOrigin(FWorldSector{-1, 3, 0}));
+		// From the sector [2, 0, -1] to [-1, 3, 0]: 3 sectors along X, -3 along Y and -1 along Z.
+		const FVector Shift(3072.0, -3072.0, -1024.0);
+		std::vector<FVector> LocationsWhenAttached;
+		FTestComponentStats::Get().OnAttached = [&LocationsWhenAttached](WTestComponent& Component)
+		{
+			LocationsWhenAttached.push_back(Component.GetOwner()->GetWorldLocation());
+		};
+
+		// A root copied as a root has its place only in its relative transform, and its child is relative to it.
+		std::vector<std::string> Warnings;
+		const FSampleCopies Copies = FindSampleCopies(LoadValid(PlayerDocument, *Target.Get(), 0, Warnings));
+		CHECK(Copies.Player->GetRelativeTransform().Location == FVector(10.0, 0.0, -4.0) + Shift);
+		CHECK(Copies.Arm->GetRelativeTransform().Location == FVector(1.0, 2.0, 3.0));
+		CHECK(Copies.Arm->GetWorldLocation() == FVector(12.0, 4.0, 2.0) + Shift);
+
+		// A child copied without its parent, which it does not find, is put where it was in the world.
+		const std::vector<WEntity*> Arms = LoadValid(ArmDocument, *Target.Get(), 0, Warnings);
+		REQUIRE(Arms.size() == 1);
+		CHECK(Arms[0]->GetParent() == nullptr);
+		CHECK(Arms[0]->GetWorldLocation() == FVector(12.0, 4.0, 2.0) + Shift);
+		CHECK(Arms[0]->GetWorldTransform().Scale == FVector3f(2.0f));
+
+		// The components hear that they are attached once their entities are there.
+		const std::vector<FVector> Expected = {
+			FVector(10.0, 0.0, -4.0) + Shift, FVector(12.0, 4.0, 2.0) + Shift, FVector(12.0, 4.0, 2.0) + Shift};
+		CHECK(LocationsWhenAttached == Expected);
+	}
+
+	TEST_CASE("Entities copied before their scene's origin moved are put where they were, also under their parent")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		const FScopedTestScene Scene;
+		const FSampleEntities Sample = FillSampleScene(*Scene.Get());
+		const FJsonValue PlayerDocument = Write(*Scene.Get(), {Sample.Player});
+		const FJsonValue ArmDocument = Write(*Scene.Get(), {Sample.Arm});
+		REQUIRE(Scene->SetWorldOrigin(FWorldSector{0, 0, 5}));
+		REQUIRE(Sample.Player->GetWorldLocation() == FVector(10.0, 0.0, -5124.0));
+		std::vector<std::string> Warnings;
+
+		const FSampleCopies Copies = FindSampleCopies(LoadValid(PlayerDocument, *Scene.Get(), 0, Warnings));
+		CHECK(Copies.Player->GetWorldLocation() == Sample.Player->GetWorldLocation());
+		CHECK(Copies.Arm->GetWorldLocation() == Sample.Arm->GetWorldLocation());
+
+		// Without its parent, at the root.
+		const std::vector<WEntity*> Alone = LoadValid(ArmDocument, *Scene.Get(), 0, Warnings);
+		REQUIRE(Alone.size() == 1);
+		CHECK(Alone[0]->GetParent() == nullptr);
+		CHECK(Alone[0]->GetWorldLocation() == Sample.Arm->GetWorldLocation());
+
+		// Under the parent that a shared identifier finds, which has moved with the origin.
+		const std::vector<WEntity*> Under = LoadValid(ArmDocument, *Scene.Get(), Scene->GetNextId(), Warnings);
+		REQUIRE(Under.size() == 1);
+		CHECK(Under[0]->GetParent() == Sample.Player);
+		CHECK(Under[0]->GetRelativeTransform().Location == FVector(1.0, 2.0, 3.0));
+		CHECK(Under[0]->GetWorldLocation() == Sample.Arm->GetWorldLocation());
+	}
+
+	TEST_CASE("A document that does not say its sector is measured from the sector at the origin")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		const FScopedTestScene Scene;
+		REQUIRE(Scene->SetWorldOrigin(FWorldSector{1, 0, 0}));
+		const std::string Entities = R"([
+			{"Id": 1, "Properties": {"RelativeTransform": {"Location": [5.0, 6.0, 7.0]}}},
+			{"Id": 2, "Parent": 9, "WorldTransform": {"Location": [5.0, 6.0, 7.0]}}])";
+		const FVector Expected(5.0 - 1024.0, 6.0, 7.0);
+
+		SUBCASE("Version 2 without a world origin")
+		{
+			const std::vector<WEntity*> Copies =
+				LoadClean(Parse(R"({"Format": "WhiteWolfEntities", "Version": 2, "Entities": )" + Entities + "}"),
+					*Scene.Get(),
+					0);
+			REQUIRE(Copies.size() == 2);
+			CHECK(Copies[0]->GetWorldLocation() == Expected);
+			CHECK(Copies[1]->GetWorldLocation() == Expected);
+		}
+		SUBCASE("Version 1, whose world origin is a key that it does not know")
+		{
+			std::vector<std::string> Warnings;
+			const std::vector<WEntity*> Copies = LoadValid(
+				Parse(R"({"Format": "WhiteWolfEntities", "Version": 1, "WorldOrigin": [1, 0, 0], "Entities": )" +
+					Entities + "}"),
+				*Scene.Get(),
+				0,
+				Warnings);
+			REQUIRE(Copies.size() == 2);
+			CHECK(Copies[0]->GetWorldLocation() == Expected);
+			CHECK(Copies[1]->GetWorldLocation() == Expected);
+			const std::vector<std::string> ExpectedWarnings = {
+				"the document has the unknown key \"WorldOrigin\", which was ignored"};
+			CHECK(Warnings == ExpectedWarnings);
+		}
+	}
+
+	TEST_CASE("Where a document and the scene are measured from the same sector, its places are taken as written")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		REQUIRE(Scene->SetWorldOrigin(FWorldSector{4, -4, 4}));
+		// A zero below zero would become one above it if anything were added to it, even nothing.
+		const FJsonValue Document = Parse(R"({"Format": "WhiteWolfEntities", "Version": 2, "WorldOrigin": [4, -4, 4],
+			"Entities": [
+				{"Id": 1, "Properties": {"RelativeTransform": {"Location": [-0.0, 1.5, -0.0]}}},
+				{"Id": 2, "Parent": 9, "WorldTransform": {"Location": [-0.0, 2.5, -0.0]}}]})");
+
+		const std::vector<WEntity*> Copies = LoadClean(Document, *Scene.Get(), 0);
+
+		REQUIRE(Copies.size() == 2);
+		for (const WEntity* const Copy : Copies)
+		{
+			const FVector Location = Copy->GetRelativeTransform().Location;
+			CHECK(std::signbit(Location.x));
+			CHECK(std::signbit(Location.z));
+		}
+		CHECK(Copies[0]->GetRelativeTransform().Location.y == 1.5);
+		CHECK(Copies[1]->GetRelativeTransform().Location.y == 2.5);
+	}
+
+	TEST_CASE("A document whose world origin cannot be read is refused, and the scene left as it was")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		FillSampleScene(*Scene.Get());
+		const auto Refuse = [&Scene](std::string_view Origin)
+		{
+			return LoadInvalidText(std::format(R"({{"Format": "WhiteWolfEntities", "Version": 2, "WorldOrigin": {},
+				"Entities": [{{"Id": 1}}]}})",
+									   Origin),
+				*Scene.Get());
+		};
+
+		const std::string Prefix = "\"WorldOrigin\" of the document cannot be read: ";
+		CHECK(Refuse("null") == Prefix + "expected an array of 3 integers for FWorldSector");
+		CHECK(Refuse("[1, 2]") == Prefix + "expected an array of 3 integers for FWorldSector");
+		CHECK(Refuse("[1, 2, 3, 4]") == Prefix + "expected an array of 3 integers for FWorldSector");
+		CHECK(Refuse("[1.5, 0, 0]") ==
+			Prefix +
+				"component 0 of FWorldSector: expected an integer written without a fraction or an exponent but "
+				"found 1.5");
+		CHECK(
+			Refuse(R"([0, "1", 0])") == Prefix + "component 1 of FWorldSector: expected an integer but found a string");
+		CHECK(Refuse("[0, 0, 9223372036854775808]") ==
+			Prefix + "component 2 of FWorldSector: 9223372036854775808 is out of range for int64");
+	}
+
+	TEST_CASE("A document as far from the scene's sector as a shift reaches is taken, and one further is refused whole")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		FillSampleScene(*Scene.Get());
+		const int64 Max = FWorldSector::MaxShiftSectors;
+		const auto Make = [](int64 X, int64 Y, int64 Z)
+		{
+			return Parse(std::format(R"({{"Format": "WhiteWolfEntities", "Version": 2, "WorldOrigin": [{}, {}, {}],
+				"Entities": [{{"Id": 1, "Properties": {{"RelativeTransform": {{"Location": [2.0, 4.0, 8.0]}}}}}}]}})",
+				X,
+				Y,
+				Z));
+		};
+
+		// 2^53 metres, the furthest shift, and every place on whole metres beyond it is still exact.
+		const double Furthest = 9007199254740992.0;
+		const std::vector<WEntity*> Far = LoadClean(Make(Max, -Max, 0), *Scene.Get(), 0);
+		REQUIRE(Far.size() == 1);
+		CHECK(Far[0]->GetWorldLocation() == FVector(2.0 + Furthest, 4.0 - Furthest, 8.0));
+
+		const auto Sentence = [Max](int64 X, int64 Y, int64 Z, int64 SceneX)
+		{
+			return std::format("the entities were written measured from the sector [{}, {}, {}], and the scene is "
+							   "measured from [{}, 0, 0]: the two are more than {} sectors apart along an axis",
+				X,
+				Y,
+				Z,
+				SceneX,
+				Max);
+		};
+		CHECK(LoadInvalid(Make(Max + 1, 0, 0), *Scene.Get()) == Sentence(Max + 1, 0, 0, 0));
+		CHECK(LoadInvalid(Make(0, -Max - 1, 0), *Scene.Get()) == Sentence(0, -Max - 1, 0, 0));
+		CHECK(LoadInvalid(Make(0, 0, Max + 1), *Scene.Get()) == Sentence(0, 0, Max + 1, 0));
+
+		// A difference that no 64-bit integer holds is refused as well, and is never made.
+		const int64 Lowest = std::numeric_limits<int64>::min();
+		REQUIRE(Scene->SetWorldOrigin(FWorldSector{1, 0, 0}));
+		CHECK(LoadInvalid(Make(Lowest, 0, 0), *Scene.Get()) == Sentence(Lowest, 0, 0, 1));
 	}
 }

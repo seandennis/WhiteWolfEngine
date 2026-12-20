@@ -668,9 +668,9 @@ TEST_SUITE("Entity commands for copying")
 		}
 		SUBCASE("A document of a newer format")
 		{
-			Document = R"({"Format": "WhiteWolfEntities", "Version": 2, "Entities": []})";
-			ExpectedError = "The entities were not pasted: the entities were written in format version 2, but this "
-							"build reads only up to version 1.";
+			Document = R"({"Format": "WhiteWolfEntities", "Version": 3, "Entities": []})";
+			ExpectedError = "The entities were not pasted: the entities were written in format version 3, but this "
+							"build reads only up to version 2.";
 		}
 		SUBCASE("A document whose second entity cannot be read")
 		{
