@@ -362,6 +362,33 @@ TEST_SUITE("FMeshSurface")
 		CHECK(Hollow.FindSide(0, AtCorner, FVector(0.9, 0.2, 0.1)) == EMeshSide::Back);
 	}
 
+	TEST_CASE("Takes the side at a corner where a ridge meets a hollow to be the front only in front of the hollow")
+	{
+		// The triangle 0 lies flat and faces up, its corner 2 at (1, 0, 1). Beyond its edge 1, along z = 1, the
+		// triangle 1 rises by 45 degrees, a hollow, and beyond its edge 2, the diagonal, the triangle 2 goes down, a
+		// ridge, so that the two meet at that corner, as where the floor of a valley meets a rim.
+		const std::vector<FVector> Corners = {FVector(0.0, 0.0, 0.0),
+			FVector(0.0, 0.0, 1.0),
+			FVector(1.0, 0.0, 1.0),
+			FVector(0.5, 1.0, 2.0),
+			FVector(1.0, -1.0, 0.0)};
+		const FMeshSurface Surface(Corners, {0, 1, 2, 2, 1, 3, 0, 2, 4});
+		REQUIRE(Surface.IsInnerEdge(0, 1, EMeshSide::Front));
+		REQUIRE_FALSE(Surface.IsInnerEdge(0, 1, EMeshSide::Back));
+		REQUIRE_FALSE(Surface.IsInnerEdge(0, 2, EMeshSide::Front));
+		REQUIRE(Surface.IsInnerEdge(0, 2, EMeshSide::Back));
+		const FVector AtCorner(0.995, 0.0, 0.997);
+		// In front of the triangle's own plane, or of the ridge's other plane, and in front of the hollow's.
+		CHECK(Surface.FindSide(0, AtCorner, FVector(0.6, 0.3, 0.8)) == EMeshSide::Front);
+		CHECK(Surface.FindSide(0, AtCorner, FVector(1.3, -0.1, 0.5)) == EMeshSide::Front);
+		// Behind the hollow's other plane, whatever the other two say: above the triangle's plane, and below it in
+		// front of the ridge's.
+		CHECK(Surface.FindSide(0, AtCorner, FVector(0.9, 0.3, 1.6)) == EMeshSide::Back);
+		CHECK(Surface.FindSide(0, AtCorner, FVector(1.6, -0.1, 1.3)) == EMeshSide::Back);
+		// Behind the triangle's own plane and the ridge's, in front of the hollow's.
+		CHECK(Surface.FindSide(0, AtCorner, FVector(0.5, -0.3, 0.5)) == EMeshSide::Back);
+	}
+
 	TEST_CASE("Holds the normal of a contact at a ridge between the normals of its two triangles")
 	{
 		// The triangle 1 goes down from the diagonal by 10 degrees, seen from the front of the triangle 0.
