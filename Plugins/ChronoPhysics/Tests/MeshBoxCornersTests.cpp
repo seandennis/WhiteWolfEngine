@@ -208,8 +208,8 @@ TEST_SUITE("FMeshBoxCorners")
 	{
 		// Seen from above and from below, the corners on the plane at (-0.5, 1.5) and (-0.75, 1.75) are on the line of
 		// the second edge, x + z = 1, beyond the triangle's corner at (0, 1): inside the first edge, beside the last,
-		// and on the line of the one between, whose turn of zero says nothing. The other two are beside the second
-		// edge.
+		// and on the line of the one between, whose turn of zero says nothing. Of the other two, both beside the last
+		// edge, the one at (-0.75, 1.5) is inside the second and the one at (-0.5, 1.75) beside it.
 		CHECK(CountOverTriangle(MakeSmallBox(FVector(-0.625, 0.25, 1.625)), SmallTriangle, Up) == 0);
 		CHECK(CountOverTriangle(MakeSmallBox(FVector(-0.625, -0.25, 1.625)), SmallTriangle, FVector(0.0, -1.0, 0.0)) ==
 			0);

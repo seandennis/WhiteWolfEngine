@@ -28,6 +28,10 @@
  * And a corner where a contact of the box that the solver is given already is, as the same corner over the next
  * triangle of a flat part of the mesh, is that contact: given twice, the solver pushes it twice as hard as the other
  * corners, and a small box creeps across the mesh.
+ *
+ * Nothing that it is given is checked, as it is asked for every pair in every sub-step: with a normal or an axis that
+ * is not of unit length, or a triangle without an area, what it answers means nothing. The scene gives it none of
+ * those, and leaves a triangle without an area out before it asks.
  */
 class CHRONOPHYSICS_API FMeshBoxCorners
 {

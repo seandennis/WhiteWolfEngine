@@ -524,10 +524,10 @@ TEST_SUITE("FChronoPhysicsScene")
 					StepFrames(*Scene, 1);
 					Highest = std::max(Highest, Scene->GetBodyState(Body).Location.y - Rest.y);
 				}
-				// Chrono's contacts let a body that slides at v rise by friction times v in a sub-step, 0.62
-				// centimetres at the most at 3 metres a second, on the box and the mesh, in Debug and Release and moved
-				// along X; set sliding at once by SetLinearVelocity or an impulse, it is thrown 7.5 centimetres up
-				// (D-126).
+				// Chrono's contacts let a body that slides rise by friction times the distance that it slides in a
+				// sub-step, 0.62 centimetres at the most at 3 metres a second, on the box and the mesh, in Debug and
+				// Release and moved along X; set sliding at once by SetLinearVelocity or an impulse, it is thrown 7.5
+				// centimetres up (D-126).
 				CHECK(Highest < 0.0125);
 				// It goes 1.5 metres in the second that it is pushed, and v^2 / (2 friction g) after.
 				CheckNear(Scene->GetBodyState(Body).Location.x - Rest.x,
