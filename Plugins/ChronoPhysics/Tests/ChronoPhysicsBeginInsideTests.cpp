@@ -177,7 +177,8 @@ namespace
 
 	/**
 	 * How far a crate begun inside a flat mesh may end above or below where it rests on it, and sink below where it
-	 * began, in metres: a crate begun a few centimetres inside comes out to rest within 2 mm in Debug and Release.
+	 * began, in metres: a crate begun a few centimetres inside comes out to rest within 0.2 mm in Debug and Release,
+	 * and sinks none.
 	 */
 	constexpr double RestTolerance = 0.005;
 	constexpr double MostSunkOnFlat = 0.004;
@@ -246,7 +247,7 @@ TEST_SUITE("FChronoPhysicsScene")
 		}
 	}
 
-	TEST_CASE("Keeps crates begun partly inside hills of a mesh on them, as crates put clear of them")
+	TEST_CASE("Keeps crates begun partly inside hills of a mesh on them, from 2 cm below to 6 cm above resting")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;
 		const FPhysicsShape Surface = MakeSurfaceShape(10.0, 5.0, Hills);

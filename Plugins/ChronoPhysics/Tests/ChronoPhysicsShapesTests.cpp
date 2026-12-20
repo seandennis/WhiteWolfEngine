@@ -135,14 +135,14 @@ TEST_SUITE("FChronoPhysicsScene")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;
 		// From 2 m it comes down at 6 m/s, 2.6 cm in a sub-step, about its half thickness. Its near end lands first and
-		// it swings its far end down at twice the speed of its fall. Bullet finds one point of the plank and a triangle
-		// in each sub-step, the nearest, so away from the diagonal of the plane, where the far end comes down over the
-		// triangle that the near end rests on, the far end was found only once it was inside the mesh, past the plank's
-		// middle, and the plank fell through: from 3 m at three of these places and from 5 m at all three that are off
-		// the diagonal, on the commit before the corners of a box over a triangle were added to its contacts (D-126).
-		// Where its middle passes the surface, Bullet finds contacts on the other side of the mesh too, and the solver,
-		// given both sides, put the plank at a place that was not finite in 10 of these drops before the choice kept
-		// only the side that it is less deep in.
+		// it swings its far end down at twice the speed of its fall. Bullet finds the point of the plank and a triangle
+		// that is nearest in each sub-step and those near it that turning the plank a little adds, so away from the
+		// diagonal of the plane, where the far end comes down over the triangle that the near end rests on, the far end
+		// was found only once it was inside the mesh, past the plank's middle, and the plank fell through: from 3 m at
+		// three of these places and from 5 m at all three that are off the diagonal, on the commit before the corners
+		// of a box over a triangle were added to its contacts (D-126). Where its middle passes the surface, Bullet
+		// finds contacts on the other side of the mesh too, and the solver, given both sides, put the plank at a place
+		// that was not finite in 10 of these drops before the choice kept only the side that it is less deep in.
 		const std::pair<double, double> Places[] = {{0.0, 0.0}, {0.3, 0.2}, {1.1, -0.7}, {-2.5, 4.0}};
 		for (const std::pair<double, double>& Place : Places)
 		{
