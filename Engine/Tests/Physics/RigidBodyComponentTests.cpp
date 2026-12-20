@@ -104,7 +104,9 @@ TEST_SUITE("WRigidBodyComponent")
 			const FFunction* const Function = Class->FindFunction(Name);
 			REQUIRE(Function != nullptr);
 			CHECK(Function->GetCategory() == "Physics");
-			CHECK(Function->HasAnyFlags(EFunctionFlags::BlueprintPure | EFunctionFlags::Const));
+			// Each flag on its own: HasAnyFlags of both would pass with either.
+			CHECK(Function->HasAnyFlags(EFunctionFlags::BlueprintPure));
+			CHECK(Function->HasAnyFlags(EFunctionFlags::Const));
 			CHECK(Function->GetParameters().empty());
 			REQUIRE(Function->GetReturnProperty() != nullptr);
 			CHECK(Function->GetReturnProperty()->GetTypeName() == "FVector3f");
