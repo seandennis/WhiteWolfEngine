@@ -1,6 +1,7 @@
 #include "Plugins/PluginManager.h"
 
 #include "Core/FileHelper.h"
+#include "Logging/LogMessage.h"
 #include "Object/Class.h"
 #include "Object/GarbageCollector.h"
 #include "Object/ObjectGlobals.h"
@@ -91,6 +92,23 @@ namespace
 			}
 		}
 		return Warnings;
+	}
+
+	/** How the message begins with which the manager says, to LogPlugins, that it loaded the library of a plugin. */
+	constexpr std::string_view LoadedWords = "Loaded the plugin ";
+
+	/** Returns how many libraries a capture saw the manager say that it loaded. */
+	int32 CountLoggedLoads(const FScopedLogCapture& Capture)
+	{
+		int32 Count = 0;
+		for (const FLogMessage& Message : Capture.GetMessages())
+		{
+			if (Message.Category == "LogPlugins" && Message.Text.starts_with(LoadedWords))
+			{
+				++Count;
+			}
+		}
+		return Count;
 	}
 
 	/** Returns whether WClass::GetAllClasses lists a class. */
@@ -352,12 +370,13 @@ TEST_SUITE("FPluginManager")
 		CHECK(WClass::FindByName(DependentClassName) == nullptr);
 	}
 
-	TEST_CASE("A set that lacks a dependency is refused before any library is loaded")
+	TEST_CASE("A set that lacks a dependency is refused for the dependency, not for a library that cannot be loaded")
 	{
 		const FScopedTempDirectory Directory;
 		const std::filesystem::path PluginDirectory = Directory.GetPath() / "Plugins";
-		// Libraries that are files of text, which the system cannot load: had the manager tried to load Alpha's, it
-		// would have been refused for that, with the system's reason, and not for the dependency.
+		// Libraries that are files of text, which the system cannot load: had the manager loaded Alpha's before it
+		// looked for what Alpha depends on, the set would have been refused for the library, with the system's reason.
+		// That no load is even tried is for the next case, which is run by itself.
 		WriteTestPlugin(PluginDirectory, "Alpha", R"(["Bravo"])");
 		WriteTestPlugin(PluginDirectory, "Bravo");
 		const FScopedTestPlugins Plugins(PluginDirectory);
@@ -381,6 +400,7 @@ TEST_SUITE("FPluginManager")
 		const FScopedTestPlugins Plugins;
 		REQUIRE_FALSE(FPluginManager::IsLoaded(BaseName));
 		REQUIRE_FALSE(FPluginManager::IsLoaded(DependentName));
+		const FScopedLogCapture Capture;
 		std::string Error;
 
 		CHECK_FALSE(FPluginManager::Activate({std::string(DependentName)}, Error));
@@ -390,11 +410,14 @@ TEST_SUITE("FPluginManager")
 		CHECK(FPluginManager::GetActive().empty());
 		CHECK_FALSE(FPluginManager::IsLoaded(DependentName));
 		CHECK_FALSE(FPluginManager::IsLoaded(BaseName));
+		CHECK(CountLoggedLoads(Capture) == 0);
 
-		// The libraries are ones that the system loads: with the dependency among them, both are.
+		// The libraries are ones that the system loads: with the dependency among them, both are, and the manager says
+		// so of each, in the words by which the case of a second activation knows a load.
 		ActivatePlugins({std::string(BaseName), std::string(DependentName)});
 		CHECK(FPluginManager::IsLoaded(BaseName));
 		CHECK(FPluginManager::IsLoaded(DependentName));
+		CHECK(CountLoggedLoads(Capture) == 2);
 	}
 
 	TEST_CASE("Activating the dependent plugin with its dependency activates both, its class deriving from the base's")
@@ -474,13 +497,13 @@ TEST_SUITE("FPluginManager")
 		ActivatePlugins({std::string(BaseName)});
 		const WClass* const FirstClass = FindRegisteredClass(BaseClassName);
 		ActivatePlugins({});
-		// The manager logs each library that it loads; activating a plugin whose library is loaded logs nothing.
+		// The manager says each library that it loads, as the case that is run by itself counts: activating a plugin
+		// whose library is loaded says none.
 		const FScopedLogCapture Capture;
 
 		ActivatePlugins({std::string(BaseName)});
 
-		CHECK(std::ranges::none_of(
-			Capture.GetMessages(), [](const FLogMessage& Message) { return Message.Category == "LogPlugins"; }));
+		CHECK(CountLoggedLoads(Capture) == 0);
 		CHECK(WClass::FindByName(BaseClassName) == FirstClass);
 		const std::vector<WClass*> Classes = WClass::GetAllClasses();
 		CHECK(
