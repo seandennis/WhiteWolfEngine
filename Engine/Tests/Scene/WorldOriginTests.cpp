@@ -938,6 +938,42 @@ TEST_SUITE("WComponent OnWorldOriginShifted")
 		Test.Scene->EndPlay();
 	}
 
+	TEST_CASE("In a game a move asked for while told at the end of a frame is done at the end of the next frame")
+	{
+		const FGameOriginTest Test;
+		FTestComponentStats::Get().OnTick = [](WTestComponent& Component)
+		{
+			if (Component.GetScene()->GetPlayedFrameCount() == 1)
+			{
+				CHECK(Component.GetScene()->SetWorldOrigin(MakeSector(0, 0, 1)));
+			}
+		};
+		std::vector<std::string> Told;
+		FTestComponentStats::Get().OnWorldOriginShifted = [&Told](WTestComponent& Component, const FVector& Shift)
+		{
+			WScene* const Scene = Component.GetScene();
+			const FWorldSector Origin = Scene->GetWorldOrigin();
+			Told.push_back(std::format("at [{}, {}, {}] by {}", Origin.X, Origin.Y, Origin.Z, Shift.z));
+			if (Origin == MakeSector(0, 0, 1))
+			{
+				CHECK(Scene->SetWorldOrigin(MakeSector(0, 0, 2)));
+			}
+		};
+		const FScopedLogCapture Capture;
+		Test.Scene->BeginPlay();
+
+		// The telling at the end of frame 1 asks for another origin, which waits for the end of frame 2.
+		Test.Scene->StepFrame();
+		CHECK(Test.Scene->GetWorldOrigin() == MakeSector(0, 0, 1));
+		CHECK(Told == std::vector<std::string>{"at [0, 0, 1] by 1024"});
+		Test.Scene->StepFrame();
+		CHECK(Test.Scene->GetWorldOrigin() == MakeSector(0, 0, 2));
+		CHECK(Told == std::vector<std::string>{"at [0, 0, 1] by 1024", "at [0, 0, 2] by 1024"});
+		CHECK(Test.Crate->GetRelativeTransform().Location == FVector(1.0, 2.0, 3.0 - 2048.0));
+		CHECK(Capture.GetMessages().empty());
+		Test.Scene->EndPlay();
+	}
+
 	TEST_CASE("In a game a component that is told cannot play or end the game, or destroy its scene")
 	{
 		struct FForbidden

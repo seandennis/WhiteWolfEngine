@@ -345,7 +345,8 @@ void WScene::MoveWorldOrigin(const FWorldSector& NewOrigin, const FVector& Added
 	// Last, once everything is where it is measured from now, and through weak references, as a component may destroy
 	// what comes after it. A move asked for from inside is kept in a game and refused outside one, so this does not
 	// begin again while it goes on.
-	const FVector Shift = -Added;
+	// A subtraction from zero, so that an axis along which nothing moved is a zero above zero, however a minus is made.
+	const FVector Shift = FVector(0.0) - Added;
 	const std::vector<TWeakObjectPtr<WComponent>> Components =
 		GatherComponents(*this, []([[maybe_unused]] const WComponent& Component) { return true; });
 	const FTellingOfShiftScope TellingScope(bIsTellingOfShift);

@@ -147,14 +147,14 @@ public:
 	 * given the numbers that it would have been given without the move, and a dynamic body whose entity something
 	 * moved since the last step is still moved to it by the next step. Between frames the move is done at once. From
 	 * inside a play call, a component's BeginPlay, Tick, EndPlay or OnWorldOriginShifted or a collision or trigger
-	 * callback, it is kept, the
-	 * last request taken winning, and done at the end of the frame, after the sound of the game has stepped, so that a
-	 * frame sees one origin; until then GetWorldOrigin says the origin as it was. A request that is kept when the game
-	 * ends is dropped.
+	 * callback, it is kept, the last request taken winning, and done at the end of the frame, after the sound of the
+	 * game has stepped, so that a frame sees one origin; until then GetWorldOrigin says the origin as it was. A request
+	 * that is kept when the game ends is dropped.
 	 *
 	 * Once everything has moved, every component of the scene is told of it, in the order of the scene
-	 * (WComponent::OnWorldOriginShifted): in a game as a play call, from which a request is kept for the end of the
-	 * frame, and outside a game with requests from inside it refused.
+	 * (WComponent::OnWorldOriginShifted): in a game as a play call, from which a request is kept and done at the end of
+	 * the next frame that is played, also where the telling was at the end of a frame, and outside a game with
+	 * requests from inside it refused.
 	 *
 	 * Refused, with a warning to LogScene and nothing changed or kept, for a scene that has been destroyed, for one
 	 * outside a game whose components are being told of a move, and for a sector that FindShift gives no shift to from

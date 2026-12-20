@@ -392,6 +392,61 @@ TEST_SUITE("WScene world origin and physics")
 		CHECK(Capture.GetMessages().empty());
 	}
 
+	TEST_CASE("A component that is told of a move between frames finds the physics moved with it")
+	{
+		// The carrier casts a ray from the crate's place in the world: as it is told in the moved game, and at the
+		// same point of the other game. The recording backend is given no hit, so the ray meets nothing.
+		const auto CastFromCrate = [](const WScene& Scene)
+		{
+			TObjectPtr<WEntity> HitEntity;
+			FVector HitPoint(0.0);
+			FVector3f HitNormal(0.0f);
+			CHECK_FALSE(Scene.RayCastPhysics(Scene.FindEntityByName("Crate")->GetWorldLocation(),
+				FVector3f(0.0f, -1.0f, 0.0f),
+				10.0,
+				HitEntity,
+				HitPoint,
+				HitNormal));
+		};
+		const auto MakeScript = [&CastFromCrate](ERebase Rebase)
+		{
+			FYardScript Script;
+			Script.AfterFrame = [Rebase, &CastFromCrate](WScene& Scene, const FYard&, int64 Frame)
+			{
+				if (Frame != RebaseFrame)
+				{
+					return;
+				}
+				if (Rebase == ERebase::No)
+				{
+					CastFromCrate(Scene);
+					return;
+				}
+				FTestComponentStats::Get().OnWorldOriginShifted = [&CastFromCrate](
+																	  WTestComponent& Component, const FVector&)
+				{
+					if (Component.Label == "Carrier")
+					{
+						CastFromCrate(*Component.GetScene());
+					}
+				};
+				CHECK(Scene.SetWorldOrigin(NewOrigin));
+				FTestComponentStats::Get().OnWorldOriginShifted = nullptr;
+			};
+			return Script;
+		};
+
+		const FScopedLogCapture Capture;
+		const std::vector<std::string> Moved = PlayYard(MakeScript(ERebase::Yes));
+		const std::vector<std::string> Still = PlayYard(MakeScript(ERebase::No));
+
+		const std::vector<std::string> MovedAfter = GetLinesAfterFrame(Moved, RebaseFrame);
+		const std::vector<std::string> StillAfter = GetLinesAfterFrame(Still, RebaseFrame);
+		CHECK(MovedAfter == StillAfter);
+		CHECK(CountLinesStarting(MovedAfter, "RayCast (997.125, 5.25, -2.75) ") == 1);
+		CHECK(Capture.GetMessages().empty());
+	}
+
 	TEST_CASE("A kinematic body below a turned parent is steered within a step of double precision of the same game")
 	{
 		// The target is the place of the body measured from the physics origin: the parent's place plus the turned
