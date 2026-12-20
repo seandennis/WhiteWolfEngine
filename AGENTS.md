@@ -153,7 +153,8 @@ Engine/                   The core engine module (WhiteWolfEngine.dll)
                           Rotator.h (FRotator: a rotation as angles), LinearColor.h (FLinearColor), Color.h (FColor),
                           Srgb.h (FSrgb: the encoding of colours), Box.h (FBox, FBox3f: the room that points
                           take up), Matrix.h (FMatrix4f), Ray.h (FRay), Intersection.h (FIntersection: where a ray
-                          meets a triangle or a box)
+                          meets a triangle or a box), WorldSector.h (FWorldSector: a sector of the world, three
+                          64-bit integers, which a scene measures places from)
     Object/               The object system: Object.h (WObject), Class.h (WClass), ObjectPtr.h (TObjectPtr),
                           WeakObjectPtr.h (TWeakObjectPtr), ObjectGlobals.h (NewObject, Cast, IsValid,
                           CollectGarbage), GarbageCollector.h (FGarbageCollector), ObjectMacros.h (class
@@ -499,7 +500,7 @@ That is all: nothing about reflection is written in `Door.cpp`. The build runs `
 - `WFUNCTION()` goes before a member function that is not static, not a template and not overloaded. Every parameter needs a name. Specifiers: `BlueprintCallable`, `BlueprintPure`, `Category = "Name"`.
 - Members may be private. Unknown specifiers are errors, so a typing mistake cannot pass silently.
 
-A member can be a property if it is a `bool`, a fixed-width integer, `float`, `double`, `std::string`, `FVector`, `FVector3f`, `FQuat`, `FTransform`, `FLinearColor`, an enum that a `TEnumNames` gives names to, a `TObjectPtr`, a `TWeakObjectPtr` or a `std::vector` of any of these; any other type is a compile error in the generated file. A function's parameters and return value must be property types or pointers to `WObject` classes. Every property converts to and from JSON (`ExportJson`, `ImportJson`), which is what saving, loading and the agent interface use; a value that cannot be read leaves the property as it was, a list whole. `FObjectProperties` is all the saved properties of an object at once: `GetSaved` lists them, base classes first, and `Export` and `Import` write and read them as one JSON object, which is what a scene file holds of each of its objects.
+A member can be a property if it is a `bool`, a fixed-width integer, `float`, `double`, `std::string`, `FVector`, `FVector3f`, `FQuat`, `FTransform`, `FLinearColor`, `FWorldSector` (saved as three integers, D-130), an enum that a `TEnumNames` gives names to, a `TObjectPtr`, a `TWeakObjectPtr` or a `std::vector` of any of these; any other type is a compile error in the generated file. A function's parameters and return value must be property types or pointers to `WObject` classes. Every property converts to and from JSON (`ExportJson`, `ImportJson`), which is what saving, loading and the agent interface use; a value that cannot be read leaves the property as it was, a list whole. `FObjectProperties` is all the saved properties of an object at once: `GetSaved` lists them, base classes first, and `Export` and `Import` write and read them as one JSON object, which is what a scene file holds of each of its objects.
 
 An enum becomes a type that properties can have by a `TEnumNames` written beside it, at global scope (`Reflection/EnumNames.h`, D-121): the name of the enum and every value with its name, in the order of the values, which are 0, 1, 2 and so on.
 

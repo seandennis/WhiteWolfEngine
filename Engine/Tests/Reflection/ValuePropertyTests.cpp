@@ -3,6 +3,7 @@
 #include "Json/JsonReader.h"
 #include "Json/JsonValue.h"
 #include "Json/JsonWriter.h"
+#include "Math/WorldSector.h"
 #include "Object/Class.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/TestObjects.h"
@@ -95,6 +96,7 @@ TEST_SUITE("TValueProperty")
 		CHECK(FindValueProperty("Color").GetTypeName() == "FLinearColor");
 		CHECK(FindValueProperty("Transform").GetTypeName() == "FTransform");
 		CHECK(FindValueProperty("Pace").GetTypeName() == "ETestPace");
+		CHECK(FindValueProperty("Sector").GetTypeName() == "FWorldSector");
 	}
 
 	TEST_CASE("A value property holds no object references")
@@ -207,6 +209,7 @@ TEST_SUITE("TValueProperty")
 		Source->Transform.Rotation = FQuat(0.0f, 1.0f, 0.0f, 0.0f);
 		Source->Transform.Scale = FVector3f(1.0f, 2.0f, 3.0f);
 		Source->Pace = ETestPace::Fast;
+		Source->Sector = FWorldSector{-7, 0, 1LL << 50};
 		WTestValueObject* const Target = NewObject<WTestValueObject>();
 
 		for (const char* const Name : {"bFlag",
@@ -225,7 +228,8 @@ TEST_SUITE("TValueProperty")
 				 "Direction",
 				 "Rotation",
 				 "Transform",
-				 "Pace"})
+				 "Pace",
+				 "Sector"})
 		{
 			INFO("Property: ", Name);
 			CHECK(Import(*Target, Name, Export(*Source, Name)));
@@ -248,6 +252,7 @@ TEST_SUITE("TValueProperty")
 		CHECK(Target->Rotation == Source->Rotation);
 		CHECK(Target->Transform == Source->Transform);
 		CHECK(Target->Pace == Source->Pace);
+		CHECK(Target->Sector == Source->Sector);
 	}
 
 	TEST_CASE("A floating-point property accepts an integer")
@@ -522,5 +527,71 @@ TEST_SUITE("TValueProperty")
 		CHECK(Error == "expected an array of 3 numbers for FVector3f");
 
 		CHECK(Object->Transform.Location == FVector(1.0, 1.0, 1.0));
+	}
+
+	TEST_CASE("A world sector exports as three integers and imports what it exported, to the extremes of int64")
+	{
+		const FScopedObjectTest ObjectTest;
+		WTestValueObject* const Object = NewObject<WTestValueObject>();
+		constexpr int64 Lowest = std::numeric_limits<int64>::min();
+		constexpr int64 Highest = std::numeric_limits<int64>::max();
+		Object->Sector = FWorldSector{Lowest, -3, Highest};
+
+		const FJsonValue Exported = Export(*Object, "Sector");
+		FJsonValue Expected = FJsonValue::MakeArray();
+		Expected.AddElement(Lowest);
+		Expected.AddElement(-3);
+		Expected.AddElement(Highest);
+		CHECK(Exported == Expected);
+		CHECK(FJsonWriter::Write(Exported, EJsonFormat::Compact) == "[-9223372036854775808,-3,9223372036854775807]");
+
+		Object->Sector = FWorldSector();
+		CHECK(Import(*Object, "Sector", ParseJson("[-9223372036854775808, -3, 9223372036854775807]")));
+		CHECK(Object->Sector == FWorldSector{Lowest, -3, Highest});
+	}
+
+	TEST_CASE("A world sector rejects anything but three integers in the range of int64, and keeps its old value")
+	{
+		const FScopedObjectTest ObjectTest;
+		WTestValueObject* const Object = NewObject<WTestValueObject>();
+		Object->Sector = FWorldSector{1, 2, 3};
+		std::string Error;
+
+		CHECK_FALSE(Import(*Object, "Sector", ParseJson("[1, 2]"), Error));
+		CHECK(Error == "expected an array of 3 integers for FWorldSector");
+		CHECK_FALSE(Import(*Object, "Sector", ParseJson("[1, 2, 3, 4]"), Error));
+		CHECK(Error == "expected an array of 3 integers for FWorldSector");
+		CHECK_FALSE(Import(*Object, "Sector", ParseJson("{\"X\": 1}"), Error));
+		CHECK(Error == "expected an array of 3 integers for FWorldSector");
+
+		CHECK_FALSE(Import(*Object, "Sector", ParseJson("[1, 2.5, 3]"), Error));
+		CHECK(Error ==
+			"component 1 of FWorldSector: expected an integer written without a fraction or an exponent "
+			"but found 2.5");
+		// A whole number written as a double is refused too: beyond 2^53 a double names another sector than the one
+		// written, as 9007199254740993.0 is read as 9007199254740992.
+		CHECK_FALSE(Import(*Object, "Sector", ParseJson("[1, 2, 3.0]"), Error));
+		CHECK(Error ==
+			"component 2 of FWorldSector: expected an integer written without a fraction or an exponent "
+			"but found 3");
+		CHECK_FALSE(Import(*Object, "Sector", ParseJson("[1e3, 2, 3]"), Error));
+		CHECK(Error ==
+			"component 0 of FWorldSector: expected an integer written without a fraction or an exponent "
+			"but found 1000");
+
+		// One past each end of int64: the reader keeps the first as an unsigned integer and the second as a double.
+		CHECK_FALSE(Import(*Object, "Sector", ParseJson("[9223372036854775808, 2, 3]"), Error));
+		CHECK(Error == "component 0 of FWorldSector: 9223372036854775808 is out of range for int64");
+		CHECK_FALSE(Import(*Object, "Sector", ParseJson("[1, -9223372036854775809, 3]"), Error));
+		CHECK(Error ==
+			"component 1 of FWorldSector: expected an integer written without a fraction or an exponent "
+			"but found -9223372036854775808");
+
+		CHECK_FALSE(Import(*Object, "Sector", ParseJson("[1, \"2\", 3]"), Error));
+		CHECK(Error == "component 1 of FWorldSector: expected an integer but found a string");
+		CHECK_FALSE(Import(*Object, "Sector", ParseJson("[1, 2, null]"), Error));
+		CHECK(Error == "component 2 of FWorldSector: expected an integer but found null");
+
+		CHECK(Object->Sector == FWorldSector{1, 2, 3});
 	}
 }

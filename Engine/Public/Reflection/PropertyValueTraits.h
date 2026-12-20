@@ -4,6 +4,7 @@
 
 #include "Json/JsonValue.h"
 #include "Math/LinearColor.h"
+#include "Math/WorldSector.h"
 #include "Reflection/EnumNames.h"
 #include "Reflection/EnumValueName.h"
 
@@ -23,7 +24,8 @@
  * Describes a value type that can be a reflected property: its name and how it converts to and from JSON.
  *
  * There is a specialization for each such type: bool, the fixed-width integers, float, double, std::string, FVector,
- * FVector3f, FQuat, FTransform and FLinearColor, and every enum that a TEnumNames gives names to. Each provides:
+ * FVector3f, FQuat, FTransform, FLinearColor and FWorldSector, and every enum that a TEnumNames gives names to. Each
+ * provides:
  *
  *     static constexpr std::string_view TypeName;
  *     static FJsonValue ToJson(const ValueType& Value);
@@ -249,6 +251,20 @@ struct TPropertyValueTraits<FTransform>
 
 	ENGINE_API static FJsonValue ToJson(const FTransform& Value);
 	ENGINE_API static bool FromJson(const FJsonValue& Json, FTransform& OutValue, std::string& OutError);
+};
+
+/**
+ * A sector of the world is saved as [x, y, z], three integers. Reading takes only numbers written as integers, in the
+ * range of int64: a number with a fraction or an exponent is refused, also one that is whole, because double
+ * precision cannot hold every sector beyond 2^53 and would name another sector than the one written.
+ */
+template <>
+struct TPropertyValueTraits<FWorldSector>
+{
+	static constexpr std::string_view TypeName = "FWorldSector";
+
+	ENGINE_API static FJsonValue ToJson(const FWorldSector& Value);
+	ENGINE_API static bool FromJson(const FJsonValue& Json, FWorldSector& OutValue, std::string& OutError);
 };
 
 /**

@@ -167,6 +167,51 @@ bool TPropertyValueTraits<FLinearColor>::FromJson(const FJsonValue& Json, FLinea
 	return true;
 }
 
+FJsonValue TPropertyValueTraits<FWorldSector>::ToJson(const FWorldSector& Value)
+{
+	return FJsonValue(FJsonValue::FArray{FJsonValue(Value.X), FJsonValue(Value.Y), FJsonValue(Value.Z)});
+}
+
+bool TPropertyValueTraits<FWorldSector>::FromJson(const FJsonValue& Json, FWorldSector& OutValue, std::string& OutError)
+{
+	if (!Json.IsArray() || Json.GetElements().size() != 3)
+	{
+		OutError = std::format("expected an array of 3 integers for {}", TypeName);
+		return false;
+	}
+
+	std::array<int64, 3> Coordinates{};
+	for (std::size_t Index = 0; Index < Coordinates.size(); ++Index)
+	{
+		const FJsonValue& Element = Json.GetElements()[Index];
+		if (Element.IsUnsignedInteger())
+		{
+			OutError = std::format(
+				"component {} of {}: {} is out of range for int64", Index, TypeName, Element.GetUnsignedInteger());
+			return false;
+		}
+		if (Element.IsNumber() && !Element.IsInteger())
+		{
+			OutError = std::format("component {} of {}: expected an integer written without a fraction or an exponent "
+								   "but found {}",
+				Index,
+				TypeName,
+				Element.GetNumber());
+			return false;
+		}
+		if (!Element.IsInteger())
+		{
+			OutError = std::format(
+				"component {} of {}: expected an integer but found {}", Index, TypeName, Element.GetTypeDescription());
+			return false;
+		}
+		Coordinates[Index] = Element.GetInteger();
+	}
+
+	OutValue = FWorldSector{Coordinates[0], Coordinates[1], Coordinates[2]};
+	return true;
+}
+
 FJsonValue TPropertyValueTraits<FTransform>::ToJson(const FTransform& Value)
 {
 	FJsonValue Json = FJsonValue::MakeObject();

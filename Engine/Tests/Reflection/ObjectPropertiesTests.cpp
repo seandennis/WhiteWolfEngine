@@ -69,6 +69,7 @@ namespace
 		"Color",
 		"Transform",
 		"Pace",
+		"Sector",
 		"Numbers",
 		"Names",
 		"Strong",

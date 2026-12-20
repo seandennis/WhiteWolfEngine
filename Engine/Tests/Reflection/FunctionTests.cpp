@@ -1,5 +1,6 @@
 #include "Reflection/Function.h"
 
+#include "Math/WorldSector.h"
 #include "Object/Class.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/ObjectPtr.h"
@@ -16,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <memory>
 #include <ostream>
 #include <span>
@@ -39,12 +41,13 @@ TEST_SUITE("FFunction")
 	{
 		const std::vector<std::unique_ptr<FFunction>>& Functions = WTestValueObject::StaticClass()->GetOwnFunctions();
 
-		REQUIRE(Functions.size() == 13);
+		REQUIRE(Functions.size() == 14);
 		CHECK(Functions[0]->GetName() == "Add");
 		CHECK(Functions[1]->GetName() == "SetText");
 		CHECK(Functions[10]->GetName() == "Describe");
 		CHECK(Functions[11]->GetName() == "GetPrivateValue");
 		CHECK(Functions[12]->GetName() == "GetFasterPace");
+		CHECK(Functions[13]->GetName() == "FindNextSector");
 		CHECK(WTestDerivedValueObject::StaticClass()->GetOwnFunctions().empty());
 	}
 
@@ -233,6 +236,26 @@ TEST_SUITE("FFunction")
 		CHECK(GetFasterPace.GetReturnProperty()->GetTypeName() == "ETestPace");
 		GetFasterPace.Invoke(Object, Arguments, &Faster);
 		CHECK(Faster == ETestPace::Steady);
+	}
+
+	TEST_CASE("A world sector is a parameter and an output like any value")
+	{
+		const FScopedObjectTest ObjectTest;
+		WTestValueObject* const Object = NewObject<WTestValueObject>();
+		const FFunction& FindNextSector = FindTestFunction("FindNextSector");
+		REQUIRE(FindNextSector.GetParameters().size() == 2);
+		FWorldSector From{-1, 2, std::numeric_limits<int64>::min()};
+		FWorldSector Next;
+		bool bFound = false;
+		const std::array<void*, 2> Arguments{&From, &Next};
+
+		CHECK(FindNextSector.GetParameters()[0]->GetTypeName() == "FWorldSector");
+		CHECK_FALSE(FindNextSector.GetParameters()[0]->HasAnyFlags(EPropertyFlags::OutParameter));
+		CHECK(FindNextSector.GetParameters()[1]->GetTypeName() == "FWorldSector");
+		CHECK(FindNextSector.GetParameters()[1]->HasAnyFlags(EPropertyFlags::OutParameter));
+		FindNextSector.Invoke(Object, Arguments, &bFound);
+		CHECK(bFound);
+		CHECK(Next == FWorldSector{0, 2, std::numeric_limits<int64>::min()});
 	}
 
 	TEST_CASE("Invoke passes and returns objects as TObjectPtr")

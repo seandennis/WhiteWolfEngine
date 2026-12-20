@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <format>
+#include <limits>
 
 int32 WTestValueObject::Add(int32 A, int32 B) const
 {
@@ -67,6 +68,17 @@ std::string WTestValueObject::Describe() const
 ETestPace WTestValueObject::GetFasterPace(ETestPace Current) const
 {
 	return Current == ETestPace::Slow ? ETestPace::Steady : ETestPace::Fast;
+}
+
+bool WTestValueObject::FindNextSector(const FWorldSector& From, FWorldSector& OutNext) const
+{
+	if (From.X == std::numeric_limits<int64>::max())
+	{
+		return false;
+	}
+
+	OutNext = FWorldSector{From.X + 1, From.Y, From.Z};
+	return true;
 }
 
 std::string WTestDerivedValueObject::Describe() const

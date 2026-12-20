@@ -4,6 +4,7 @@
 
 #include "Json/JsonValue.h"
 #include "Math/LinearColor.h"
+#include "Math/WorldSector.h"
 #include "Object/ObjectMacros.h"
 #include "Object/ObjectPtr.h"
 #include "Object/WeakObjectPtr.h"
@@ -79,6 +80,9 @@ public:
 	ETestPace Pace = ETestPace::Steady;
 
 	WPROPERTY()
+	FWorldSector Sector;
+
+	WPROPERTY()
 	std::vector<int32> Numbers;
 
 	WPROPERTY()
@@ -141,6 +145,10 @@ public:
 	/** Returns the pace after Current, and Fast for Fast. */
 	WFUNCTION()
 	ETestPace GetFasterPace(ETestPace Current) const;
+
+	/** Writes the sector after From along +X and returns true, or returns false where From is the last there is. */
+	WFUNCTION()
+	bool FindNextSector(const FWorldSector& From, FWorldSector& OutNext) const;
 
 	void SetPrivateValue(int32 NewValue)
 	{
