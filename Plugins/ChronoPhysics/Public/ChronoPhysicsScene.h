@@ -298,7 +298,7 @@ private:
 	 * Returns whether the solver is to be given a corner that GatherBoxCorners gathered: not where it is deeper behind
 	 * the triangle's plane, by more than FMeshContactChoice::TouchDistance, than the box can move sideways to leave the
 	 * triangle, by the deepest of Bullet's points of its box and triangle whose normal leans from the triangle's by
-	 * more than SidewaysAngle, as a corner past the triangle's edge is.
+	 * more than the angle of SidewaysCosine, as a corner past the triangle's edge is.
 	 *
 	 * @param Corner The corner, as a contact.
 	 * @param PairDistance The distance of the deepest of Bullet's points of the corner's box and triangle whose normal
@@ -369,10 +369,11 @@ private:
 
 	/**
 	 * How far from a triangle's normal, either way, the normal of a point of a box that Bullet found leans where the
-	 * box leaves the triangle sideways by it, in radians: 45 degrees. A box that has gone through a mesh at one end is
-	 * found to leave a triangle there through its plane, the other way, which says nothing of where its corners are.
+	 * box leaves the triangle sideways by it, as a cosine: that of 45 degrees. A box that has gone through a mesh at
+	 * one end is found to leave a triangle there through its plane, the other way, which says nothing of where its
+	 * corners are.
 	 */
-	static constexpr double SidewaysAngle = 0.7853981633974483;
+	static constexpr double SidewaysCosine = 0.70710678118654752;
 
 	/** What GatheredCornerPairs holds for a contact that Bullet found, which is no corner. */
 	static constexpr int32 NoCornerPair = -1;
@@ -386,7 +387,7 @@ private:
 	/**
 	 * For each box and triangle whose corners GatherBoxCorners gathered in the sub-step that is being taken, the
 	 * distance of the deepest of the points of the two that Bullet found while they were the last and whose normal
-	 * leans from the triangle's by more than SidewaysAngle, or infinity where none did.
+	 * leans from the triangle's by more than the angle of SidewaysCosine, or infinity where none did.
 	 */
 	std::vector<double> CorneredPairDistances;
 

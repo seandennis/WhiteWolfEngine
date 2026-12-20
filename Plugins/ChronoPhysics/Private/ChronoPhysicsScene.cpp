@@ -1180,9 +1180,10 @@ void FChronoPhysicsScene::GatherMeshContact(const chrono::ChCollisionInfo& Info,
 	const FVector LocalMiddle = FChronoConversions::ToLocation(Frame.TransformPointParentToLocal(ShapeMiddle));
 	const FVector Mended = Mesh.Surface.MendNormal(*Number, LocalPoint, Normal, LocalMiddle);
 	// How far the box can move sideways to leave the triangle, by what Bullet found: below zero by how far one shape
-	// must move to leave the other, where that way leans from the triangle's normal by more than SidewaysAngle, and
-	// no bound where it goes out through the triangle's plane, as of a body that has gone through a mesh at one end.
-	const bool bIsFoundSideways = std::abs(glm::dot(Normal, TriangleNormal)) < std::cos(SidewaysAngle);
+	// must move to leave the other, where that way leans from the triangle's normal by more than the angle of
+	// SidewaysCosine, and no bound where it goes out through the triangle's plane, as of a body that has gone through a
+	// mesh at one end.
+	const bool bIsFoundSideways = std::abs(glm::dot(Normal, TriangleNormal)) < SidewaysCosine;
 	const double SidewaysDistance = bIsFoundSideways ? Contact.distance : std::numeric_limits<double>::infinity();
 	if (Mended != Normal)
 	{

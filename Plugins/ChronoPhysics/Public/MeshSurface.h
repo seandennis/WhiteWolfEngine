@@ -177,8 +177,10 @@ private:
 	/** Returns a triangle of the mesh, which it is a fatal error not to be. */
 	const FTriangle& FindByNumber(int32 Triangle) const;
 
-	/** Returns for each edge of a triangle whether a point is at it, no further inside the triangle than
-	 * FeatureDistance. */
+	/**
+	 * Returns for each edge of a triangle whether a point is at it, no further inside the triangle than
+	 * FeatureDistance.
+	 */
 	std::array<bool, 3> FindEdgesAt(const FTriangle& Touched, const FVector& Point) const;
 
 	/** Works out which edges and corners of each triangle are inner, once its neighbours are known. */
