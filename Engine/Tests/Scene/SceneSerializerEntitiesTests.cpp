@@ -1207,16 +1207,17 @@ TEST_SUITE("FSceneSerializer entities and the world origin")
 		CHECK(Under[0]->GetWorldLocation() == Sample.Arm->GetWorldLocation());
 	}
 
-	TEST_CASE("A document that does not say its sector is measured from the sector at the origin")
+	TEST_CASE("A document that does not say its sector is in the places of the scene that it is loaded into")
 	{
 		const FScopedSceneTest SceneTest;
 		const FScopedLogCapture Capture;
 		const FScopedTestScene Scene;
+		// Not the sector at the origin, from which a document without a sector would otherwise be a sector away.
 		REQUIRE(Scene->SetWorldOrigin(FWorldSector{1, 0, 0}));
 		const std::string Entities = R"([
 			{"Id": 1, "Properties": {"RelativeTransform": {"Location": [5.0, 6.0, 7.0]}}},
 			{"Id": 2, "Parent": 9, "WorldTransform": {"Location": [5.0, 6.0, 7.0]}}])";
-		const FVector Expected(5.0 - 1024.0, 6.0, 7.0);
+		const FVector Expected(5.0, 6.0, 7.0);
 
 		SUBCASE("Version 2 without a world origin")
 		{

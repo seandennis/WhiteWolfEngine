@@ -315,9 +315,10 @@ public:
 
 		// The places of the document are measured from the sector that it was written at, which need not be the one
 		// that the scene is measured from: they are moved by the shift between the two, and the document is refused
-		// where there is none, as a place moved by less would be elsewhere than it was.
+		// where there is none, as a place moved by less would be elsewhere than it was. A document that names no
+		// sector is in the scene's own places, as whoever wrote it by hand read them, and is moved by nothing.
 		const FWorldSector SceneOrigin = InScene.GetWorldOrigin();
-		if (SavedWorldOrigin != SceneOrigin)
+		if (bHasWorldOrigin && SavedWorldOrigin != SceneOrigin)
 		{
 			EntitiesShift = FWorldSector::FindShift(SavedWorldOrigin, SceneOrigin);
 			if (!EntitiesShift.has_value())
@@ -466,7 +467,7 @@ private:
 
 	/**
 	 * Reads the "WorldOrigin" that a scene of version 2 or later must have, and that a document of entities of version
-	 * 2 or later may have: one without it was written, or put together by a person, at the sector at the origin.
+	 * 2 or later may have: one without it was put together by hand, in the places of the scene that it is loaded into.
 	 */
 	bool ReadWorldOrigin(std::string& OutError)
 	{
@@ -490,6 +491,7 @@ private:
 				"\"WorldOrigin\" of the {} cannot be read: {}", bIsScene ? "scene" : "document", ValueError);
 			return false;
 		}
+		bHasWorldOrigin = true;
 		return true;
 	}
 
@@ -1070,6 +1072,9 @@ private:
 
 	/** The sector that the document's places are measured from: the scene's, or that of a document of entities. */
 	FWorldSector SavedWorldOrigin;
+
+	/** True where the document names the sector that it is measured from, which a document of entities need not. */
+	bool bHasWorldOrigin = false;
 
 	/**
 	 * What is added to the places of a document of entities to measure them from the sector of the scene that they are

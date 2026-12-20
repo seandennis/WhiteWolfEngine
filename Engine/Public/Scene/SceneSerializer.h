@@ -82,7 +82,8 @@ class WScene;
  * that has no such parent. "WorldOrigin" is the sector of the world that the scene they were written from was
  * measured from (D-130), which version 2 always writes: where they are put into a scene measured from another sector,
  * their places of the world are moved by the shift between the two, so that they are where they were. A document
- * without it, as one of version 1 or one written by a person, is taken to be measured from the sector at the origin.
+ * without it, as one of version 1 or one written by hand, is taken to be in the places of the scene that it is loaded
+ * into, whatever sector that scene is measured from, and nothing of it is moved.
  */
 class FSceneSerializer
 {
@@ -189,6 +190,7 @@ public:
 	 * The places of the world that the document has, the "WorldTransform" of an entity that does not find its parent
 	 * and the relative transform of an entity that names no parent, are measured from the document's "WorldOrigin":
 	 * in a scene measured from another sector, the shift between the two (FWorldSector::FindShift) is added to them.
+	 * Those of a document that has no "WorldOrigin" are taken as they are.
 	 *
 	 * @param Json The document, which is checked as a whole before anything is created: one whose structure is wrong
 	 * (not a document of entities, a newer format version, a "WorldOrigin" that cannot be read, a duplicate or missing
