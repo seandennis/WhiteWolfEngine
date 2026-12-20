@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Math/Vector.h"
+#include "Math/WorldSector.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/ObjectMacros.h"
 #include "Object/ObjectPtr.h"
@@ -124,6 +125,30 @@ public:
 
 	/** Destroys every entity in the scene. The scene itself stays usable, and identifiers are not reused. */
 	void DestroyAllEntities();
+
+	/**
+	 * Returns the sector of the world that the places of the scene are measured from (D-130): a place in the scene is
+	 * this sector's origin, SectorSize metres times its numbers along each axis, plus the place. A new scene is at the
+	 * sector at the origin of the world, and a scene file keeps it.
+	 */
+	WFUNCTION(BlueprintPure, Category = "World")
+	FWorldSector GetWorldOrigin() const;
+
+	/**
+	 * Measures the scene from another sector of the world, which moves nothing in the world: every root entity's
+	 * relative location has the shift from the old sector to the new added to it (FWorldSector::FindShift), in the
+	 * order of the roots, and the children, which are relative to their parents, are left as they are. A place that
+	 * lies on the grid of double precision at the new distance from the origin, as a whole number of metres or of
+	 * eighths of a metre does within 2^49 metres of it, comes out exact. The same sector again does nothing.
+	 *
+	 * Refused, with a warning to LogScene and nothing changed, for a scene that has been destroyed, for one that plays,
+	 * for a sector that FindShift gives no shift to, and where a root entity would be at a place that is not finite.
+	 *
+	 * @param NewOrigin The sector to measure the scene from.
+	 * @return True if the scene is measured from NewOrigin.
+	 */
+	WFUNCTION(BlueprintCallable, Category = "World")
+	bool SetWorldOrigin(const FWorldSector& NewOrigin);
 
 	/**
 	 * Begins the game: the scene plays from frame 0, and every component begins play before this returns. Nothing
@@ -302,6 +327,12 @@ private:
 
 	/** The next identifier to hand out. */
 	int64 NextId = 1;
+
+	/**
+	 * The sector that the places of the scene are measured from. Not a property: a scene file holds it as part of its
+	 * structure ("WorldOrigin"), and only SetWorldOrigin changes it, moving the roots with it.
+	 */
+	FWorldSector WorldOrigin;
 
 	/** Every entity and component of the scene by identifier. Weak, because the tree above is what owns them. */
 	std::unordered_map<int64, FWeakObjectPtr> ObjectsById;

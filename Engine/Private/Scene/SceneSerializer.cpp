@@ -7,6 +7,7 @@
 #include "Json/JsonValue.h"
 #include "Json/JsonWriter.h"
 #include "Math/Transform.h"
+#include "Math/WorldSector.h"
 #include "Object/Class.h"
 #include "Object/ObjectGlobals.h"
 #include "Plugins/PluginDescriptor.h"
@@ -33,6 +34,9 @@ namespace
 {
 	constexpr std::string_view SceneFormatName = "WhiteWolfScene";
 	constexpr std::string_view EntitiesFormatName = "WhiteWolfEntities";
+
+	/** The first format version of scene files that has a world origin. */
+	constexpr int64 WorldOriginVersion = 2;
 
 	/** What a scene's objects are saved with, as the sentence about a property that is not saved says it. */
 	constexpr std::string_view SavedWith = "a scene";
@@ -81,6 +85,7 @@ public:
 		Document.SetMember("Format", SceneFormatName);
 		Document.SetMember("Version", FormatVersion);
 		Document.SetMember("NextId", Scene.NextId);
+		Document.SetMember("WorldOrigin", TPropertyValueTraits<FWorldSector>::ToJson(Scene.WorldOrigin));
 		Document.SetMember("Properties", SaveProperties(Scene, "the scene"));
 		Document.SetMember("Entities", std::move(EntityList));
 		return Document;
@@ -120,7 +125,7 @@ public:
 
 		FJsonValue Document = FJsonValue::MakeObject();
 		Document.SetMember("Format", EntitiesFormatName);
-		Document.SetMember("Version", FormatVersion);
+		Document.SetMember("Version", EntitiesFormatVersion);
 		Document.SetMember("Entities", std::move(EntityList));
 		return Document;
 	}
@@ -284,6 +289,8 @@ public:
 		}
 
 		Scene = NewObject<WScene>();
+		// Before the objects, so that a component that is attached finds the scene measured from where it was saved.
+		Scene->WorldOrigin = SavedWorldOrigin;
 		CreateObjects();
 
 		Scene->NextId = std::max(Scene->NextId, SavedNextId);
@@ -430,6 +437,26 @@ private:
 		return true;
 	}
 
+	/** Reads the "WorldOrigin" that a scene of version 2 or later must have. */
+	bool ReadWorldOrigin(std::string& OutError)
+	{
+		const FJsonValue* const OriginValue = Document.FindMember("WorldOrigin");
+		if (OriginValue == nullptr)
+		{
+			OutError = std::format("a scene of format version {} or later needs a \"WorldOrigin\", the sector of the "
+								   "world that its places are measured from",
+				WorldOriginVersion);
+			return false;
+		}
+		std::string ValueError;
+		if (!TPropertyValueTraits<FWorldSector>::FromJson(*OriginValue, SavedWorldOrigin, ValueError))
+		{
+			OutError = std::format("\"WorldOrigin\" of the scene cannot be read: {}", ValueError);
+			return false;
+		}
+		return true;
+	}
+
 	/** Checks the whole document and fills in the records. Creates no objects. */
 	bool ReadDocument(std::string& OutError)
 	{
@@ -455,12 +482,14 @@ private:
 			OutError = "\"Version\" must be a positive whole number";
 			return false;
 		}
-		if (VersionValue->GetInteger() > FormatVersion)
+		const int32 NewestVersion = bIsScene ? FormatVersion : EntitiesFormatVersion;
+		const int64 Version = VersionValue->GetInteger();
+		if (Version > NewestVersion)
 		{
 			OutError = std::format("{} in format version {}, but this build reads only up to version {}",
 				bIsScene ? "the scene was saved" : "the entities were written",
-				VersionValue->GetInteger(),
-				FormatVersion);
+				Version,
+				NewestVersion);
 			return false;
 		}
 
@@ -476,6 +505,12 @@ private:
 					return false;
 				}
 				SavedNextId = NextIdValue->GetInteger();
+			}
+
+			// Version 1 had no world origin, and its places are measured from the origin of the world.
+			if (Version >= WorldOriginVersion && !ReadWorldOrigin(OutError))
+			{
+				return false;
 			}
 
 			if (!ReadProperties(Document, "the scene", SceneProperties, OutError))
@@ -527,7 +562,15 @@ private:
 
 		if (bIsScene)
 		{
-			WarnAboutUnknownKeys(Document, {"Format", "Version", "NextId", "Properties", "Entities"}, "the scene");
+			if (Version >= WorldOriginVersion)
+			{
+				WarnAboutUnknownKeys(
+					Document, {"Format", "Version", "NextId", "WorldOrigin", "Properties", "Entities"}, "the scene");
+			}
+			else
+			{
+				WarnAboutUnknownKeys(Document, {"Format", "Version", "NextId", "Properties", "Entities"}, "the scene");
+			}
 		}
 		else
 		{
@@ -964,6 +1007,7 @@ private:
 	WScene* Scene = nullptr;
 	const FJsonValue* SceneProperties = nullptr;
 	int64 SavedNextId = 1;
+	FWorldSector SavedWorldOrigin;
 	std::vector<FEntityRecord> Entities;
 	std::unordered_set<int64> UsedIds;
 

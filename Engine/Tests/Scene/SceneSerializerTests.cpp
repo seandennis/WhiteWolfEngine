@@ -3,8 +3,11 @@
 #include "Core/FileHelper.h"
 #include "Json/JsonReader.h"
 #include "Json/JsonValue.h"
+#include "Math/Vector.h"
+#include "Math/WorldSector.h"
 #include "Object/GarbageCollector.h"
 #include "Object/ObjectGlobals.h"
+#include "Reflection/PropertyValueTraits.h"
 #include "Scene/MissingComponent.h"
 #include "Scene/Scene.h"
 #include "Scene/TestSceneObjects.h"
@@ -14,6 +17,8 @@
 #include <doctest/doctest.h>
 
 #include <filesystem>
+#include <format>
+#include <limits>
 #include <ostream>
 #include <string>
 #include <string_view>
@@ -114,8 +119,9 @@ TEST_SUITE("FSceneSerializer")
 
 		const std::string Expected = "{\n"
 									 "  \"Format\": \"WhiteWolfScene\",\n"
-									 "  \"Version\": 1,\n"
+									 "  \"Version\": 2,\n"
 									 "  \"NextId\": 1,\n"
+									 "  \"WorldOrigin\": [0, 0, 0],\n"
 									 "  \"Properties\": {\n"
 									 "    \"Name\": \"Empty\"\n"
 									 "  },\n"
@@ -139,8 +145,9 @@ TEST_SUITE("FSceneSerializer")
 
 		const std::string Expected = "{\n"
 									 "  \"Format\": \"WhiteWolfScene\",\n"
-									 "  \"Version\": 1,\n"
+									 "  \"Version\": 2,\n"
 									 "  \"NextId\": 4,\n"
+									 "  \"WorldOrigin\": [0, 0, 0],\n"
 									 "  \"Properties\": {\n"
 									 "    \"Name\": \"Level\"\n"
 									 "  },\n"
@@ -387,8 +394,9 @@ TEST_SUITE("FSceneSerializer")
 		const FScopedLogCapture Capture;
 		const std::string Text = "{\n"
 								 "  \"Format\": \"WhiteWolfScene\",\n"
-								 "  \"Version\": 1,\n"
+								 "  \"Version\": 2,\n"
 								 "  \"NextId\": 3,\n"
+								 "  \"WorldOrigin\": [5, -6, 7],\n"
 								 "  \"Properties\": {\n"
 								 "    \"Name\": \"Physics\"\n"
 								 "  },\n"
@@ -571,8 +579,97 @@ TEST_SUITE("FSceneSerializer")
 		CHECK(Mentions(LoadInvalid(R"({"Format": "WhiteWolfScene"})"), "\"Version\" must be a positive whole number"));
 		CHECK(Mentions(LoadInvalid(R"({"Format": "WhiteWolfScene", "Version": "1"})"), "\"Version\" must be"));
 		CHECK(Mentions(LoadInvalid(R"({"Format": "WhiteWolfScene", "Version": 0})"), "\"Version\" must be"));
-		CHECK(LoadInvalid(R"({"Format": "WhiteWolfScene", "Version": 2})") ==
-			"the scene was saved in format version 2, but this build reads only up to version 1");
+		CHECK(LoadInvalid(R"({"Format": "WhiteWolfScene", "Version": 3, "WorldOrigin": [0, 0, 0]})") ==
+			"the scene was saved in format version 3, but this build reads only up to version 2");
+	}
+
+	TEST_CASE("A scene is saved with the sector of the world it is measured from, to the ends of int64")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Original;
+		FillSampleScene(*Original.Get());
+		FWorldSector Moved;
+		Moved.X = -3;
+		Moved.Y = FWorldSector::MaxShiftSectors;
+		Moved.Z = 1;
+		REQUIRE(Original->SetWorldOrigin(Moved));
+
+		const WScene* const Loaded = LoadClean(FSceneSerializer::SaveToText(*Original.Get()));
+		CHECK(Loaded->GetWorldOrigin() == Moved);
+		CHECK(FSceneSerializer::SaveToText(*Loaded) == FSceneSerializer::SaveToText(*Original.Get()));
+
+		// No shift from sector zero reaches the ends of int64, but a file can be at them, and is written back so.
+		const std::string AtTheEnds = R"({"Format": "WhiteWolfScene", "Version": 2, "NextId": 1, )"
+									  R"("WorldOrigin": [-9223372036854775808, 0, 9223372036854775807]})";
+		const WScene* const Far = LoadClean(AtTheEnds);
+		FWorldSector Ends;
+		Ends.X = std::numeric_limits<int64>::min();
+		Ends.Z = std::numeric_limits<int64>::max();
+		CHECK(Far->GetWorldOrigin() == Ends);
+		const FJsonValue Saved = FSceneSerializer::SaveToJson(*Far);
+		REQUIRE(Saved.FindMember("WorldOrigin") != nullptr);
+		CHECK(*Saved.FindMember("WorldOrigin") == TPropertyValueTraits<FWorldSector>::ToJson(Ends));
+		CHECK(Saved.FindMember("WorldOrigin")->GetElements()[0].GetInteger() == std::numeric_limits<int64>::min());
+	}
+
+	TEST_CASE("A scene of format version 1 is read as measured from the sector at the origin of the world")
+	{
+		const FScopedSceneTest SceneTest;
+
+		const WScene* const Old =
+			LoadClean(SceneWithEntities(R"({"Id": 1, "Properties": {"RelativeTransform": {"Location": [2.0, 0.0, 0.0],)"
+										R"("Rotation": [1.0, 0.0, 0.0, 0.0], "Scale": [1.0, 1.0, 1.0]}}})"));
+		CHECK(Old->GetWorldOrigin() == FWorldSector());
+		REQUIRE(Old->GetRootEntities().size() == 1);
+		CHECK(Old->GetRootEntities()[0]->GetRelativeTransform().Location == FVector(2.0, 0.0, 0.0));
+
+		// It is written again in the newest version, with its origin.
+		const FJsonValue Saved = FSceneSerializer::SaveToJson(*Old);
+		CHECK(*Saved.FindMember("Version") == FJsonValue(FSceneSerializer::FormatVersion));
+		REQUIRE(Saved.FindMember("WorldOrigin") != nullptr);
+		CHECK(*Saved.FindMember("WorldOrigin") == TPropertyValueTraits<FWorldSector>::ToJson(FWorldSector()));
+
+		// Version 1 knew no world origin: one in such a file is a key that it does not have, and is not read.
+		const FScopedLogCapture Capture;
+		std::vector<std::string> Warnings;
+		const WScene* const Odd =
+			LoadValid(R"({"Format": "WhiteWolfScene", "Version": 1, "WorldOrigin": [1, 2, 3]})", Warnings);
+		CHECK(Odd->GetWorldOrigin() == FWorldSector());
+		REQUIRE(Warnings.size() == 1);
+		CHECK(Warnings[0] == "the scene has the unknown key \"WorldOrigin\", which was ignored");
+	}
+
+	TEST_CASE("A scene of format version 2 without a world origin of three integers in int64 is refused")
+	{
+		const FScopedSceneTest SceneTest;
+		const auto LoadWithOrigin = [](std::string_view Origin)
+		{
+			return LoadInvalid(std::format(
+				R"({{"Format": "WhiteWolfScene", "Version": 2, "WorldOrigin": {}, "Entities": []}})", Origin));
+		};
+
+		CHECK(LoadInvalid(R"({"Format": "WhiteWolfScene", "Version": 2, "Entities": []})") ==
+			"a scene of format version 2 or later needs a \"WorldOrigin\", the sector of the world that its places are "
+			"measured from");
+		const std::string_view Prefix = "\"WorldOrigin\" of the scene cannot be read: ";
+		const std::string WrongCount = std::string(Prefix) + "expected an array of 3 integers for FWorldSector";
+		CHECK(LoadWithOrigin("null") == WrongCount);
+		CHECK(LoadWithOrigin("[]") == WrongCount);
+		CHECK(LoadWithOrigin("[1, 2]") == WrongCount);
+		CHECK(LoadWithOrigin("[1, 2, 3, 4]") == WrongCount);
+		CHECK(LoadWithOrigin(R"({"X": 1, "Y": 2, "Z": 3})") == WrongCount);
+		CHECK(LoadWithOrigin("[1, 2.5, 3]") ==
+			std::string(Prefix) +
+				"component 1 of FWorldSector: expected an integer written without a fraction or an exponent but found "
+				"2.5");
+		CHECK(LoadWithOrigin("[1, 2, 3.0]") ==
+			std::string(Prefix) +
+				"component 2 of FWorldSector: expected an integer written without a fraction or an exponent but found "
+				"3");
+		CHECK(LoadWithOrigin("[9223372036854775808, 0, 0]") ==
+			std::string(Prefix) + "component 0 of FWorldSector: 9223372036854775808 is out of range for int64");
+		CHECK(LoadWithOrigin(R"([1, "2", 3])") ==
+			std::string(Prefix) + "component 1 of FWorldSector: expected an integer but found a string");
 	}
 
 	TEST_CASE("A document with a malformed top-level member is refused")

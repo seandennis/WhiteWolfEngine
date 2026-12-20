@@ -1,6 +1,8 @@
 #include "Scene/Scene.h"
 
 #include "Audio/AudioWorld.h"
+#include "Math/Transform.h"
+#include "Math/WorldSector.h"
 #include "Object/Class.h"
 #include "Object/GarbageCollector.h"
 #include "Physics/PhysicsBackend.h"
@@ -219,6 +221,78 @@ void WScene::DestroyAllEntities()
 			Entity->Destroy();
 		}
 	}
+}
+
+FWorldSector WScene::GetWorldOrigin() const
+{
+	return WorldOrigin;
+}
+
+bool WScene::SetWorldOrigin(const FWorldSector& NewOrigin)
+{
+	const std::string Refusal = std::format(
+		"Scene '{}' cannot be measured from the sector [{}, {}, {}]", Name, NewOrigin.X, NewOrigin.Y, NewOrigin.Z);
+	if (!IsValid(this))
+	{
+		WW_LOG(LogScene, Warning, "{}: it has been destroyed", Refusal);
+		return false;
+	}
+	if (bIsPlaying)
+	{
+		WW_LOG(LogScene, Warning, "{}: it plays, and its world origin is moved only outside a game", Refusal);
+		return false;
+	}
+	if (NewOrigin == WorldOrigin)
+	{
+		return true;
+	}
+
+	const std::optional<FVector> Shift = FWorldSector::FindShift(WorldOrigin, NewOrigin);
+	if (!Shift.has_value())
+	{
+		WW_LOG(LogScene,
+			Warning,
+			"{}: it is measured from [{}, {}, {}], and the two are more than {} sectors apart along an axis",
+			Refusal,
+			WorldOrigin.X,
+			WorldOrigin.Y,
+			WorldOrigin.Z,
+			FWorldSector::MaxShiftSectors);
+		return false;
+	}
+
+	// Every root is checked before any is moved, so that a refusal leaves the scene as it was.
+	for (const TObjectPtr<WEntity>& Root : RootEntities)
+	{
+		if (Root == nullptr)
+		{
+			continue;
+		}
+		const FVector Moved = Root->GetRelativeTransform().Location + *Shift;
+		const bool bIsFinite = std::isfinite(Moved.x) && std::isfinite(Moved.y) && std::isfinite(Moved.z);
+		if (!bIsFinite)
+		{
+			WW_LOG(LogScene,
+				Warning,
+				"{}: entity {} '{}' would be at a place that is not finite",
+				Refusal,
+				Root->GetId(),
+				Root->GetName());
+			return false;
+		}
+	}
+	for (const TObjectPtr<WEntity>& Root : RootEntities)
+	{
+		if (Root == nullptr)
+		{
+			continue;
+		}
+		FTransform Transform = Root->GetRelativeTransform();
+		Transform.Location += *Shift;
+		Root->SetRelativeTransform(Transform);
+	}
+	WorldOrigin = NewOrigin;
+	return true;
 }
 
 void WScene::BeginPlay(double FrameSeconds, const FPlayServices& Services)

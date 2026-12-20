@@ -234,7 +234,7 @@ TEST_SUITE("FSceneSerializer entities")
 		// Everything the scene has was asked for, and nothing has a parent that was not written.
 		FJsonValue Expected = FJsonValue::MakeObject();
 		Expected.SetMember("Format", "WhiteWolfEntities");
-		Expected.SetMember("Version", FSceneSerializer::FormatVersion);
+		Expected.SetMember("Version", FSceneSerializer::EntitiesFormatVersion);
 		Expected.SetMember("Entities", *FSceneSerializer::SaveToJson(*Scene.Get()).FindMember("Entities"));
 		CHECK(Document == Expected);
 	}

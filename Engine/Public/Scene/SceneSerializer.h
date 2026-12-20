@@ -18,8 +18,9 @@ class WScene;
  *
  *     {
  *       "Format": "WhiteWolfScene",
- *       "Version": 1,
+ *       "Version": 2,
  *       "NextId": 4,
+ *       "WorldOrigin": [0, 0, 0],
  *       "Properties": { "Name": "Level 1" },
  *       "Entities": [
  *         {
@@ -32,6 +33,11 @@ class WScene;
  *         { "Id": 3, "Parent": 1, "Properties": { "Name": "Camera", ... }, "Components": [] }
  *       ]
  *     }
+ *
+ * "WorldOrigin" is the sector of the world that the places of the scene are measured from (WScene::GetWorldOrigin,
+ * D-130), three whole numbers in the range of int64. Version 2 always writes it, and a file of version 2 without it,
+ * or with one that is not three such numbers, is refused. A file of version 1, which has none, is read with the
+ * sector at the origin of the world.
  *
  * "Properties" holds every WPROPERTY() of the object that is not Transient, written by reflection, so a new
  * component type is saved and loaded without any code of its own. Entities appear parents before children, and
@@ -77,8 +83,14 @@ class WScene;
 class FSceneSerializer
 {
 public:
-	/** The format version this build writes, and the newest one it reads. */
-	static constexpr int32 FormatVersion = 1;
+	/**
+	 * The format version of scene files that this build writes, and the newest one it reads. Version 2 added the world
+	 * origin; version 1 is still read.
+	 */
+	static constexpr int32 FormatVersion = 2;
+
+	/** The format version of documents of entities that this build writes, and the newest one it reads. */
+	static constexpr int32 EntitiesFormatVersion = 1;
 
 	/**
 	 * The end of the name that a scene file is given, as in "Scenes/Level1.wwscene": how scene files are told from
