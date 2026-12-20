@@ -181,9 +181,8 @@ TEST_SUITE("WScene")
 		CHECK(FSceneSerializer::SaveToText(*Scene.Get()) == Before);
 		CHECK(Scene->GetWorldOrigin() == FWorldSector());
 		CHECK(GetOnlyWarning(Capture) ==
-			"Scene 'Field' cannot be measured from the sector [0, 0, -8796093022209]: it is measured from [0, 0, 0], "
-			"and "
-			"the two are more than 8796093022208 sectors apart along an axis");
+			"Scene 'Field' cannot be measured from the sector [0, 0, -8796093022209]: it is measured from "
+			"[0, 0, 0], and the two are more than 8796093022208 sectors apart along an axis");
 	}
 
 	TEST_CASE("A shift between the ends of int64 is refused, and the scene is left as it was")
@@ -335,7 +334,8 @@ TEST_SUITE("WScene world origin in a game")
 
 		Test.Scene->StepFrame();
 
-		CHECK(Lines.size() == 2);
+		// Both are taken, and both read the origin as it was: a script that goes by the answer finds it there.
+		CHECK(Lines == std::vector<std::string>{"taken [0, 0, 0]", "taken [0, 0, 0]"});
 		CHECK(Test.Scene->GetWorldOrigin() == FWorldSector());
 		CHECK(Test.Crate->GetRelativeTransform().Location == FVector(1.0, 2.0, 3.0));
 		Test.Scene->EndPlay();
@@ -353,9 +353,8 @@ TEST_SUITE("WScene world origin in a game")
 
 		CHECK(Lines == std::vector<std::string>{"taken [0, 0, 0]", "refused [0, 0, 0]"});
 		CHECK(GetOnlyWarning(Capture) ==
-			"Scene 'Field' cannot be measured from the sector [8796093022209, 0, 0]: it is measured from [0, 0, 0], "
-			"and "
-			"the two are more than 8796093022208 sectors apart along an axis");
+			"Scene 'Field' cannot be measured from the sector [8796093022209, 0, 0]: it is measured from "
+			"[0, 0, 0], and the two are more than 8796093022208 sectors apart along an axis");
 		CHECK(Test.Scene->GetWorldOrigin() == MakeSector(0, 0, 7));
 		Test.Scene->EndPlay();
 	}
@@ -373,6 +372,29 @@ TEST_SUITE("WScene world origin in a game")
 		Test.Scene->StepFrame();
 		CHECK(Test.Scene->GetWorldOrigin() == MakeSector(-2, 0, 0));
 		CHECK(Test.Crate->GetRelativeTransform().Location == FVector(1.0 + 2048.0, 2.0, 3.0));
+		Test.Scene->EndPlay();
+	}
+
+	TEST_CASE("A request between frames takes the place of one that was kept as play began")
+	{
+		const FGameOriginTest Test;
+		FTestComponentStats::Get().OnBeginPlay = [](WTestComponent& Component)
+		{
+			CHECK(Component.GetScene()->SetWorldOrigin(MakeSector(-2, 0, 0)));
+		};
+		Test.Scene->BeginPlay();
+		FTestComponentStats::Get().OnBeginPlay = nullptr;
+		const FScopedLogCapture Capture;
+
+		CHECK(Test.Scene->SetWorldOrigin(MakeSector(0, 0, 5)));
+
+		CHECK(Test.Scene->GetWorldOrigin() == MakeSector(0, 0, 5));
+		CHECK(Test.Crate->GetRelativeTransform().Location == FVector(1.0, 2.0, 3.0 - 5.0 * 1024.0));
+		// The first frame ends where the request between frames put the scene: the one kept before it is gone.
+		Test.Scene->StepFrame();
+		CHECK(Test.Scene->GetWorldOrigin() == MakeSector(0, 0, 5));
+		CHECK(Test.Crate->GetRelativeTransform().Location == FVector(1.0, 2.0, 3.0 - 5.0 * 1024.0));
+		CHECK(Capture.GetMessages().empty());
 		Test.Scene->EndPlay();
 	}
 
@@ -686,8 +708,8 @@ TEST_SUITE("WEntity absolute location")
 				"in a sector further than 4611686018427387904 sectors from sector zero along an axis");
 			CHECK(Messages[2].Text ==
 				"GetAbsoluteLocation: entity 'AtEnd' is at (-511.5, 0, 0) from the sector [-4611686018427387904, 0, "
-				"9223372036854775807], in a sector further than 4611686018427387904 sectors from sector zero along an "
-				"axis");
+				"9223372036854775807], in a sector further than 4611686018427387904 sectors from sector zero "
+				"along an axis");
 			Last->RemoveFromRoot();
 			First->RemoveFromRoot();
 			End->RemoveFromRoot();

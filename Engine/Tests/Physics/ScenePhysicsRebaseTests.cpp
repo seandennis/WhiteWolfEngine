@@ -10,6 +10,7 @@
 #include "Object/ObjectPtr.h"
 #include "Physics/BodyMotion.h"
 #include "Physics/BoxColliderComponent.h"
+#include "Physics/PhysicsBodyDescription.h"
 #include "Physics/PhysicsContact.h"
 #include "Physics/PhysicsRayHit.h"
 #include "Physics/RigidBodyComponent.h"
@@ -400,6 +401,8 @@ TEST_SUITE("WScene world origin and physics")
 		const FVector Offset(0.3, 0.1, 0.7);
 		const FVector PhysicsOrigin(1000.0, 0.0, 0.0);
 		std::optional<FVector> Found;
+		FVector TargetBefore(0.0);
+		FVector TargetAfter(0.0);
 		for (int32 Step = 0; Step < 64 && !Found.has_value(); ++Step)
 		{
 			const FVector Parent(1000.0 + Step * 0.0078125, 0.0, 0.0);
@@ -415,6 +418,8 @@ TEST_SUITE("WScene world origin and physics")
 			if (Before != After)
 			{
 				Found = Parent;
+				TargetBefore = Before;
+				TargetAfter = After;
 			}
 		}
 		REQUIRE_MESSAGE(Found.has_value(), "no parent of 64 tried gives another target after the shift");
@@ -451,8 +456,61 @@ TEST_SUITE("WScene world origin and physics")
 		REQUIRE(Moved.size() == 2);
 		REQUIRE(Still.size() == 2);
 		CHECK(Moved[0] == Still[0]);
-		// The record's limit, seen: the target after the shift is another number, by the last bit.
+		// The record's limit, seen: the target after the shift is another number, by the last bit. Each game is given
+		// the sum that the test worked out for it, as the record writes a place (the rotation, which the test does not
+		// work out, follows it on the line).
 		CHECK(Moved[1] != Still[1]);
+		CHECK(
+			Still[1].starts_with(std::format("SetKinematicTarget 2 {} ", FTestPhysicsRecord::Describe(TargetBefore))));
+		CHECK(Moved[1].starts_with(std::format("SetKinematicTarget 2 {} ", FTestPhysicsRecord::Describe(TargetAfter))));
+		// A step of double precision between 1,024 and 2,048 metres, where the moved sum is made, apart at most.
+		const double Step = std::ldexp(1.0, -42);
+		for (int32 Axis = 0; Axis < 3; ++Axis)
+		{
+			CAPTURE(Axis);
+			CHECK(std::abs(TargetAfter[Axis] - TargetBefore[Axis]) <= Step);
+		}
+	}
+
+	TEST_CASE("A game moved before it has made a body measures its physics from where its first body then is")
+	{
+		// Both at the root and on the grid of eighths of a metre, which the shift keeps exact.
+		const auto Play = [](ERebase Rebase, std::vector<FPhysicsBodyDescription>& OutMadeBodies)
+		{
+			const FScopedSceneTest SceneTest;
+			const FScopedPhysicsRecord Record;
+			const FScopedTestScene Scene;
+			WEntity* const Floor = CreateAt(*Scene.Get(), "Floor", FVector(3.0, 0.0, 0.0));
+			AddBody(*Floor, EBodyMotion::Static);
+			WEntity* const Crate = CreateAt(*Scene.Get(), "Crate", FVector(1000.125, 5.25, -2.75));
+			AddBody(*Crate, EBodyMotion::Dynamic);
+			FPlayServices Services;
+			Services.PhysicsBackend = WTestPhysicsBackend::StaticClass();
+			Scene->BeginPlay(QuarterSecond, Services);
+			if (Rebase == ERebase::Yes)
+			{
+				REQUIRE(Scene->SetWorldOrigin(NewOrigin));
+			}
+			Scene->StepFrame();
+			Scene->StepFrame();
+			Scene->EndPlay();
+			OutMadeBodies = FTestPhysicsRecord::Get().MadeBodies;
+			return FTestPhysicsRecord::Get().Calls;
+		};
+		const FScopedLogCapture Capture;
+		std::vector<FPhysicsBodyDescription> MovedBodies;
+		std::vector<FPhysicsBodyDescription> StillBodies;
+		const std::vector<std::string> Moved = Play(ERebase::Yes, MovedBodies);
+		const std::vector<std::string> Still = Play(ERebase::No, StillBodies);
+
+		// From the first call on, and the bodies made where the other game makes them: the floor at the physics
+		// origin, which is where the first body is after the shift.
+		CHECK(Moved == Still);
+		REQUIRE(MovedBodies.size() == 2);
+		REQUIRE(StillBodies.size() == 2);
+		CHECK(MovedBodies[0].Location == FVector(0.0));
+		CHECK(MovedBodies == StillBodies);
+		CHECK(Capture.GetMessages().empty());
 	}
 
 	TEST_CASE("A game rebased in the middle is heard sample for sample as the same game not rebased")
