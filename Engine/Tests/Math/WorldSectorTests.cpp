@@ -82,18 +82,33 @@ TEST_SUITE("FWorldSector")
 		CHECK(FWorldSector::FindShift(MakeSector(Highest), MakeSector(Highest)) == FVector(0.0));
 	}
 
-	TEST_CASE("FindNearest rounds a place to the nearest sector's origin, halfway away from zero")
+	TEST_CASE("FindNearest rounds a place to the nearest sector's origin, halfway to the higher")
 	{
 		const FWorldSector Origin{10, -20, 30};
 
 		CHECK(FWorldSector::FindNearest(Origin, FVector(0.0)) == Origin);
 		CHECK(FWorldSector::FindNearest(Origin, FVector(Size, -Size, 3.0 * Size)) == FWorldSector{11, -21, 33});
-		// Half a sector each way goes to the sector beyond, and less than half stays.
-		CHECK(FWorldSector::FindNearest(Origin, FVector(Size / 2.0, -Size / 2.0, 0.0)) == FWorldSector{11, -21, 30});
+		// Half a sector up goes to the next sector, and half a sector down stays at the origin's.
+		CHECK(FWorldSector::FindNearest(Origin, FVector(Size / 2.0, -Size / 2.0, 0.0)) == FWorldSector{11, -20, 30});
+		// The double just below half a sector down goes to the sector below.
+		const double JustPastHalfDown = std::nextafter(-Size / 2.0, -Size);
+		CHECK(FWorldSector::FindNearest(Origin, FVector(0.0, JustPastHalfDown, 0.0)) == FWorldSector{10, -21, 30});
+		// The doubles just inside either half stay.
 		const double JustUnderHalf = std::nextafter(Size / 2.0, 0.0);
 		CHECK(FWorldSector::FindNearest(Origin, FVector(JustUnderHalf, -JustUnderHalf, 0.0)) == Origin);
 		CHECK(FWorldSector::FindNearest(Origin, FVector(1.5 * Size, -1.5 * Size, 2.4 * Size)) ==
-			FWorldSector{12, -22, 32});
+			FWorldSector{12, -21, 32});
+	}
+
+	TEST_CASE("A place on the plane halfway between two sectors has one nearest sector from every origin")
+	{
+		// The same place of the world, measured from the sector (0, 0, 0) and from (1, -1, 1).
+		const std::optional<FWorldSector> FromZero =
+			FWorldSector::FindNearest(FWorldSector(), FVector(Size / 2.0, -Size / 2.0, 1.5 * Size));
+		const std::optional<FWorldSector> FromOther =
+			FWorldSector::FindNearest(FWorldSector{1, -1, 1}, FVector(-Size / 2.0, Size / 2.0, Size / 2.0));
+		CHECK(FromZero == FWorldSector{1, 0, 2});
+		CHECK(FromOther == FWorldSector{1, 0, 2});
 	}
 
 	TEST_CASE("FindNearest leaves a place within half a sector of the sector it finds")

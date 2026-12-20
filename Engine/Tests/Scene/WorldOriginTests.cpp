@@ -288,7 +288,7 @@ namespace
 
 TEST_SUITE("WEntity absolute location")
 {
-	TEST_CASE("The absolute place is the nearest sector and the metres from it, halfway away from zero")
+	TEST_CASE("The absolute place is the nearest sector and the metres from it, halfway to the higher")
 	{
 		const FScopedSceneTest SceneTest;
 		const FScopedTestScene Scene;
@@ -305,8 +305,8 @@ TEST_SUITE("WEntity absolute location")
 
 		const FAbsolutePlace HalfwayPlace = FindAbsolutePlace(*Halfway);
 		CHECK(HalfwayPlace.bFound);
-		CHECK(HalfwayPlace.Sector == MakeSector(1, -1, 0));
-		CHECK(HalfwayPlace.Location == FVector(-512.0, 512.0, 0.0));
+		CHECK(HalfwayPlace.Sector == MakeSector(1, 0, 0));
+		CHECK(HalfwayPlace.Location == FVector(-512.0, -512.0, 0.0));
 
 		// A child is placed by where it is in the world, not by its relative transform.
 		const FAbsolutePlace ArmPlace = FindAbsolutePlace(*Arm);
@@ -341,14 +341,23 @@ TEST_SUITE("WEntity absolute location")
 		WEntity* const Crate = CreatePlaced(*Scene.Get(), "Crate", nullptr, FVector(1500.5, -300.25, 2047.0), 1.0f);
 		WEntity* const Base = CreatePlaced(*Scene.Get(), "Base", nullptr, FVector(-2048.0, 0.0, 3072.0), 1.0f);
 		WEntity* const Arm = CreatePlaced(*Scene.Get(), "Arm", Base, FVector(100.25, 0.0, -600.0), 1.0f);
+		// On the planes halfway between sectors along every axis.
+		WEntity* const Halfway = CreatePlaced(*Scene.Get(), "Halfway", nullptr, FVector(512.0, -512.0, 1536.0), 1.0f);
 		const FAbsolutePlace CrateBefore = FindAbsolutePlace(*Crate);
 		const FAbsolutePlace ArmBefore = FindAbsolutePlace(*Arm);
+		const FAbsolutePlace HalfwayBefore = FindAbsolutePlace(*Halfway);
 		REQUIRE(CrateBefore.bFound);
 		REQUIRE(ArmBefore.bFound);
+		REQUIRE(HalfwayBefore.bFound);
+		CHECK(HalfwayBefore.Sector == MakeSector(1, 0, 2));
+		CHECK(HalfwayBefore.Location == FVector(-512.0, -512.0, -512.0));
 		const int64 Far = int64{1} << 40;
 
-		const std::array<FWorldSector, 4> Origins = {
-			MakeSector(1, 0, 0), MakeSector(0, -1, -1), MakeSector(Far, -Far, Far), MakeSector(0, 0, 0)};
+		const std::array<FWorldSector, 5> Origins = {MakeSector(1, 0, 0),
+			MakeSector(1, -1, 1),
+			MakeSector(0, -1, -1),
+			MakeSector(Far, -Far, Far),
+			MakeSector(0, 0, 0)};
 		for (const FWorldSector& Origin : Origins)
 		{
 			CAPTURE(Origin.X);
@@ -362,6 +371,10 @@ TEST_SUITE("WEntity absolute location")
 			CHECK(ArmAfter.bFound);
 			CHECK(ArmAfter.Sector == ArmBefore.Sector);
 			CHECK(ArmAfter.Location == ArmBefore.Location);
+			const FAbsolutePlace HalfwayAfter = FindAbsolutePlace(*Halfway);
+			CHECK(HalfwayAfter.bFound);
+			CHECK(HalfwayAfter.Sector == HalfwayBefore.Sector);
+			CHECK(HalfwayAfter.Location == HalfwayBefore.Location);
 		}
 	}
 
@@ -487,31 +500,45 @@ TEST_SUITE("WEntity absolute location")
 				return Loaded;
 			};
 			WScene* const Last = LoadAt("[-4611686018427387904, 0, 0]");
+			WScene* const First = LoadAt("[4611686018427387904, 0, 0]");
 			WScene* const End = LoadAt("[-4611686018427387904, 0, 9223372036854775807]");
-			WEntity* const Inside = CreatePlaced(*Last, "Inside", nullptr, FVector(-511.5, 0.0, 0.0), 1.0f);
-			WEntity* const Past = CreatePlaced(*Last, "Past", nullptr, FVector(-512.0, 0.0, 0.0), 1.0f);
+			// Half a sector down stays at the scene's sector, and anything below it goes to the one below, past the
+			// last.
+			WEntity* const Inside = CreatePlaced(*Last, "Inside", nullptr, FVector(-512.0, 0.0, 0.0), 1.0f);
+			WEntity* const Past = CreatePlaced(*Last, "Past", nullptr, FVector(-513.0, 0.0, 0.0), 1.0f);
+			// Half a sector up goes to the one above, past the last at the other end, and anything below it stays.
+			WEntity* const InsideUp = CreatePlaced(*First, "InsideUp", nullptr, FVector(511.5, 0.0, 0.0), 1.0f);
+			WEntity* const PastUp = CreatePlaced(*First, "PastUp", nullptr, FVector(512.0, 0.0, 0.0), 1.0f);
 			WEntity* const AtEnd = CreatePlaced(*End, "AtEnd", nullptr, FVector(-511.5, 0.0, 0.0), 1.0f);
 			const FScopedLogCapture Capture;
 
 			const FAbsolutePlace InsidePlace = FindAbsolutePlace(*Inside);
 			CHECK(InsidePlace.bFound);
 			CHECK(InsidePlace.Sector == MakeSector(-FWorldSector::MaxNearestSector, 0, 0));
-			CHECK(InsidePlace.Location == FVector(-511.5, 0.0, 0.0));
-			// Half a sector further is the next sector, which is past the last.
+			CHECK(InsidePlace.Location == FVector(-512.0, 0.0, 0.0));
 			CheckNotFound(FindAbsolutePlace(*Past));
+			const FAbsolutePlace InsideUpPlace = FindAbsolutePlace(*InsideUp);
+			CHECK(InsideUpPlace.bFound);
+			CHECK(InsideUpPlace.Sector == MakeSector(FWorldSector::MaxNearestSector, 0, 0));
+			CHECK(InsideUpPlace.Location == FVector(511.5, 0.0, 0.0));
+			CheckNotFound(FindAbsolutePlace(*PastUp));
 			// A scene at the end of int64 along Z has no sector within MaxNearestSector of zero there.
 			CheckNotFound(FindAbsolutePlace(*AtEnd));
 
 			const std::vector<FLogMessage> Messages = Capture.GetMessages();
-			REQUIRE(Messages.size() == 2);
+			REQUIRE(Messages.size() == 3);
 			CHECK(Messages[0].Text ==
-				"GetAbsoluteLocation: entity 'Past' is at (-512, 0, 0) from the sector [-4611686018427387904, 0, 0], "
+				"GetAbsoluteLocation: entity 'Past' is at (-513, 0, 0) from the sector [-4611686018427387904, 0, 0], "
 				"in a sector further than 4611686018427387904 sectors from sector zero along an axis");
 			CHECK(Messages[1].Text ==
+				"GetAbsoluteLocation: entity 'PastUp' is at (512, 0, 0) from the sector [4611686018427387904, 0, 0], "
+				"in a sector further than 4611686018427387904 sectors from sector zero along an axis");
+			CHECK(Messages[2].Text ==
 				"GetAbsoluteLocation: entity 'AtEnd' is at (-511.5, 0, 0) from the sector [-4611686018427387904, 0, "
 				"9223372036854775807], in a sector further than 4611686018427387904 sectors from sector zero along an "
 				"axis");
 			Last->RemoveFromRoot();
+			First->RemoveFromRoot();
 			End->RemoveFromRoot();
 		}
 		SUBCASE("Destroyed")

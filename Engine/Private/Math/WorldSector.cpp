@@ -53,9 +53,15 @@ namespace
 			return std::nullopt;
 		}
 
-		// Dividing by a power of two and rounding are exact. The number of sectors is compared as a double before it is
-		// converted, because converting one beyond the range of int64 is undefined.
-		const double Sectors = std::round(Local / FWorldSector::SectorSize);
+		// Dividing by a power of two, taking the floor and the fraction above it are exact, and a fraction of one half
+		// goes up, so that a place halfway between two sectors has the higher for its nearest from every origin:
+		// rounding halfway away from zero would give it to one from an origin below it and to the other from one above.
+		// floor(x + 0.5) is not used, as the sum rounds up the double just under one half and odd numbers from 2^52 on.
+		// The number of sectors is compared as a double before it is converted, because converting one beyond the range
+		// of int64 is undefined.
+		const double Scaled = Local / FWorldSector::SectorSize;
+		const double Below = std::floor(Scaled);
+		const double Sectors = Scaled - Below < 0.5 ? Below : Below + 1.0;
 		const double Limit = static_cast<double>(FWorldSector::MaxNearestSector);
 		if (Sectors > Limit || Sectors < -Limit)
 		{

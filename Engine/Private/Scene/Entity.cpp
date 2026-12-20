@@ -179,9 +179,8 @@ bool WEntity::GetAbsoluteLocation(FWorldSector& OutSector, FVector& OutLocation)
 	{
 		WW_LOG(LogScene,
 			Warning,
-			"GetAbsoluteLocation: entity '{}' is at ({}, {}, {}) from the sector [{}, {}, {}], in a sector further "
-			"than "
-			"{} sectors from sector zero along an axis",
+			"GetAbsoluteLocation: entity '{}' is at ({}, {}, {}) from the sector [{}, {}, {}], "
+			"in a sector further than {} sectors from sector zero along an axis",
 			Name,
 			World.x,
 			World.y,
@@ -193,16 +192,19 @@ bool WEntity::GetAbsoluteLocation(FWorldSector& OutSector, FVector& OutLocation)
 		return false;
 	}
 
-	// FindNearest rounded World / SectorSize as std::round does; the same number of sectors is taken off here. A
-	// multiple of a power of two is exact, and so is the difference, which is at most half of it (Sterbenz). Along an
-	// axis where no sector is taken off, the place is given as it is, a zero below zero too.
-	const auto ToSector = [](double Coordinate)
+	// The sectors taken off are those that FindNearest went from the origin, which it found as a double and so are
+	// exact as one, and no rounding of its own could give another. A multiple of a power of two is exact, and so is the
+	// difference, which is at most half of it (Sterbenz). Along an axis where no sector is taken off, the place is
+	// given as it is, a zero below zero too.
+	const auto ToSector = [](double Coordinate, int64 NearestSector, int64 OriginSector)
 	{
-		const double Sectors = std::round(Coordinate / FWorldSector::SectorSize);
+		const double Sectors = static_cast<double>(NearestSector - OriginSector);
 		return Sectors == 0.0 ? Coordinate : Coordinate - Sectors * FWorldSector::SectorSize;
 	};
 	OutSector = *Nearest;
-	OutLocation = FVector(ToSector(World.x), ToSector(World.y), ToSector(World.z));
+	OutLocation = FVector(ToSector(World.x, Nearest->X, Origin.X),
+		ToSector(World.y, Nearest->Y, Origin.Y),
+		ToSector(World.z, Nearest->Z, Origin.Z));
 	return true;
 }
 

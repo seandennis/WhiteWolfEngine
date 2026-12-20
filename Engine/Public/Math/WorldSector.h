@@ -49,8 +49,10 @@ struct FWorldSector
 
 	/**
 	 * Returns the sector whose origin is nearest to a place measured from the origin of the sector Origin, along each
-	 * axis: Origin plus Local divided by SectorSize, rounded to the nearest whole number, halfway away from zero. So a
-	 * scene that moves its origin to the sector found has the place within half a sector of it along each axis.
+	 * axis: Origin plus Local divided by SectorSize, rounded to the nearest whole number, and halfway to the higher, so
+	 * that a place of the world on the plane halfway between two sectors has the same nearest sector whatever sector it
+	 * is measured from. A scene that moves its origin to the sector found has the place from half a sector below it up
+	 * to, but not, half a sector above, along each axis.
 	 *
 	 * @return Nothing where a coordinate of Local is not finite, or where the sector would be further than
 	 *         MaxNearestSector from sector zero along an axis.
