@@ -324,6 +324,32 @@ TEST_SUITE("WScene physics")
 		CHECK(GetPhysicsWarnings(Test.Capture).empty());
 	}
 
+	TEST_CASE("A dynamic body below a dynamic body is written after its parent, so both are where their bodies are")
+	{
+		const FPhysicsTest Test;
+		WEntity* const Parent = CreateEntityAt(*Test.Scene.Get(), "Parent", FVector(0.0));
+		AddRigidBody(*Parent, EBodyMotion::Dynamic);
+		WEntity* const Child = CreateEntityAt(*Test.Scene.Get(), "Child", FVector(1.0, 0.0, 0.0), Parent);
+		AddRigidBody(*Child, EBodyMotion::Dynamic);
+
+		// The parent's body is 1 and the physics origin, and the child's is 2. A child written before its parent would
+		// be carried off its body by the parent's write.
+		Test.BeginPlay();
+		Test.StepFrames(1);
+		FPhysicsBodyState ParentState;
+		ParentState.Location = FVector(0.0, 5.0, 0.0);
+		FPhysicsBodyState ChildState;
+		ChildState.Location = FVector(3.0, 0.0, 0.0);
+		FTestPhysicsRecord::Get().StatesAfterNextStep[1] = ParentState;
+		FTestPhysicsRecord::Get().StatesAfterNextStep[2] = ChildState;
+		Test.StepFrames(1);
+
+		CHECK(Parent->GetWorldLocation() == FVector(0.0, 5.0, 0.0));
+		CHECK(Child->GetWorldLocation() == FVector(3.0, 0.0, 0.0));
+		CHECK(Child->GetRelativeTransform().Location == FVector(3.0, -5.0, 0.0));
+		CHECK(GetPhysicsWarnings(Test.Capture).empty());
+	}
+
 	TEST_CASE("A dynamic body below a turned and sized parent is not taken for moved in the next step")
 	{
 		// The last bit of a place ten billion kilometres away is about two millimetres.
@@ -492,6 +518,24 @@ TEST_SUITE("WScene physics")
 		CHECK(GetPhysicsWarnings(Test.Capture).empty());
 	}
 
+	TEST_CASE("An entity turned by a rotation with an infinite component gets no body until its rotation has a length")
+	{
+		const FPhysicsTest Test;
+		WEntity* const Crate = CreateEntityAt(*Test.Scene.Get(), "Crate", FVector(0.0));
+		TurnAndSize(*Crate, FQuat(std::numeric_limits<float>::infinity(), 0.0f, 0.0f, 0.0f), FVector3f(1.0f));
+		const WRigidBodyComponent* const Body = AddRigidBody(*Crate, EBodyMotion::Dynamic);
+
+		Test.BeginPlay();
+		Test.StepFrames(2);
+		CHECK(FindCalls({"AddBody"}).empty());
+		TurnAndSize(*Crate, FQuat(1.0f, 0.0f, 0.0f, 0.0f), FVector3f(1.0f));
+		Test.StepFrames(1);
+
+		CHECK(FindCalls({"AddBody"}) == FCalls{"AddBody 1"});
+		CHECK(GetMadeBody(1).Rotation == FQuat(1.0f, 0.0f, 0.0f, 0.0f));
+		CHECK(GetPhysicsWarnings(Test.Capture) == FCalls{MakeWarning(*Body, UnplacedWords)});
+	}
+
 	TEST_CASE("A body whose entity is turned by a rotation without a length is neither made, moved nor steered")
 	{
 		const FPhysicsTest Test;
@@ -615,6 +659,24 @@ TEST_SUITE("WScene physics")
 		CHECK(Body->GetAngularVelocity() == Falling.AngularVelocity);
 	}
 
+	TEST_CASE("The velocities that a kinematic rigid body says are its body's after each step")
+	{
+		const FPhysicsTest Test;
+		WRigidBodyComponent* const Body =
+			AddRigidBody(*CreateEntityAt(*Test.Scene.Get(), "Lift", FVector(0.0)), EBodyMotion::Kinematic);
+
+		Test.BeginPlay();
+		Test.StepFrames(1);
+		FPhysicsBodyState Rising;
+		Rising.LinearVelocity = FVector3f(0.0f, 2.0f, 0.0f);
+		Rising.AngularVelocity = FVector3f(0.0f, 0.0f, 1.5f);
+		FTestPhysicsRecord::Get().StatesAfterNextStep[1] = Rising;
+		Test.StepFrames(1);
+
+		CHECK(Body->GetLinearVelocity() == Rising.LinearVelocity);
+		CHECK(Body->GetAngularVelocity() == Rising.AngularVelocity);
+	}
+
 	TEST_CASE("What a rigid body is given before a game reaches its body, and what is left is forgotten when it ends")
 	{
 		const FPhysicsTest Test;
@@ -642,6 +704,59 @@ TEST_SUITE("WScene physics")
 		Test.StepFrames(1);
 		CHECK(FindCalls({"SetLinearVelocity", "SetAngularVelocity", "AddImpulse", "AddForce"}).empty());
 		CHECK(FindCalls({"AddBody"}) == FCalls{"AddBody 1"});
+	}
+
+	TEST_CASE(
+		"Impulses and velocities given before an entity is placed reach the body that is made, and a force does not")
+	{
+		const FPhysicsTest Test;
+		WEntity* const Crate =
+			CreateEntityAt(*Test.Scene.Get(), "Crate", FVector(std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0));
+		WRigidBodyComponent* const Body = AddRigidBody(*Crate, EBodyMotion::Dynamic);
+
+		// The entity is not placed for two steps, which make no body: the force lasts the first of them only.
+		Test.BeginPlay();
+		Body->SetLinearVelocity(FVector3f(0.0f, 4.0f, 0.0f));
+		Body->SetAngularVelocity(FVector3f(0.0f, 0.0f, 2.0f));
+		Body->AddImpulse(FVector3f(1.0f, 0.0f, 0.0f));
+		Body->AddForce(FVector3f(0.0f, 9.0f, 0.0f));
+		Test.StepFrames(2);
+		CHECK(FindCalls({"AddBody"}).empty());
+		PutAt(*Crate, FVector(1.0, 2.0, 3.0));
+		Test.StepFrames(1);
+
+		CHECK(FindCalls({"AddBody", "SetLinearVelocity", "SetAngularVelocity", "AddImpulse", "AddForce", "Step"}) ==
+			FCalls{"Step 0.25",
+				"Step 0.25",
+				"AddBody 1",
+				"SetLinearVelocity 1 (0, 4, 0)",
+				"SetAngularVelocity 1 (0, 0, 2)",
+				"AddImpulse 1 (1, 0, 0)",
+				"Step 0.25"});
+		CHECK(GetPhysicsWarnings(Test.Capture) == FCalls{MakeWarning(*Body, UnplacedWords)});
+	}
+
+	TEST_CASE("What a static or a kinematic rigid body is pushed with and given as velocities is dropped at the step")
+	{
+		const FPhysicsTest Test;
+		WRigidBodyComponent* const Wall =
+			AddRigidBody(*CreateEntityAt(*Test.Scene.Get(), "Wall", FVector(0.0)), EBodyMotion::Static);
+		WRigidBodyComponent* const Lift =
+			AddRigidBody(*CreateEntityAt(*Test.Scene.Get(), "Lift", FVector(2.0, 0.0, 0.0)), EBodyMotion::Kinematic);
+
+		Test.BeginPlay();
+		Test.StepFrames(1);
+		for (WRigidBodyComponent* const Body : {Wall, Lift})
+		{
+			Body->AddForce(FVector3f(0.0f, 1.0f, 0.0f));
+			Body->AddImpulse(FVector3f(1.0f, 0.0f, 0.0f));
+			Body->SetLinearVelocity(FVector3f(0.0f, 2.0f, 0.0f));
+			Body->SetAngularVelocity(FVector3f(0.0f, 0.0f, 3.0f));
+		}
+		Test.StepFrames(2);
+
+		CHECK(FindCalls({"AddForce", "AddImpulse", "SetLinearVelocity", "SetAngularVelocity"}) == FCalls{});
+		CHECK(GetPhysicsWarnings(Test.Capture).empty());
 	}
 
 	TEST_CASE("The motion and mass that a script sets in BeginPlay reach the body")
@@ -721,6 +836,80 @@ TEST_SUITE("WScene physics")
 		CHECK(GetPhysicsWarnings(Test.Capture) ==
 			FCalls{MakeWarning(*Body,
 				std::string("its motion, its mass, its colliders and the scale of its entity").append(ChangedWords))});
+	}
+
+	TEST_CASE("A body whose motion is changed during a game goes on with the motion that it was made with")
+	{
+		const FPhysicsTest Test;
+		WEntity* const Crate = CreateEntityAt(*Test.Scene.Get(), "Crate", FVector(0.0));
+		WRigidBodyComponent* const CrateBody = AddRigidBody(*Crate, EBodyMotion::Dynamic);
+		WEntity* const Lift = CreateEntityAt(*Test.Scene.Get(), "Lift", FVector(2.0, 0.0, 0.0));
+		WRigidBodyComponent* const LiftBody = AddRigidBody(*Lift, EBodyMotion::Kinematic);
+
+		// The crate's body, 1, is the physics origin. After the change the dynamic crate is still written where its
+		// body falls to, and is given no target, and the kinematic lift is still given one and not written.
+		Test.BeginPlay();
+		Test.StepFrames(1);
+		CrateBody->Motion = EBodyMotion::Kinematic;
+		LiftBody->Motion = EBodyMotion::Dynamic;
+		FPhysicsBodyState Fallen;
+		Fallen.Location = FVector(0.0, -1.0, 0.0);
+		FPhysicsBodyState Thrown;
+		Thrown.Location = FVector(5.0, 5.0, 5.0);
+		FTestPhysicsRecord::Get().StatesAfterNextStep[1] = Fallen;
+		FTestPhysicsRecord::Get().StatesAfterNextStep[2] = Thrown;
+		Test.StepFrames(1);
+
+		CHECK(FindCalls({"MoveBody", "SetKinematicTarget", "Step"}) ==
+			FCalls{"SetKinematicTarget 2 (2, 0, 0) (1, 0, 0, 0)",
+				"Step 0.25",
+				"SetKinematicTarget 2 (2, 0, 0) (1, 0, 0, 0)",
+				"Step 0.25"});
+		CHECK(Crate->GetWorldLocation() == FVector(0.0, -1.0, 0.0));
+		CHECK(Lift->GetWorldLocation() == FVector(2.0, 0.0, 0.0));
+		CHECK(GetPhysicsWarnings(Test.Capture) ==
+			FCalls{MakeWarning(*CrateBody, std::string("its motion").append(ChangedWords)),
+				MakeWarning(*LiftBody, std::string("its motion").append(ChangedWords))});
+	}
+
+	TEST_CASE("A change to a mesh collider's mesh, to the geometry of its mesh or to its own values is warned once")
+	{
+		const FPhysicsTest Test;
+		std::vector<WMeshColliderComponent*> Colliders;
+		for (const std::string_view Name : {"Swapped", "Rebuilt", "Slippery"})
+		{
+			WEntity* const Floor = CreateEntityAt(
+				*Test.Scene.Get(), std::string(Name), FVector(5.0 * static_cast<double>(Colliders.size()), 0.0, 0.0));
+			AddRigidBody(*Floor, EBodyMotion::Static);
+			WMeshColliderComponent* const Collider = AddCollider<WMeshColliderComponent>(*Floor);
+			Collider->Mesh = MakeTriangleMesh();
+			Colliders.push_back(Collider);
+		}
+
+		Test.BeginPlay();
+		Test.StepFrames(1);
+		Colliders[0]->Mesh = MakeTriangleMesh();
+		WStaticMesh* const Rebuilt = Colliders[1]->Mesh.Get();
+		const std::vector<FStaticMeshVertex> Vertices = Rebuilt->GetVertices();
+		const std::vector<uint32> Indices = Rebuilt->GetIndices();
+		std::string Error;
+		REQUIRE_MESSAGE(Rebuilt->SetGeometry(Vertices, Indices, Error), Error);
+		Colliders[2]->Friction = 0.9f;
+		Test.StepFrames(1);
+		// Changed again, each is not warned about again.
+		Colliders[0]->Mesh = MakeTriangleMesh();
+		REQUIRE_MESSAGE(Rebuilt->SetGeometry(Vertices, Indices, Error), Error);
+		Colliders[2]->Friction = 0.1f;
+		Test.StepFrames(1);
+
+		std::vector<std::string> Expected;
+		for (const WMeshColliderComponent* const Collider : Colliders)
+		{
+			const WRigidBodyComponent* const RigidBody = Collider->GetOwner()->FindComponent<WRigidBodyComponent>();
+			REQUIRE(RigidBody != nullptr);
+			Expected.push_back(MakeWarning(*RigidBody, std::string("its colliders").append(ChangedWords)));
+		}
+		CHECK(GetPhysicsWarnings(Test.Capture) == Expected);
 	}
 
 	TEST_CASE("A rigid body attached during a game gets a body in the next step, and loses it when it is removed")
@@ -835,6 +1024,26 @@ TEST_SUITE("WScene physics")
 				"the collider is left out: a mesh has no inside, and shapes only a body that is static or kinematic")});
 	}
 
+	TEST_CASE("A mesh collider gives a kinematic body its triangles, as it gives a static one")
+	{
+		const FPhysicsTest Test;
+		WEntity* const Lift = CreateEntityAt(*Test.Scene.Get(), "Lift", FVector(0.0));
+		AddRigidBody(*Lift, EBodyMotion::Kinematic);
+		AddCollider<WMeshColliderComponent>(*Lift)->Mesh = MakeTriangleMesh();
+
+		Test.BeginPlay();
+		Test.StepFrames(1);
+
+		const FPhysicsBodyDescription& LiftBody = GetMadeBody(1);
+		REQUIRE(LiftBody.Shapes.size() == 1);
+		CHECK(LiftBody.Shapes[0].Kind == EPhysicsShapeKind::Mesh);
+		CHECK(LiftBody.Shapes[0].Vertices ==
+			std::vector<FVector3f>{
+				FVector3f(1.0f, 0.0f, 0.0f), FVector3f(0.0f, 2.0f, 0.0f), FVector3f(0.0f, 0.0f, 3.0f)});
+		CHECK(LiftBody.Shapes[0].Indices == std::vector<uint32>{0, 1, 2});
+		CHECK(GetPhysicsWarnings(Test.Capture).empty());
+	}
+
 	TEST_CASE("Colliders are sized by the world scale of their entity without its sign, and stay round")
 	{
 		const FPhysicsTest Test;
@@ -888,6 +1097,28 @@ TEST_SUITE("WScene physics")
 				MakeWarning(*Flat, "the collider is left out: " + Problem),
 				MakeWarning(*LeadBody,
 					"its mass is inf kilograms, and has to be finite and above zero: the body weighs a kilogram")});
+	}
+
+	TEST_CASE("A mass below zero or that is not a number is a kilogram, as zero and infinity are")
+	{
+		const FPhysicsTest Test;
+		WRigidBodyComponent* const Negative =
+			AddRigidBody(*CreateEntityAt(*Test.Scene.Get(), "Negative", FVector(0.0)), EBodyMotion::Dynamic);
+		Negative->Mass = -1.0f;
+		WRigidBodyComponent* const NotANumber = AddRigidBody(
+			*CreateEntityAt(*Test.Scene.Get(), "NotANumber", FVector(2.0, 0.0, 0.0)), EBodyMotion::Dynamic);
+		NotANumber->Mass = std::numeric_limits<float>::quiet_NaN();
+
+		Test.BeginPlay();
+		Test.StepFrames(1);
+
+		CHECK(GetMadeBody(1).MassProperties == FPhysicsMassProperties::Compute(1.0f, {}));
+		CHECK(GetMadeBody(2).MassProperties == FPhysicsMassProperties::Compute(1.0f, {}));
+		CHECK(GetPhysicsWarnings(Test.Capture) ==
+			FCalls{MakeWarning(*Negative,
+					   "its mass is -1 kilograms, and has to be finite and above zero: the body weighs a kilogram"),
+				MakeWarning(*NotANumber,
+					"its mass is nan kilograms, and has to be finite and above zero: the body weighs a kilogram")});
 	}
 
 	TEST_CASE("An entity that is not at a finite place gets no body until it is, and is warned about once")
