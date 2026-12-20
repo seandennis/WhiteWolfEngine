@@ -559,7 +559,8 @@ TEST_SUITE("WAudioSourceComponent")
 		AddTestSource(*Scene, MakeSteadyTestSound(100));
 		Scene->BeginPlay(TestAudioFrameSeconds, Test.MakeServices());
 		Scene->StepFrame();
-		REQUIRE(Test.Engine->GetSoundCount() == 1);
+		// A check, not a requirement: a failure must not leave the scene in the root set.
+		CHECK(Test.Engine->GetSoundCount() == 1);
 		const TWeakObjectPtr<WScene> Played = Scene;
 		Scene->RemoveFromRoot();
 		CollectGarbage();
@@ -599,7 +600,8 @@ TEST_SUITE("WAudioSourceComponent")
 		AddTestSource(*Scene, MakeSteadyTestSound(48000));
 		Scene->BeginPlay(TestAudioFrameSeconds, Test.MakeServices());
 		Scene->StepFrame();
-		REQUIRE(Test.Engine->GetSoundCount() == 1);
+		// A check, not a requirement: a failure must not leave the scene in the root set.
+		CHECK(Test.Engine->GetSoundCount() == 1);
 		const TWeakObjectPtr<WScene> Played = Scene;
 
 		Scene->RemoveFromRoot();
