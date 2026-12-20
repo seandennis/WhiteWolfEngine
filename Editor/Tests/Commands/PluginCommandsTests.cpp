@@ -530,6 +530,45 @@ TEST_SUITE("Plugin commands")
 	}
 
 	TEST_CASE(
+		"Plugin.Disable fails with the reason where a plugin that stays enabled cannot be loaded, and changes nothing")
+	{
+		const FScopedTempDirectory PluginRoot;
+		const std::filesystem::path PluginDirectory = PluginRoot.GetPath() / "Plugins";
+		WriteUnloadablePlugin(PluginDirectory, "Alpha");
+		WriteUnloadablePlugin(PluginDirectory, "Bravo");
+		const FScopedTestPlugins Plugins(PluginDirectory);
+		const FScopedEditorTest EditorTest;
+		const FScopedTempDirectory Directory;
+		FEditor Editor;
+		// The project enables both and neither is active, as neither could be loaded when the project was opened.
+		OpenProject(Editor, Directory.GetPath(), {"Alpha", "Bravo"});
+		REQUIRE(FPluginManager::GetActive().empty());
+		const std::filesystem::path ProjectFile = Editor.GetProject()->GetFile();
+		const std::string Text = ReadFile(ProjectFile);
+		const int64 Revision = Editor.GetContentRevision();
+		FJsonValue Arguments = FJsonValue::MakeObject();
+		Arguments.SetMember("Name", "Alpha");
+
+		const FCommandResult Result = Editor.ExecuteCommand("Plugin.Disable", Arguments);
+
+		CHECK_FALSE(Result.HasSucceeded());
+		// Bravo, which stays enabled, is activated before the file is written. What the system says is the system's:
+		// only the beginning of the sentence is the editor's and the manager's.
+		const std::string Beginning = std::format(
+			"The plugins of the project were not changed: the plugin Bravo cannot be activated: cannot load the "
+			"library '{}': ",
+			FFileHelper::PathToUtf8(
+				PluginRoot.GetPath() / FFileHelper::PathFromUtf8(FPluginManager::GetLibraryFileName("Bravo"))));
+		CHECK(Result.GetError().starts_with(Beginning));
+		CHECK(Result.GetError().size() > Beginning.size() + 1);
+		CHECK(Result.GetError().ends_with("."));
+		CHECK(ReadFile(ProjectFile) == Text);
+		CHECK(Editor.GetProject()->GetPlugins() == std::vector<std::string>{"Alpha", "Bravo"});
+		CHECK(Editor.GetContentRevision() == Revision);
+		CHECK(FPluginManager::GetActive().empty());
+	}
+
+	TEST_CASE(
 		"Enabling and disabling keep what is selected, hidden and unsaved, and the undo and redo, and make no step")
 	{
 		const FScopedTestPlugins Plugins;
@@ -648,7 +687,7 @@ TEST_SUITE("Plugin commands")
 		CHECK(Test.Editor.IsPlaying());
 	}
 
-	TEST_CASE("Plugin.Enable and Plugin.Disable say each name that they refuse")
+	TEST_CASE("Plugin.Enable and Plugin.Disable say each way in which they fail and change nothing")
 	{
 		const FScopedEditorTest EditorTest;
 		const FEditor Editor;
@@ -665,7 +704,8 @@ TEST_SUITE("Plugin commands")
 								   "written.") != std::string::npos);
 		INFO("Plugin.Disable: ", Disable->Summary);
 		CHECK(Disable->Summary.find("Fails, and changes nothing, if the project enables no plugin of that name, "
-									"letter for letter, while another plugin that the project enables depends on "
-									"it, or if the project file cannot be written.") != std::string::npos);
+									"letter for letter, if another plugin that the project enables depends on it, if "
+									"the library of a plugin that stays enabled cannot be loaded or if the project "
+									"file cannot be written.") != std::string::npos);
 	}
 }
