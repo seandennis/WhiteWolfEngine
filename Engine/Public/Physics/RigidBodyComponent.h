@@ -22,8 +22,8 @@
  * set its velocities can be called before the body exists, in BeginPlay or before the game begins: the impulses and
  * velocities that they are given are kept until a step has a body to give them to, also for an entity that is placed
  * only steps later, while a force lasts the next step only, whether or not that step has a body for it. What is left of
- * them is forgotten when the game ends. Outside a game nothing moves the
- * entity: the component is saved, copied and shown like any other, and its velocities are not saved.
+ * them is forgotten when the game ends. Outside a game nothing moves the entity: the component is saved, copied and
+ * shown like any other, and its velocities are not saved.
  */
 WCLASS()
 class ENGINE_API WRigidBodyComponent : public WComponent

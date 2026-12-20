@@ -204,9 +204,9 @@ public:
 	 * body of an entity that is being destroyed and whose rigid body has yet to end play.
 	 *
 	 * A start that is not finite, a direction that is not finite or has no length, and a distance that is not finite
-	 * and above zero are refused with a warning to LogPhysics, and the ray meets nothing. So is, in a game that has
-	 * made a body, a start too far from the physics origin to be measured from it in double precision, as 1e308
-	 * metres is from a body at -1e308.
+	 * and above zero are refused with a warning to LogPhysics, which names the first of them in that order, and the
+	 * ray meets nothing. So is, in a game that has made a body, a start too far from the physics origin to be measured
+	 * from it in double precision, as 1e308 metres is from a body at -1e308.
 	 *
 	 * @param Start Where the ray begins, in the world.
 	 * @param Direction Which way the ray goes, along the world's axes, of any length but zero.

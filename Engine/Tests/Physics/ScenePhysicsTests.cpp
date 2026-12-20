@@ -888,6 +888,8 @@ TEST_SUITE("WScene physics")
 
 		Test.BeginPlay();
 		Test.StepFrames(1);
+		// Another mesh of the same triangles, and the same geometry given again, are changes too: which mesh a collider
+		// has and which version of its geometry is what is compared, never the corners, which making a shape copies.
 		Colliders[0]->Mesh = MakeTriangleMesh();
 		WStaticMesh* const Rebuilt = Colliders[1]->Mesh.Get();
 		const std::vector<FStaticMeshVertex> Vertices = Rebuilt->GetVertices();
