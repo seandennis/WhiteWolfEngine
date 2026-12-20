@@ -372,6 +372,31 @@ TEST_SUITE("FPluginManager")
 		CHECK_FALSE(FPluginManager::IsLoaded("Bravo"));
 	}
 
+	// Run by itself, by the CTest entry EngineTests.RefusesBeforeItLoads, in a process that has loaded no test plugin's
+	// library yet: in a run of all tests, others have loaded them, and a library stays loaded. The case's name is in
+	// Engine/CMakeLists.txt, which runs it.
+	TEST_CASE("A set that lacks a dependency is refused before libraries that the system can load are loaded" *
+		doctest::skip())
+	{
+		const FScopedTestPlugins Plugins;
+		REQUIRE_FALSE(FPluginManager::IsLoaded(BaseName));
+		REQUIRE_FALSE(FPluginManager::IsLoaded(DependentName));
+		std::string Error;
+
+		CHECK_FALSE(FPluginManager::Activate({std::string(DependentName)}, Error));
+
+		CHECK(Error ==
+			"the plugin TestPluginDependent depends on TestPluginBase, which is not among the plugins to activate");
+		CHECK(FPluginManager::GetActive().empty());
+		CHECK_FALSE(FPluginManager::IsLoaded(DependentName));
+		CHECK_FALSE(FPluginManager::IsLoaded(BaseName));
+
+		// The libraries are ones that the system loads: with the dependency among them, both are.
+		ActivatePlugins({std::string(BaseName), std::string(DependentName)});
+		CHECK(FPluginManager::IsLoaded(BaseName));
+		CHECK(FPluginManager::IsLoaded(DependentName));
+	}
+
 	TEST_CASE("Activating the dependent plugin with its dependency activates both, its class deriving from the base's")
 	{
 		const FScopedTestPlugins Plugins;
