@@ -72,6 +72,19 @@ namespace
 	constexpr std::string_view InsideGameWords = "from inside a component's BeginPlay, Tick or EndPlay, or a collision "
 												 "or trigger callback, or OnWorldOriginShifted";
 
+	/**
+	 * Returns the words that begin the warning of a world origin that a scene refuses, made only where one is refused,
+	 * as a script may ask in every frame.
+	 */
+	std::string DescribeRefusedOrigin(std::string_view SceneName, const FWorldSector& NewOrigin)
+	{
+		return std::format("Scene '{}' cannot be measured from the sector [{}, {}, {}]",
+			SceneName,
+			NewOrigin.X,
+			NewOrigin.Y,
+			NewOrigin.Z);
+	}
+
 	/** Returns true if every component of a place is a finite number. */
 	bool IsFinite(const FVector& Vector)
 	{
@@ -258,11 +271,9 @@ FWorldSector WScene::GetWorldOrigin() const
 
 bool WScene::SetWorldOrigin(const FWorldSector& NewOrigin)
 {
-	const std::string Refusal = std::format(
-		"Scene '{}' cannot be measured from the sector [{}, {}, {}]", Name, NewOrigin.X, NewOrigin.Y, NewOrigin.Z);
 	if (!IsValid(this))
 	{
-		WW_LOG(LogScene, Warning, "{}: it has been destroyed", Refusal);
+		WW_LOG(LogScene, Warning, "{}: it has been destroyed", DescribeRefusedOrigin(Name, NewOrigin));
 		return false;
 	}
 	if (bIsTellingOfShift && PlayCallDepth == 0)
@@ -271,7 +282,7 @@ bool WScene::SetWorldOrigin(const FWorldSector& NewOrigin)
 			Warning,
 			"{}: its components are being told that it is measured from another sector, and it is moved again only "
 			"once they have been",
-			Refusal);
+			DescribeRefusedOrigin(Name, NewOrigin));
 		return false;
 	}
 	const std::optional<FVector> Shift = FWorldSector::FindShift(WorldOrigin, NewOrigin);
@@ -280,7 +291,7 @@ bool WScene::SetWorldOrigin(const FWorldSector& NewOrigin)
 		WW_LOG(LogScene,
 			Warning,
 			"{}: it is measured from [{}, {}, {}], and the two are more than {} sectors apart along an axis",
-			Refusal,
+			DescribeRefusedOrigin(Name, NewOrigin),
 			WorldOrigin.X,
 			WorldOrigin.Y,
 			WorldOrigin.Z,
