@@ -32,6 +32,12 @@ void WTestInputReaderComponent::Tick(double DeltaSeconds)
 	Readings.push_back(Read("Tick"));
 }
 
+void WTestInputReaderComponent::EndPlay(EEndPlayReason Reason)
+{
+	Readings.push_back(Read("Ended"));
+	Super::EndPlay(Reason);
+}
+
 void WTestInputReaderComponent::OnWorldOriginShifted(const FVector& Shift)
 {
 	Super::OnWorldOriginShifted(Shift);

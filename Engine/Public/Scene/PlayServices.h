@@ -37,7 +37,9 @@ struct FPlayServices
 	 * others of its category Input), or null for a game without input, in which every key and button is up and nothing
 	 * moves. It must outlive the game. The scene begins a frame of it (FInputState::BeginFrame) at the end of every
 	 * frame that it plays, after everything else in the frame, so that what it is given between two frames is what the
-	 * next frame reads, and what is given during a frame is read from then on in that frame and in the next.
+	 * next frame reads. What is given during a frame is read from then on in that frame only: the end of the frame
+	 * forgets what was pressed, released, moved and scrolled, and of it the next frame reads no more than which keys
+	 * and buttons are still down.
 	 */
 	FInputState* Input = nullptr;
 };

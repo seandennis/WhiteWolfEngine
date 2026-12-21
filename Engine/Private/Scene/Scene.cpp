@@ -644,6 +644,8 @@ void WScene::BeginDestroy()
 	// components are being collected with it, and are not told.
 	PhysicsWorld.reset();
 	AudioWorld.reset();
+	// Whoever owns the input, as a play session, may be gone already, and nothing that is collected with the scene may
+	// read through it.
 	Input = nullptr;
 
 	Super::BeginDestroy();

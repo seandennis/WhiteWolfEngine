@@ -283,9 +283,9 @@ public:
 		FVector3f& OutNormal) const;
 
 	/**
-	 * Returns true while the key is held down in the game's input (FPlayServices::Input, D-132): from the frame after
-	 * the one before which it went down to the frame before which it came up. False outside a game, as it ends, and in
-	 * a game without input.
+	 * Returns true while the key is held down in the game's input (FPlayServices::Input, D-132): a key that goes down
+	 * between two frames is down from the second of them on, and one that comes up between two frames is up from the
+	 * second of them on. False outside a game, as it ends, and in a game without input.
 	 */
 	WFUNCTION(BlueprintPure, Category = "Input")
 	bool IsKeyDown(EKey Key) const;
@@ -335,9 +335,12 @@ public:
 
 protected:
 	void OnDestroyed() override;
+
 	/**
-	 * Destroys the physics scene and lets go of the sounds of a game that was still going on when the scene was
-	 * collected without being destroyed. No component is told: they are being collected with the scene.
+	 * Destroys the physics scene and lets go of the sounds and the input of a game that was still going on when the
+	 * scene was collected without being destroyed. No component is told: they are being collected with the scene. The
+	 * input is let go of so that nothing that is collected with the scene reads through it an input whose owner may be
+	 * gone.
 	 */
 	void BeginDestroy() override;
 

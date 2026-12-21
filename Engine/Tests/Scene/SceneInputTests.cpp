@@ -14,12 +14,13 @@
 #include "Scene/PlaySession.h"
 #include "Scene/Scene.h"
 #include "Scene/TestSceneObjects.h"
+#include "TestSupport/FatalErrorException.h"
 #include "TestSupport/ScopedLogCapture.h"
 
 #include <doctest/doctest.h>
 
 #include <array>
-#include <ostream>
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -187,9 +188,6 @@ TEST_SUITE("WScene input")
 		WTestInputReaderComponent* const Reader = Entity->AddComponent<WTestInputReaderComponent>();
 		REQUIRE(Reader != nullptr);
 
-		// Outside a game, also with a key held in an input that the scene was never given.
-		FInputState Unrelated;
-		Unrelated.HandleKeyEvent(EKey::Space, EInputEvent::Pressed);
 		FTestInputReading Outside = MakeNothing(0);
 		Outside.When = "Outside";
 		CHECK(Reader->Read("Outside") == Outside);
@@ -230,6 +228,113 @@ TEST_SUITE("WScene input")
 		CHECK(MovementX == 0.0);
 		CHECK(MovementY == 0.0);
 		CHECK(Scene->GetScroll() == 0.0);
+	}
+
+	TEST_CASE("A game that ends reads nothing down, pressed, released or moved as its components end play")
+	{
+		const FScopedSceneTest SceneTest;
+		WScene* Scene = nullptr;
+		WTestInputReaderComponent* const Reader = MakeReadingScene(Scene);
+		FPlaySession Session(*Scene);
+
+		Session.GetInput().HandleKeyEvent(EKey::Space, EInputEvent::Pressed);
+		Session.GetInput().HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Pressed);
+		Session.Step(1);
+		FTestInputReading Held = MakeKeyHeld(1);
+		Held.bWasKeyPressed = true;
+		Held.bIsButtonDown = true;
+		Held.bWasButtonPressed = true;
+		REQUIRE(Reader->Readings.size() == 1);
+		CHECK(Reader->Readings[0] == Held);
+
+		// Given while the key and the button are still held, so that the input has all of it as the game ends.
+		Session.GetInput().HandleKeyEvent(EKey::Space, EInputEvent::Released);
+		Session.GetInput().HandleMouseMovement(FVector2D(3.0, 3.0));
+		Session.GetInput().HandleScroll(FVector2D(0.0, 1.0));
+		Session.GetInput().HandleKeyEvent(EKey::Space, EInputEvent::Pressed);
+		Scene->EndPlay();
+
+		FTestInputReading Ended = MakeNothing(1);
+		Ended.When = "Ended";
+		REQUIRE(Reader->Readings.size() == 2);
+		CHECK(Reader->Readings[1] == Ended);
+		CHECK(Session.GetInput().IsKeyDown(EKey::Space));
+		CHECK(Session.GetInput().IsMouseButtonDown(EMouseButton::Left));
+	}
+
+	TEST_CASE(
+		"What a tick feeds the input is read from then on in its frame, and of it the next frame reads what is down")
+	{
+		const FScopedSceneTest SceneTest;
+		WScene* Scene = nullptr;
+		WTestInputReaderComponent* const Before = MakeReadingScene(Scene);
+		WEntity* const Feeder = Scene->CreateEntity("Feeder");
+		REQUIRE(Feeder != nullptr);
+		REQUIRE(Feeder->AddComponent<WTestPlayComponent>() != nullptr);
+		WEntity* const Later = Scene->CreateEntity("Later");
+		REQUIRE(Later != nullptr);
+		WTestInputReaderComponent* const After = Later->AddComponent<WTestInputReaderComponent>();
+		REQUIRE(After != nullptr);
+		FPlaySession Session(*Scene);
+		FTestComponentStats::Get().OnTick = [&Session](WTestComponent& Component)
+		{
+			if (Component.GetScene()->GetPlayedFrameCount() == 1)
+			{
+				Session.GetInput().HandleKeyEvent(EKey::Space, EInputEvent::Pressed);
+				Session.GetInput().HandleMouseMovement(FVector2D(5.0, -2.0));
+				Session.GetInput().HandleScroll(FVector2D(0.0, 1.0));
+			}
+		};
+
+		Session.Step(2);
+
+		FTestInputReading Fed = MakeKeyHeld(1);
+		Fed.bWasKeyPressed = true;
+		Fed.MovementX = 5.0;
+		Fed.MovementY = -2.0;
+		Fed.Scroll = 1.0;
+		REQUIRE(Before->Readings.size() == 2);
+		REQUIRE(After->Readings.size() == 2);
+		// The first reader ticked before the feeding, and the second after it, in the same frame.
+		CHECK(Before->Readings[0] == MakeNothing(1));
+		CHECK(After->Readings[0] == Fed);
+		CHECK(Before->Readings[1] == MakeKeyHeld(2));
+		CHECK(After->Readings[1] == MakeKeyHeld(2));
+	}
+
+	TEST_CASE("A scene given an input without a session reads a key pressed before its game, and begins frames of it")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		WEntity* const Entity = Scene->CreateEntity("Player");
+		REQUIRE(Entity != nullptr);
+		WTestInputReaderComponent* const Reader = Entity->AddComponent<WTestInputReaderComponent>();
+		REQUIRE(Reader != nullptr);
+		FInputState Input;
+		Input.HandleKeyEvent(EKey::Space, EInputEvent::Pressed);
+		FPlayServices Services;
+		Services.Input = &Input;
+
+		Scene->BeginPlay(WScene::DefaultFrameSeconds, Services);
+		Scene->StepFrame();
+		FTestInputReading Pressed = MakeKeyHeld(1);
+		Pressed.bWasKeyPressed = true;
+		REQUIRE(Reader->Readings.size() == 1);
+		CHECK(Reader->Readings[0] == Pressed);
+		// The scene began a frame of the caller's input as the first frame ended.
+		CHECK_FALSE(Input.WasKeyPressed(EKey::Space));
+		CHECK(Input.IsKeyDown(EKey::Space));
+
+		Scene->StepFrame();
+		REQUIRE(Reader->Readings.size() == 2);
+		CHECK(Reader->Readings[1] == MakeKeyHeld(2));
+
+		Scene->EndPlay();
+		CHECK(Input.IsKeyDown(EKey::Space));
+		CHECK_FALSE(Scene->IsKeyDown(EKey::Space));
+		FTestInputReading Outside = MakeNothing(2);
+		Outside.When = "Outside";
+		CHECK(Reader->Read("Outside") == Outside);
 	}
 
 	TEST_CASE("A play session given an input is a mistake in the code, and a fatal error, and no game begins")

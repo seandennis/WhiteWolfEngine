@@ -31,7 +31,7 @@ public:
 /** What a WTestInputReaderComponent read of the input of its game at one time. */
 struct FTestInputReading
 {
-	/** "Tick", or "Shifted" for what it read in OnWorldOriginShifted. */
+	/** "Tick", "Ended" for what it read in EndPlay, or "Shifted" for what it read in OnWorldOriginShifted. */
 	std::string When;
 
 	/** The frame of the game that it was read in (WScene::GetPlayedFrameCount). */
@@ -52,8 +52,8 @@ struct FTestInputReading
 
 /**
  * A component that ticks and writes down what its scene says of the input of the game in each frame (WScene::IsKeyDown
- * and the others of its category Input), for its key and its button, and what it says when the component is told that
- * the scene is measured from another sector.
+ * and the others of its category Input), for its key and its button, and what it says when the component ends play and
+ * when it is told that the scene is measured from another sector.
  */
 WCLASS()
 class WTestInputReaderComponent : public WComponent
@@ -79,5 +79,6 @@ public:
 
 protected:
 	void Tick(double DeltaSeconds) override;
+	void EndPlay(EEndPlayReason Reason) override;
 	void OnWorldOriginShifted(const FVector& Shift) override;
 };
