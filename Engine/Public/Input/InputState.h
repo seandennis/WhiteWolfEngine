@@ -59,6 +59,14 @@ public:
 	ENGINE_API void HandleMouseMove(const FVector2D& Position);
 
 	/**
+	 * Records that the mouse moved by so many pixels, right and down, whether or not it is known where the mouse is:
+	 * the movement is added to the frame's (GetMouseDelta), and neither the position nor HasMousePosition changes. For
+	 * whoever gives movements and no places, as a game is given them: HandleMouseMove takes the first place after the
+	 * state is made, after HandleMouseLeave or after ReleaseAll for no movement.
+	 */
+	ENGINE_API void HandleMouseMovement(const FVector2D& Movement);
+
+	/**
 	 * Records that the mouse has left the window: where it is, is no longer known, and the position that comes
 	 * when it returns is not a movement.
 	 */

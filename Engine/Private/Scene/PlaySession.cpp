@@ -1,6 +1,7 @@
 #include "Scene/PlaySession.h"
 
 #include "Audio/AudioEngine.h"
+#include "Scene/PlayServices.h"
 
 #include <cmath>
 
@@ -8,9 +9,15 @@ FPlaySession::FPlaySession(WScene& InScene, double FrameSeconds, const FPlayServ
 	: Scene(&InScene)
 	, Audio(Services.Audio)
 {
+	// Whoever plays through a session feeds the session's input, which the game is given in place of one of its own.
+	WW_CHECKF(Services.Input == nullptr,
+		"A play session cannot be given an input: its game reads the session's own, which GetInput returns to be fed");
+	FPlayServices GameServices = Services;
+	GameServices.Input = &Input;
+
 	// The scene checks what it is asked to play. It is rooted only once its game has begun, so that a game that cannot
 	// begin leaves nothing in the root set.
-	InScene.BeginPlay(FrameSeconds, Services);
+	InScene.BeginPlay(FrameSeconds, GameServices);
 	InScene.AddToRoot();
 }
 

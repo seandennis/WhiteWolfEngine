@@ -1,6 +1,7 @@
 #include "Scene/Scene.h"
 
 #include "Audio/AudioWorld.h"
+#include "Input/InputState.h"
 #include "Math/Transform.h"
 #include "Math/WorldSector.h"
 #include "Object/Class.h"
@@ -412,6 +413,7 @@ void WScene::BeginPlay(double FrameSeconds, const FPlayServices& Services)
 	}
 	PhysicsWorld = std::make_unique<FPhysicsWorld>(std::move(PhysicsScene));
 	AudioWorld = std::move(NewAudioWorld);
+	Input = Services.Input;
 
 	bIsPlaying = true;
 	PlayFrameSeconds = FrameSeconds;
@@ -487,6 +489,13 @@ void WScene::StepFrame()
 			MoveWorldOrigin(NewOrigin, *Shift);
 		}
 	}
+
+	// Last, so that everything in the frame, also what was told of the moved origin, read the input that the frame was
+	// given, and what is given before the next frame is what that frame reads.
+	if (Input != nullptr)
+	{
+		Input->BeginFrame();
+	}
 }
 
 void WScene::EndPlay()
@@ -516,6 +525,8 @@ void WScene::EndPlay()
 	PhysicsWorld.reset();
 	PhysicsBackend = nullptr;
 	AudioWorld.reset();
+	// Whoever gave the input may let it go once the game has ended, as a play session does.
+	Input = nullptr;
 
 	// A request of the last frames' play calls, or of the components as they ended, has no frame left to end.
 	KeptWorldOrigin.reset();
@@ -633,6 +644,7 @@ void WScene::BeginDestroy()
 	// components are being collected with it, and are not told.
 	PhysicsWorld.reset();
 	AudioWorld.reset();
+	Input = nullptr;
 
 	Super::BeginDestroy();
 }
@@ -643,6 +655,62 @@ void WScene::RemovePhysicsBody(const WRigidBodyComponent& RigidBody)
 	{
 		PhysicsWorld->RemoveBody(RigidBody);
 	}
+}
+
+bool WScene::IsKeyDown(EKey Key) const
+{
+	const FInputState* const PlayInput = GetPlayInput();
+	return PlayInput != nullptr && PlayInput->IsKeyDown(Key);
+}
+
+bool WScene::WasKeyPressed(EKey Key) const
+{
+	const FInputState* const PlayInput = GetPlayInput();
+	return PlayInput != nullptr && PlayInput->WasKeyPressed(Key);
+}
+
+bool WScene::WasKeyReleased(EKey Key) const
+{
+	const FInputState* const PlayInput = GetPlayInput();
+	return PlayInput != nullptr && PlayInput->WasKeyReleased(Key);
+}
+
+bool WScene::IsMouseButtonDown(EMouseButton Button) const
+{
+	const FInputState* const PlayInput = GetPlayInput();
+	return PlayInput != nullptr && PlayInput->IsMouseButtonDown(Button);
+}
+
+bool WScene::WasMouseButtonPressed(EMouseButton Button) const
+{
+	const FInputState* const PlayInput = GetPlayInput();
+	return PlayInput != nullptr && PlayInput->WasMouseButtonPressed(Button);
+}
+
+bool WScene::WasMouseButtonReleased(EMouseButton Button) const
+{
+	const FInputState* const PlayInput = GetPlayInput();
+	return PlayInput != nullptr && PlayInput->WasMouseButtonReleased(Button);
+}
+
+void WScene::GetMouseMovement(double& OutX, double& OutY) const
+{
+	const FInputState* const PlayInput = GetPlayInput();
+	const FVector2D Movement = PlayInput != nullptr ? PlayInput->GetMouseDelta() : FVector2D(0.0);
+	OutX = Movement.x;
+	OutY = Movement.y;
+}
+
+double WScene::GetScroll() const
+{
+	const FInputState* const PlayInput = GetPlayInput();
+	return PlayInput != nullptr ? PlayInput->GetScrollDelta().y : 0.0;
+}
+
+const FInputState* WScene::GetPlayInput() const
+{
+	// Asked first, so that a scene whose game has ended reads nothing of an input that may be gone.
+	return bIsPlaying ? Input : nullptr;
 }
 
 FAudioWorld* WScene::GetAudioWorld() const

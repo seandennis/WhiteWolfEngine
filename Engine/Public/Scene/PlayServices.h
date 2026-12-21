@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 class FAudioEngine;
+class FInputState;
 class WClass;
 
 /**
@@ -10,7 +11,8 @@ class WClass;
  * It is a structure, so that what else a game comes to be given joins it without a change to either.
  *
  * The editor gives the game that it plays the physics backend of the active plugins (FPhysicsBackends::FindActive) and
- * its audio engine (D-129), and a test gives a game a backend and an engine of its own.
+ * its audio engine (D-129), and a test gives a game a backend and an engine of its own. A game played in an
+ * FPlaySession is given the session's own input (FPlaySession::GetInput, D-132).
  */
 struct FPlayServices
 {
@@ -29,4 +31,13 @@ struct FPlayServices
 	 * does not take the engine.
 	 */
 	FAudioEngine* Audio = nullptr;
+
+	/**
+	 * The keys, the mouse buttons, the mouse's movement and the wheel that the game reads (WScene::IsKeyDown and the
+	 * others of its category Input), or null for a game without input, in which every key and button is up and nothing
+	 * moves. It must outlive the game. The scene begins a frame of it (FInputState::BeginFrame) at the end of every
+	 * frame that it plays, after everything else in the frame, so that what it is given between two frames is what the
+	 * next frame reads, and what is given during a frame is read from then on in that frame and in the next.
+	 */
+	FInputState* Input = nullptr;
 };

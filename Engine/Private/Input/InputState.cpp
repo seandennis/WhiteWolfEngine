@@ -95,6 +95,11 @@ void FInputState::HandleMouseMove(const FVector2D& Position)
 	bHasMousePosition = true;
 }
 
+void FInputState::HandleMouseMovement(const FVector2D& Movement)
+{
+	MouseDelta += Movement;
+}
+
 void FInputState::HandleMouseLeave()
 {
 	bHasMousePosition = false;

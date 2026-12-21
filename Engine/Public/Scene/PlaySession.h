@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Input/InputState.h"
 #include "Object/WeakObjectPtr.h"
 #include "Scene/PlayServices.h"
 #include "Scene/Scene.h"
@@ -19,6 +20,10 @@ class FAudioEngine;
  * was given (FPlayServices::Audio), unless the frames of the game advance it: a device does not play on, and an engine
  * that the frames advance mixes the frames that Step plays meanwhile, so that what is heard keeps step with them.
  *
+ * The game reads the input that the session owns (GetInput, D-132): whoever plays it feeds that, with the Handle
+ * functions of FInputState, and what is fed between two frames is what the next frame reads. Of frames that are played
+ * together, as Advance plays several, only the first reads a press that came before them.
+ *
  * Create and destroy a session on the main thread, and never from inside a component's BeginPlay, Tick or EndPlay, or
  * a collision or trigger callback.
  */
@@ -31,12 +36,13 @@ public:
 	 * A fatal error if the scene has been destroyed or plays already, if FrameSeconds is not a number of seconds above
 	 * zero, if the physics backend of the services is not a class of physics backend, is abstract or makes no physics
 	 * scene, or if their audio engine is one that game frames advance and another game plays with it, unless the frames
-	 * of this game are longer than a second, so that it is not heard and does not take the engine.
+	 * of this game are longer than a second, so that it is not heard and does not take the engine. A fatal error too if
+	 * the services have an input: the game is given the session's own (GetInput), which is what whoever plays feeds.
 	 *
 	 * @param InScene The scene to play, which becomes the game's.
 	 * @param FrameSeconds The game time that a frame stands for.
 	 * @param Services What the game is given from outside the scene, as its physics backend and its audio engine
-	 * (WScene::BeginPlay). The audio engine must outlive the session.
+	 * (WScene::BeginPlay), without an input. The audio engine must outlive the session.
 	 */
 	ENGINE_API explicit FPlaySession(
 		WScene& InScene, double FrameSeconds = WScene::DefaultFrameSeconds, const FPlayServices& Services = {});
@@ -52,6 +58,15 @@ public:
 
 	/** Returns the scene of the game. A fatal error if something other than the session has destroyed it. */
 	ENGINE_API WScene& GetScene() const;
+
+	/**
+	 * Returns the input that the game reads (FPlayServices::Input), which lives as long as the session. Feed it with
+	 * its Handle functions; the game begins a frame of it at the end of every frame that it plays.
+	 */
+	FInputState& GetInput()
+	{
+		return Input;
+	}
 
 	/** Returns true while the game is paused. */
 	bool IsPaused() const
@@ -103,6 +118,9 @@ private:
 	TWeakObjectPtr<WScene> Scene;
 
 	bool bIsPaused = false;
+
+	/** The input that the game reads, which outlives the game: the destructor ends the game before members go. */
+	FInputState Input;
 
 	/** The audio engine of the game, or null for a game without one. */
 	FAudioEngine* Audio = nullptr;

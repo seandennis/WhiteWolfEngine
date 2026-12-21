@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 
+#include "Input/Key.h"
+#include "Input/MouseButton.h"
 #include "Math/Vector.h"
 #include "Math/WorldSector.h"
 #include "Object/ObjectGlobals.h"
@@ -21,6 +23,7 @@
 #include <vector>
 
 class FAudioWorld;
+class FInputState;
 class FPhysicsWorld;
 class WPhysicsBackend;
 class WRigidBodyComponent;
@@ -202,9 +205,11 @@ public:
 	 * attached them has set them up; then every component whose class ticks (WComponent::bCanEverTick) ticks; then
 	 * the physics of the game steps through the frame, and writes where its dynamic rigid bodies are to their
 	 * entities, so that what ticks in the next frame finds them there (D-122), and the components of the entities whose
-	 * bodies began or stopped touching in the step are told (D-123); and last the sounds of the game play through the
-	 * frame (D-129). A component attached during the frame begins at the start of the next one. A component destroyed
-	 * during the frame ends play at once and does not tick.
+	 * bodies began or stopped touching in the step are told (D-123); then the sounds of the game play through the frame
+	 * (D-129); then the scene is measured from the world origin that a play call of the frame asked for (D-130); and
+	 * last the input of the game begins a frame (FPlayServices::Input, D-132), so that everything in the frame, also
+	 * what is told of the moved origin, reads the input that the frame was given. A component attached during the frame
+	 * begins at the start of the next one. A component destroyed during the frame ends play at once and does not tick.
 	 *
 	 * A fatal error if the scene does not play, or if it is called from inside a component's BeginPlay, Tick or
 	 * EndPlay, a collision or trigger callback, or OnWorldOriginShifted in a game.
@@ -217,8 +222,9 @@ public:
 	 * which they began, unless the game attached components or moved entities. A component that was attached since
 	 * the last frame has not begun, and is not told. Then the physics scene of the game is destroyed, which ends no
 	 * collision and leaves no trigger: the components have ended play, and their sounds with it. The frame count is
-	 * kept until the scene begins play again, which it can. Destroying a scene that plays ends its game first. Does
-	 * nothing if the scene does not play.
+	 * kept until the scene begins play again, which it can. Destroying a scene that plays ends its game first. The
+	 * scene lets go of the input of the game with its physics and its sound, so that it reads nothing of it afterwards.
+	 * Does nothing if the scene does not play.
 	 *
 	 * A fatal error if it is called from inside a component's BeginPlay, Tick or EndPlay, or a collision or trigger
 	 * callback.
@@ -276,9 +282,59 @@ public:
 		FVector& OutPoint,
 		FVector3f& OutNormal) const;
 
+	/**
+	 * Returns true while the key is held down in the game's input (FPlayServices::Input, D-132): from the frame after
+	 * the one before which it went down to the frame before which it came up. False outside a game, as it ends, and in
+	 * a game without input.
+	 */
+	WFUNCTION(BlueprintPure, Category = "Input")
+	bool IsKeyDown(EKey Key) const;
+
+	/**
+	 * Returns true in the frame that the key went down before, or during, even if it came up again since. False outside
+	 * a game, as it ends, and in a game without input.
+	 */
+	WFUNCTION(BlueprintPure, Category = "Input")
+	bool WasKeyPressed(EKey Key) const;
+
+	/**
+	 * Returns true in the frame that the key came up before, or during. False outside a game, as it ends, and in a
+	 * game without input.
+	 */
+	WFUNCTION(BlueprintPure, Category = "Input")
+	bool WasKeyReleased(EKey Key) const;
+
+	/** Returns true while the mouse button is held down in the game's input, as IsKeyDown does for a key. */
+	WFUNCTION(BlueprintPure, Category = "Input")
+	bool IsMouseButtonDown(EMouseButton Button) const;
+
+	/** Returns true in the frame that the mouse button went down before, or during, as WasKeyPressed does. */
+	WFUNCTION(BlueprintPure, Category = "Input")
+	bool WasMouseButtonPressed(EMouseButton Button) const;
+
+	/** Returns true in the frame that the mouse button came up before, or during, as WasKeyReleased does. */
+	WFUNCTION(BlueprintPure, Category = "Input")
+	bool WasMouseButtonReleased(EMouseButton Button) const;
+
+	/**
+	 * Gives how far the mouse moved since the frame before, in pixels: what the game's input was given for this frame.
+	 * Zero outside a game, as it ends, and in a game without input.
+	 *
+	 * @param OutX Receives the movement to the right.
+	 * @param OutY Receives the movement down.
+	 */
+	WFUNCTION(BlueprintPure, Category = "Input")
+	void GetMouseMovement(double& OutX, double& OutY) const;
+
+	/**
+	 * Returns how far the vertical wheel of the mouse turned since the frame before, in notches, away from the player
+	 * above zero. Zero outside a game, as it ends, and in a game without input.
+	 */
+	WFUNCTION(BlueprintPure, Category = "Input")
+	double GetScroll() const;
+
 protected:
 	void OnDestroyed() override;
-
 	/**
 	 * Destroys the physics scene and lets go of the sounds of a game that was still going on when the scene was
 	 * collected without being destroyed. No component is told: they are being collected with the scene.
@@ -294,6 +350,9 @@ private:
 
 	/** Takes the body of a rigid body out of the physics of the game, if the game has physics and the body exists. */
 	void RemovePhysicsBody(const WRigidBodyComponent& RigidBody);
+
+	/** Returns the input of the game while it plays, or null outside a game, as it ends, and in a game without one. */
+	const FInputState* GetPlayInput() const;
 
 	/** Returns the audio of the game, from BeginPlay until EndPlay has ended the play of every component, or null. */
 	FAudioWorld* GetAudioWorld() const;
@@ -408,4 +467,7 @@ private:
 
 	/** The sound of the game, from BeginPlay until EndPlay. */
 	std::unique_ptr<FAudioWorld> AudioWorld;
+
+	/** The input of the game (FPlayServices::Input), from BeginPlay until EndPlay, or null without one. */
+	FInputState* Input = nullptr;
 };

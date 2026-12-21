@@ -496,4 +496,51 @@ TEST_SUITE("FInputState")
 		CHECK(Input.GetMousePosition() == FVector2D(30.0, 40.0));
 		CHECK_FALSE(Input.WasMouseButtonPressed(EMouseButton::Left));
 	}
+
+	TEST_CASE("A movement of the mouse is added to the frame's whether or not it is known where the mouse is")
+	{
+		FInputState Input;
+		REQUIRE_FALSE(Input.HasMousePosition());
+
+		// No place is known: a movement given as a place would be the first place, and no movement.
+		Input.HandleMouseMovement(FVector2D(3.0, -2.0));
+		CHECK(Input.GetMouseDelta() == FVector2D(3.0, -2.0));
+		CHECK_FALSE(Input.HasMousePosition());
+		CHECK(Input.GetMousePosition() == FVector2D(0.0));
+
+		// Two add up, and with what places move it.
+		Input.HandleMouseMovement(FVector2D(0.5, 4.0));
+		CHECK(Input.GetMouseDelta() == FVector2D(3.5, 2.0));
+		Input.HandleMouseMove(FVector2D(100.0, 50.0));
+		Input.HandleMouseMove(FVector2D(110.0, 40.0));
+		CHECK(Input.GetMouseDelta() == FVector2D(13.5, -8.0));
+		Input.HandleMouseMovement(FVector2D(1.0, 1.0));
+		CHECK(Input.GetMouseDelta() == FVector2D(14.5, -7.0));
+		// The place is where the mouse was put, and is still known.
+		CHECK(Input.HasMousePosition());
+		CHECK(Input.GetMousePosition() == FVector2D(110.0, 40.0));
+
+		// A new frame forgets the movement, and keeps the place.
+		Input.BeginFrame();
+		CHECK(Input.GetMouseDelta() == FVector2D(0.0));
+		CHECK(Input.HasMousePosition());
+		CHECK(Input.GetMousePosition() == FVector2D(110.0, 40.0));
+	}
+
+	TEST_CASE("A movement of the mouse after everything was let go of is a movement, and no place")
+	{
+		FInputState Input;
+		Input.HandleMouseMove(FVector2D(20.0, 30.0));
+		Input.ReleaseAll();
+		REQUIRE_FALSE(Input.HasMousePosition());
+
+		Input.HandleMouseMovement(FVector2D(-6.0, 2.5));
+		CHECK(Input.GetMouseDelta() == FVector2D(-6.0, 2.5));
+		CHECK_FALSE(Input.HasMousePosition());
+		CHECK(Input.GetMousePosition() == FVector2D(20.0, 30.0));
+
+		Input.BeginFrame();
+		CHECK(Input.GetMouseDelta() == FVector2D(0.0));
+		CHECK_FALSE(Input.HasMousePosition());
+	}
 }
