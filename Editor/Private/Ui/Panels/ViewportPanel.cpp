@@ -129,8 +129,9 @@ bool FViewportPanel::Draw(FUiFrame& Frame, FRenderDevice& Device, std::string& O
 			// letting go of it does not hand the keyboard to the row of tabs, as Alt by itself does elsewhere.
 			ImGui::SetItemKeyOwner(ImGuiMod_Alt);
 
-			// Over the toolbar, a window of its own, the mouse is not over the picture; while a button is held on the
-			// picture, which then holds the mouse, it is wherever the mouse is.
+			// Whether the mouse is over the picture now, which over the toolbar, a window of its own, it is not. A
+			// button that the picture holds does not change that: the mouse that leaves the picture with it held is
+			// over it no longer, and what the game is given then follows the buttons that it has (GameButtons).
 			const bool bIsOverPicture = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
 
 			// What a tile of the Content Browser that is let go of on the picture puts down is selected at once, so
@@ -212,9 +213,13 @@ void FViewportPanel::StopFeedingGame(FEditor& Editor)
 
 bool FViewportPanel::ShouldFeedGame(const FUiFrame& Frame) const
 {
+	// The window that has lost the focus has no keyboard to give, whatever Dear ImGui still says, which keeps it where
+	// it was. And a list that the toolbar opens has the keyboard while it is open: the library counts such a popup with
+	// the window that opened it unless it is asked not to, and the arrow keys and Enter would then be the list's and
+	// the game's at once.
 	const FEditor& Editor = Frame.Editor;
-	return Editor.GetPlayState() == EPlayState::Playing && Editor.IsGameCameraShown() &&
-		ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
+	return Editor.GetPlayState() == EPlayState::Playing && Editor.IsGameCameraShown() && Frame.WindowInput.HasFocus() &&
+		ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows | ImGuiFocusedFlags_NoPopupHierarchy);
 }
 
 void FViewportPanel::FeedGame(const FUiFrame& Frame, bool bIsOverPicture)

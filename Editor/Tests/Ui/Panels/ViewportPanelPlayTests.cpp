@@ -652,6 +652,70 @@ TEST_SUITE("FViewportPanel giving a game its keys and mouse")
 		}
 	}
 
+	TEST_CASE("The game is let go of while a list of the viewport's toolbar is open, and fed again once it has closed")
+	{
+		FEditorUiTest Test;
+		HoldDownA(Test);
+		Test.Click("Viewport/Toolbar/ViewMode");
+		REQUIRE(Test.HasItem("Viewport/Toolbar/ViewMode/Lit"));
+		CHECK(ReadPart(StepAndRead(Test), EReadPart::Keys) == "A released up");
+
+		// A key that goes down while the list is open is the list's, not the game's.
+		Test.SetKeyDown(EKey::A, false);
+		Test.SetKeyDown(EKey::A, true);
+		CHECK(ReadPart(StepAndRead(Test), EReadPart::Keys) == "A up");
+
+		// A line of the list closes it, and the keys are the game's again.
+		Test.Click("Viewport/Toolbar/ViewMode/Lit");
+		CHECK(Test.Editor.GetViewMode() == ESceneViewMode::Lit);
+		REQUIRE_FALSE(Test.HasItem("Viewport/Toolbar/ViewMode/Lit"));
+		Test.SetKeyDown(EKey::A, false);
+		Test.SetKeyDown(EKey::A, true);
+		CHECK(ReadPart(StepAndRead(Test), EReadPart::Keys) == "A pressed down");
+		Test.Editor.StopPlay();
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A window that has lost the focus gives the game nothing, and the press that brings it back is no game's")
+	{
+		FEditorUiTest Test;
+		HoldDownA(Test);
+		PressOnViewport(Test, EMouseButton::Right);
+		REQUIRE(ReadPart(StepAndRead(Test), EReadPart::Buttons) == "Left up, Right pressed down");
+
+		Test.Input.HandleFocusLost();
+		Test.DrawFrame();
+		std::string Line = StepAndRead(Test);
+		CHECK(ReadPart(Line, EReadPart::Keys) == "A released up");
+		CHECK(ReadPart(Line, EReadPart::Buttons) == "Left up, Right released up");
+
+		// The mouse that passes over the picture of a window without the focus moves nothing of the game. The window
+		// forgot where the mouse was when it lost the focus, so the first place is no movement, and the second is.
+		const FVector2D Middle = Test.RequireItem("Viewport").GetCenter();
+		Test.MoveMouse(Middle);
+		Test.Input.HandleMouseMove(Middle + FVector2D(30.0, -10.0));
+		REQUIRE(Test.Input.GetMouseDelta() == FVector2D(30.0, -10.0));
+		Test.Input.HandleScroll(FVector2D(0.0, 2.0));
+		Test.DrawFrame();
+		Line = StepAndRead(Test);
+		CHECK(ReadPart(Line, EReadPart::Move) == "Move (0, 0)");
+		CHECK(ReadPart(Line, EReadPart::Scroll) == "Scroll 0");
+
+		// The focus comes back with a press on the picture, which the game is not given.
+		Test.Input.HandleFocusGained();
+		Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Pressed);
+		Test.DrawFrame();
+		Release(Test, EMouseButton::Left);
+		Test.DrawFrames(2);
+		CHECK(ReadPart(StepAndRead(Test), EReadPart::Buttons) == "Left up, Right up");
+
+		// A key that goes down after that is the game's.
+		Test.SetKeyDown(EKey::A, true);
+		CHECK(ReadPart(StepAndRead(Test), EReadPart::Keys) == "A pressed down");
+		Test.Editor.StopPlay();
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
 	TEST_CASE("The game is let go of when the viewport is closed, and when the tab of an asset is put in front of it")
 	{
 		{

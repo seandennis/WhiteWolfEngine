@@ -44,9 +44,10 @@ struct FUiFrame;
  * Over the top of the picture lies a toolbar (FViewportToolbar) that sets what the gizmo does, how fast the camera
  * flies and how the scene is shaded.
  *
- * While a game plays, its camera shows the picture and the panel has the keyboard, the panel gives the game the keys
- * and the mouse of the window, from the second such frame on, and lets go of the game in the first frame after that
- * it does not, or is not laid out (D-132).
+ * While a game plays, its camera shows the picture, the window has the focus and the panel has the keyboard, which a
+ * list that its toolbar opens takes from it, the panel gives the game the keys and the mouse of the window, from the
+ * second such frame on, and lets go of the game in the first frame after that it does not, or is not laid out
+ * (D-132).
  */
 class FViewportPanel
 {
@@ -149,8 +150,9 @@ private:
 
 	/**
 	 * Returns true if the panel gives the game its keys and mouse in this frame, asked inside the panel's window: a
-	 * game plays and is not paused, its camera shows the picture, and the panel's window or one inside it has the
-	 * keyboard.
+	 * game plays and is not paused, its camera shows the picture, the editor's window has the focus of the system, and
+	 * the panel's window or the toolbar's inside it has the keyboard, not a list that the toolbar opened, which takes
+	 * the keyboard as a menu does.
 	 */
 	bool ShouldFeedGame(const FUiFrame& Frame) const;
 
