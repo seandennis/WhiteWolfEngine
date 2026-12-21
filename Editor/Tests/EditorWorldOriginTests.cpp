@@ -8,10 +8,12 @@
 #include "Math/Vector.h"
 #include "Math/WorldSector.h"
 #include "Object/ObjectGlobals.h"
+#include "Rendering/CameraComponent.h"
 #include "Rendering/Image.h"
 #include "Rendering/ImageFile.h"
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
+#include "Scene/SceneSerializer.h"
 #include "TestEditorGraphics.h"
 #include "TestEditorObjects.h"
 #include "TestSupport/ScopedLogCapture.h"
@@ -104,11 +106,11 @@ TEST_SUITE("FEditor world origin")
 	{
 		FWorldOriginTest Test;
 		CHECK(WriteTestJson(ExecuteOrFail(Test.Editor, "Scene.GetWorldOrigin").GetValue()) ==
-			R"({"Sector":[0,0,0],"SectorSize":1024})");
+			R"({"Sector":[0,0,0],"SectorSize":1024,"RebaseDistance":0.0})");
 
 		REQUIRE(Test.Editor.GetScene().SetWorldOrigin(FWorldSector{-5, 0, 9765625000}));
 		CHECK(WriteTestJson(ExecuteOrFail(Test.Editor, "Scene.GetWorldOrigin").GetValue()) ==
-			R"({"Sector":[-5,0,9765625000],"SectorSize":1024})");
+			R"({"Sector":[-5,0,9765625000],"SectorSize":1024,"RebaseDistance":0.0})");
 		CHECK(CountLoggedProblems(Test.LogCapture) == 0);
 	}
 
@@ -118,7 +120,7 @@ TEST_SUITE("FEditor world origin")
 		const int32 StepCountBefore = static_cast<int32>(Test.Editor.GetHistory().GetUndoStepNames().size());
 
 		const FCommandResult Result = ExecuteOrFail(Test.Editor, "Scene.SetWorldOrigin", R"({"Sector": [1, 0, -2]})");
-		CHECK(WriteTestJson(Result.GetValue()) == R"({"Sector":[1,0,-2],"SectorSize":1024})");
+		CHECK(WriteTestJson(Result.GetValue()) == R"({"Sector":[1,0,-2],"SectorSize":1024,"RebaseDistance":0.0})");
 
 		// From the sector (1, 0, -2) a place of the sector zero is 1,024 metres less along X and 2,048 more along Z.
 		CHECK(Test.Editor.GetScene().GetWorldOrigin() == FWorldSector{1, 0, -2});
@@ -206,10 +208,11 @@ TEST_SUITE("FEditor world origin")
 			CHECK(GetLocation(Test.Editor, Test.CrateId) == FVector(10.0, 2.0, -3.0));
 			CHECK(Test.Editor.GetViewportCamera() == Test.Camera);
 		}
-		// Without a sector the registry refuses the call, in its own words.
+		// Without either argument the command has nothing to do.
 		const FCommandResult Missing = Test.Editor.ExecuteCommand("Scene.SetWorldOrigin", ParseTestJson("{}"));
 		CHECK_FALSE(Missing.HasSucceeded());
-		CHECK(Missing.GetError() == "The command \"Scene.SetWorldOrigin\" needs the argument \"Sector\".");
+		CHECK(Missing.GetError() ==
+			"The world origin was not set: give the argument \"Sector\", the argument \"RebaseDistance\" or both.");
 		CHECK(Test.Editor.GetScene().GetWorldOrigin() == FWorldSector{});
 		CHECK(GetLocation(Test.Editor, Test.CrateId) == FVector(10.0, 2.0, -3.0));
 		CHECK(Test.Editor.GetViewportCamera() == Test.Camera);
@@ -218,6 +221,117 @@ TEST_SUITE("FEditor world origin")
 		// The furthest that a shift reaches is taken.
 		ExecuteOrFail(Test.Editor, "Scene.SetWorldOrigin", R"({"Sector": [8796093022208, 0, 0]})");
 		CHECK(Test.Editor.GetScene().GetWorldOrigin() == FWorldSector{8796093022208, 0, 0});
+	}
+
+	TEST_CASE("Scene.SetWorldOrigin sets the rebase distance alone as a step, which an undo takes back")
+	{
+		FWorldOriginTest Test;
+		const int32 StepCountBefore = static_cast<int32>(Test.Editor.GetHistory().GetUndoStepNames().size());
+
+		const FCommandResult Result =
+			ExecuteOrFail(Test.Editor, "Scene.SetWorldOrigin", R"({"RebaseDistance": 2500.5})");
+		CHECK(WriteTestJson(Result.GetValue()) == R"({"Sector":[0,0,0],"SectorSize":1024,"RebaseDistance":2500.5})");
+		CHECK(Test.Editor.GetScene().GetOriginRebaseDistance() == 2500.5);
+		CHECK(WriteTestJson(ExecuteOrFail(Test.Editor, "Scene.GetWorldOrigin").GetValue()) ==
+			R"({"Sector":[0,0,0],"SectorSize":1024,"RebaseDistance":2500.5})");
+		CHECK(GetLocation(Test.Editor, Test.CrateId) == FVector(10.0, 2.0, -3.0));
+		CHECK(Test.Editor.GetViewportCamera() == Test.Camera);
+		REQUIRE(static_cast<int32>(Test.Editor.GetHistory().GetUndoStepNames().size()) == StepCountBefore + 1);
+		CHECK(Test.Editor.GetHistory().GetUndoStepNames().front() == "Scene.SetWorldOrigin");
+
+		ExecuteOrFail(Test.Editor, "Edit.Undo");
+		CHECK(Test.Editor.GetScene().GetOriginRebaseDistance() == 0.0);
+		ExecuteOrFail(Test.Editor, "Edit.Redo");
+		CHECK(Test.Editor.GetScene().GetOriginRebaseDistance() == 2500.5);
+		CHECK(CountLoggedProblems(Test.LogCapture) == 0);
+	}
+
+	TEST_CASE("Scene.SetWorldOrigin given both a sector and a distance takes both as one step")
+	{
+		FWorldOriginTest Test;
+		const int32 StepCountBefore = static_cast<int32>(Test.Editor.GetHistory().GetUndoStepNames().size());
+
+		const FCommandResult Result =
+			ExecuteOrFail(Test.Editor, "Scene.SetWorldOrigin", R"({"Sector": [0, 2, 0], "RebaseDistance": 0})");
+		CHECK(WriteTestJson(Result.GetValue()) == R"({"Sector":[0,2,0],"SectorSize":1024,"RebaseDistance":0.0})");
+		ExecuteOrFail(Test.Editor, "Scene.SetWorldOrigin", R"({"Sector": [1, 2, 0], "RebaseDistance": 300})");
+		CHECK(Test.Editor.GetScene().GetWorldOrigin() == FWorldSector{1, 2, 0});
+		CHECK(Test.Editor.GetScene().GetOriginRebaseDistance() == 300.0);
+		CHECK(GetLocation(Test.Editor, Test.CrateId) == FVector(10.0 - 1024.0, 2.0 - 2048.0, -3.0));
+		CHECK(static_cast<int32>(Test.Editor.GetHistory().GetUndoStepNames().size()) == StepCountBefore + 2);
+
+		ExecuteOrFail(Test.Editor, "Edit.Undo");
+		CHECK(Test.Editor.GetScene().GetWorldOrigin() == FWorldSector{0, 2, 0});
+		CHECK(Test.Editor.GetScene().GetOriginRebaseDistance() == 0.0);
+		CHECK(CountLoggedProblems(Test.LogCapture) == 0);
+	}
+
+	TEST_CASE(
+		"Scene.SetWorldOrigin refuses a distance below zero before a sector, and a refused sector sets no distance")
+	{
+		FWorldOriginTest Test;
+		const std::string TextBefore = FSceneSerializer::SaveToText(Test.Editor.GetScene());
+		const std::vector<std::string> StepsBefore = Test.Editor.GetHistory().GetUndoStepNames();
+
+		struct FRefusal
+		{
+			std::string_view Arguments;
+			std::string_view Error;
+		};
+		const std::vector<FRefusal> Refusals = {
+			{R"({"RebaseDistance": -1})",
+				"The world origin was not set: the rebase distance -1 is below zero, and is a number of metres of zero "
+				"or more, 0 for never."},
+			{R"({"RebaseDistance": -5e-324})",
+				"The world origin was not set: the rebase distance -5e-324 is below zero, and is a number of metres of "
+				"zero or more, 0 for never."},
+			// The distance is asked first, and the sector, which would be refused too, is not.
+			{R"({"Sector": "far", "RebaseDistance": -2.5})",
+				"The world origin was not set: the rebase distance -2.5 is below zero, and is a number of metres of "
+				"zero or more, 0 for never."},
+			{R"({"Sector": [1, 2], "RebaseDistance": 50})",
+				"The world origin was not set: expected an array of 3 integers for FWorldSector."},
+			{R"({"Sector": [8796093022209, 0, 0], "RebaseDistance": 50})",
+				"The world origin was not set: the sector [8796093022209, 0, 0] is more than 8796093022208 "
+				"sectors from [0, 0, 0], which the scene is measured from, along an axis, further than a place can "
+				"be moved exactly."},
+		};
+		for (const FRefusal& Refusal : Refusals)
+		{
+			CAPTURE(Refusal.Arguments);
+			const FCommandResult Result =
+				Test.Editor.ExecuteCommand("Scene.SetWorldOrigin", ParseTestJson(Refusal.Arguments));
+			CHECK_FALSE(Result.HasSucceeded());
+			CHECK(Result.GetError() == Refusal.Error);
+			CHECK(FSceneSerializer::SaveToText(Test.Editor.GetScene()) == TextBefore);
+			CHECK(Test.Editor.GetViewportCamera() == Test.Camera);
+		}
+		CHECK(Test.Editor.GetHistory().GetUndoStepNames() == StepsBefore);
+		// The scene was never asked for what it would refuse with a warning: only the editor's own warnings of the
+		// refused commands are logged.
+		CHECK(CountLoggedProblems(Test.LogCapture) == static_cast<int32>(Refusals.size()));
+	}
+
+	TEST_CASE("A game played in the editor rebases by itself as its camera goes past the distance")
+	{
+		FWorldOriginTest Test;
+		ExecuteOrFail(Test.Editor, "Scene.SetWorldOrigin", R"({"RebaseDistance": 100})");
+		ExecuteOrFail(Test.Editor, "Play.Start");
+
+		// A camera that is put far out between frames takes the game there at the end of the next frame.
+		WEntity* const Eye =
+			Test.Editor.GetScene().FindEntityById(AddEntity(Test.Editor, "Eye", FVector(3000.0, 0.0, 0.0)));
+		REQUIRE(Eye != nullptr);
+		REQUIRE(Eye->AddComponent<WCameraComponent>() != nullptr);
+		ExecuteOrFail(Test.Editor, "Play.Step", R"({"Frames": 1})");
+		CHECK(Test.Editor.GetScene().GetWorldOrigin() == FWorldSector{3, 0, 0});
+		CHECK(GetLocation(Test.Editor, Test.CrateId) == FVector(10.0 - 3072.0, 2.0, -3.0));
+		CHECK(Test.Editor.GetViewportCamera() == MoveCamera(Test.Camera, FVector(4.0 - 3072.0, 2.0, 6.0)));
+
+		ExecuteOrFail(Test.Editor, "Play.Stop");
+		CHECK(Test.Editor.GetScene().GetWorldOrigin() == FWorldSector{});
+		CHECK(Test.Editor.GetViewportCamera() == Test.Camera);
+		CHECK(CountLoggedProblems(Test.LogCapture) == 0);
 	}
 
 	TEST_CASE(
@@ -230,7 +344,7 @@ TEST_SUITE("FEditor world origin")
 		ExecuteOrFail(Test.Editor, "Scene.SetWorldOrigin", R"({"Sector": [0, 0, 1]})");
 		CHECK(Test.Editor.GetScene().GetWorldOrigin() == FWorldSector{0, 0, 1});
 		CHECK(WriteTestJson(ExecuteOrFail(Test.Editor, "Scene.GetWorldOrigin").GetValue()) ==
-			R"({"Sector":[0,0,1],"SectorSize":1024})");
+			R"({"Sector":[0,0,1],"SectorSize":1024,"RebaseDistance":0.0})");
 		CHECK(GetLocation(Test.Editor, Test.CrateId) == FVector(10.0, 2.0, -3.0 - 1024.0));
 		CHECK(Test.Editor.GetViewportCamera() == MoveCamera(Test.Camera, FVector(4.0, 2.0, 6.0 - 1024.0)));
 		ExecuteOrFail(Test.Editor, "Play.Step", R"({"Frames": 2})");
@@ -240,7 +354,7 @@ TEST_SUITE("FEditor world origin")
 		ExecuteOrFail(Test.Editor, "Play.Stop");
 		CHECK(Test.Editor.GetScene().GetWorldOrigin() == FWorldSector{});
 		CHECK(WriteTestJson(ExecuteOrFail(Test.Editor, "Scene.GetWorldOrigin").GetValue()) ==
-			R"({"Sector":[0,0,0],"SectorSize":1024})");
+			R"({"Sector":[0,0,0],"SectorSize":1024,"RebaseDistance":0.0})");
 		CHECK(GetLocation(Test.Editor, Test.CrateId) == FVector(10.0, 2.0, -3.0));
 		CHECK(Test.Editor.GetViewportCamera() == Test.Camera);
 		CHECK(Test.Editor.GetHistory().GetUndoStepNames() == StepsBefore);

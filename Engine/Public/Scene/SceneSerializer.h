@@ -21,7 +21,7 @@ class WScene;
  *       "Version": 2,
  *       "NextId": 4,
  *       "WorldOrigin": [0, 0, 0],
- *       "Properties": { "Name": "Level 1" },
+ *       "Properties": { "Name": "Level 1", "OriginRebaseDistance": 0.0 },
  *       "Entities": [
  *         {
  *           "Id": 1,
@@ -40,6 +40,8 @@ class WScene;
  * sector at the origin of the world.
  *
  * "Properties" holds every WPROPERTY() of the object that is not Transient, written by reflection, so a new
+ * property, as the scene's distance to rebase its world origin at (D-131), is written without a new version, and a
+ * file without it reads its default, without a warning. So a new
  * component type is saved and loaded without any code of its own. Entities appear parents before children, and
  * siblings in order. A reference to an entity or component of the same scene is written as that object's "Id", and
  * a reference to an asset of the content directory as its asset path, for example "Models/Crate.glb#Materials/0"

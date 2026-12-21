@@ -175,6 +175,7 @@ namespace
 		FJsonValue Value = FJsonValue::MakeObject();
 		Value.SetMember("Sector", TPropertyValueTraits<FWorldSector>::ToJson(Scene.GetWorldOrigin()));
 		Value.SetMember("SectorSize", static_cast<int64>(FWorldSector::SectorSize));
+		Value.SetMember("RebaseDistance", Scene.GetOriginRebaseDistance());
 		return Value;
 	}
 
@@ -185,35 +186,60 @@ namespace
 
 	FCommandResult SetWorldOrigin(FEditor& Editor, const FCommandArguments& Arguments)
 	{
-		FWorldSector NewOrigin;
-		std::string Error;
-		if (!TPropertyValueTraits<FWorldSector>::FromJson(Arguments.GetJson("Sector"), NewOrigin, Error))
+		const bool bHasSector = Arguments.Has("Sector");
+		const bool bHasDistance = Arguments.Has("RebaseDistance");
+		if (!bHasSector && !bHasDistance)
 		{
-			return FCommandResult::Failure(std::format("The world origin was not set: {}.", Error));
+			return FCommandResult::Failure("The world origin was not set: give the argument \"Sector\", the argument "
+										   "\"RebaseDistance\" or both.");
+		}
+		// JSON carries no number that is not finite, so below zero is all that is left to refuse.
+		const double NewDistance = bHasDistance ? Arguments.GetNumber("RebaseDistance") : 0.0;
+		if (NewDistance < 0.0)
+		{
+			return FCommandResult::Failure(std::format(
+				"The world origin was not set: the rebase distance {} is below zero, and is a number of metres of zero "
+				"or more, 0 for never.",
+				NewDistance));
 		}
 
-		// Asked before the scene is, so that the refusal is in words of the command; the scene would refuse it the
-		// same.
 		WScene& Scene = Editor.GetScene();
-		const FWorldSector OldOrigin = Scene.GetWorldOrigin();
-		if (!FWorldSector::FindShift(OldOrigin, NewOrigin).has_value())
+		if (bHasSector)
 		{
-			return FCommandResult::Failure(
-				std::format("The world origin was not set: the sector [{}, {}, {}] is more than {} sectors from "
-							"[{}, {}, {}], which the scene is measured from, along an axis, further than a place "
-							"can be moved exactly.",
-					NewOrigin.X,
-					NewOrigin.Y,
-					NewOrigin.Z,
-					FWorldSector::MaxShiftSectors,
-					OldOrigin.X,
-					OldOrigin.Y,
-					OldOrigin.Z));
-		}
+			FWorldSector NewOrigin;
+			std::string Error;
+			if (!TPropertyValueTraits<FWorldSector>::FromJson(Arguments.GetJson("Sector"), NewOrigin, Error))
+			{
+				return FCommandResult::Failure(std::format("The world origin was not set: {}.", Error));
+			}
 
-		// A command comes between the frames of a game, where the scene moves at once.
-		const bool bIsMoved = Scene.SetWorldOrigin(NewOrigin);
-		WW_CHECKF(bIsMoved, "The scene that the editor shows refused a world origin that FindShift reaches");
+			// Asked before the scene is, so that the refusal is in words of the command; the scene would refuse it the
+			// same.
+			const FWorldSector OldOrigin = Scene.GetWorldOrigin();
+			if (!FWorldSector::FindShift(OldOrigin, NewOrigin).has_value())
+			{
+				return FCommandResult::Failure(
+					std::format("The world origin was not set: the sector [{}, {}, {}] is more than {} sectors from "
+								"[{}, {}, {}], which the scene is measured from, along an axis, further than a place "
+								"can be moved exactly.",
+						NewOrigin.X,
+						NewOrigin.Y,
+						NewOrigin.Z,
+						FWorldSector::MaxShiftSectors,
+						OldOrigin.X,
+						OldOrigin.Y,
+						OldOrigin.Z));
+			}
+
+			// A command comes between the frames of a game, where the scene moves at once.
+			const bool bIsMoved = Scene.SetWorldOrigin(NewOrigin);
+			WW_CHECKF(bIsMoved, "The scene that the editor shows refused a world origin that FindShift reaches");
+		}
+		// Only once the sector, where one is given, is taken, so that a refused call changes nothing.
+		if (bHasDistance)
+		{
+			Scene.SetOriginRebaseDistance(NewDistance);
+		}
 		return FCommandResult::Success(DescribeWorldOrigin(Scene));
 	}
 }
@@ -282,7 +308,9 @@ void FSceneCommands::Register(FCommandRegistry& Registry)
 			"Returns the world origin that the scene is measured from: the sector of the world (\"Sector\", three "
 			"integers along X, Y and Z) whose corner every place of the scene is measured from, and the length of a "
 			"side of a sector in metres (\"SectorSize\"). A place of the scene is in the whole world the sector times "
-			"the size plus the place. While a game plays, the origin is that of the game's copy of the scene.",
+			"the size plus the place. Also how far from the origin, in metres, a game's camera may go before the game "
+			"is measured from the sector nearest to it (\"RebaseDistance\", 0 for never). While a game plays, the "
+			"origin is that of the game's copy of the scene.",
 			{},
 			ECommandEffect::LeavesScene},
 		GetWorldOrigin);
@@ -294,12 +322,21 @@ void FSceneCommands::Register(FCommandRegistry& Registry)
 						"the viewport with them, so that places far from the origin can be worked with exactly near "
 						"it. While a game plays it acts on the game's copy of the scene, at once, and its physics "
 						"moves with it; otherwise it is a step of the history. Returns the origin as "
-						"Scene.GetWorldOrigin does. Refused for a sector more than {} sectors from the one that the "
-						"scene is measured from along an axis.",
+						"Scene.GetWorldOrigin does. Also sets how far from the origin a game's camera may go before "
+						"the game is measured from the sector nearest to it, at the end of a frame, which the scene "
+						"file keeps. Refused, with nothing changed, without either argument, for a distance below "
+						"zero and for a sector more than {} sectors from the one that the scene is measured from "
+						"along an axis.",
 				FWorldSector::MaxShiftSectors),
-			{FCommandParameter::Required("Sector",
-				ECommandArgumentType::Json,
-				"The sector to measure the scene from: three integers along X, Y and Z, for example [0, 0, 976562500], "
-				"the sector 1e12 metres along Z.")}},
+			{FCommandParameter::Optional("Sector",
+				 ECommandArgumentType::Json,
+				 "The sector to measure the scene from: three integers along X, Y and Z, for example [0, 0, "
+				 "976562500], "
+				 "the sector 1e12 metres along Z. The scene stays measured from its sector if left out."),
+				FCommandParameter::Optional("RebaseDistance",
+					ECommandArgumentType::Number,
+					"How far from the origin, in metres, a game's camera may go before the game is measured from the "
+					"sector nearest to it: 0 for never, which a new scene has. The distance stays as it is if left "
+					"out.")}},
 		SetWorldOrigin);
 }

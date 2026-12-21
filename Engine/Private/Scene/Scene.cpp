@@ -97,6 +97,19 @@ namespace
 			NewOrigin.Z);
 	}
 
+	/** Warns that a scene measured from Origin cannot be measured from NewOrigin, as no shift reaches it. */
+	void WarnOfUnreachedOrigin(std::string_view SceneName, const FWorldSector& Origin, const FWorldSector& NewOrigin)
+	{
+		WW_LOG(LogScene,
+			Warning,
+			"{}: it is measured from [{}, {}, {}], and the two are more than {} sectors apart along an axis",
+			DescribeRefusedOrigin(SceneName, NewOrigin),
+			Origin.X,
+			Origin.Y,
+			Origin.Z,
+			FWorldSector::MaxShiftSectors);
+	}
+
 	/** Returns true if every component of a place is a finite number. */
 	bool IsFinite(const FVector& Vector)
 	{
@@ -328,14 +341,7 @@ bool WScene::SetWorldOrigin(const FWorldSector& NewOrigin)
 	const std::optional<FVector> Shift = FWorldSector::FindShift(WorldOrigin, NewOrigin);
 	if (!Shift.has_value())
 	{
-		WW_LOG(LogScene,
-			Warning,
-			"{}: it is measured from [{}, {}, {}], and the two are more than {} sectors apart along an axis",
-			DescribeRefusedOrigin(Name, NewOrigin),
-			WorldOrigin.X,
-			WorldOrigin.Y,
-			WorldOrigin.Z,
-			FWorldSector::MaxShiftSectors);
+		WarnOfUnreachedOrigin(Name, WorldOrigin, NewOrigin);
 		return false;
 	}
 
@@ -352,6 +358,142 @@ bool WScene::SetWorldOrigin(const FWorldSector& NewOrigin)
 		MoveWorldOrigin(NewOrigin, *Shift);
 	}
 	return true;
+}
+
+double WScene::GetOriginRebaseDistance() const
+{
+	return OriginRebaseDistance;
+}
+
+void WScene::SetOriginRebaseDistance(double NewDistance)
+{
+	if (!std::isfinite(NewDistance) || NewDistance < 0.0)
+	{
+		WW_LOG(LogScene,
+			Warning,
+			"Scene '{}' is not given the distance {} to rebase its world origin at: a distance is a finite number of "
+			"metres of zero or more, and it keeps {}",
+			Name,
+			NewDistance,
+			OriginRebaseDistance);
+		return;
+	}
+	OriginRebaseDistance = NewDistance;
+}
+
+void WScene::RebaseToGameCamera()
+{
+	if (OriginRebaseDistance == 0.0)
+	{
+		return;
+	}
+	if (!std::isfinite(OriginRebaseDistance) || OriginRebaseDistance < 0.0)
+	{
+		if (!std::exchange(bWarnedOfRebaseDistance, true))
+		{
+			WW_LOG(LogScene,
+				Warning,
+				"Scene '{}' does not rebase its world origin: its distance for it, {}, is not a finite number "
+				"of metres of zero or more, so it is taken as never",
+				Name,
+				OriginRebaseDistance);
+		}
+		return;
+	}
+
+	const WCameraComponent* const GameCamera = FindGameCamera();
+	if (GameCamera == nullptr)
+	{
+		if (!std::exchange(bWarnedOfNoRebaseCamera, true))
+		{
+			WW_LOG(LogScene,
+				Warning,
+				"Scene '{}' does not rebase its world origin: it has no camera that has begun play, whose place it "
+				"follows",
+				Name);
+		}
+		return;
+	}
+
+	// The entity's place and not the view's, which puts a camera that is not finite at the origin. Asked before the
+	// distance, which a place that is not finite never passes.
+	const FVector Place = GameCamera->GetOwner()->GetWorldLocation();
+	if (!IsFinite(Place))
+	{
+		if (!std::exchange(bWarnedOfRebaseCameraPlace, true))
+		{
+			WW_LOG(LogScene,
+				Warning,
+				"Scene '{}' does not rebase its world origin: its game's camera, {}, is at ({}, {}, {}), which is not "
+				"finite",
+				Name,
+				DescribeCamera(*GameCamera),
+				Place.x,
+				Place.y,
+				Place.z);
+		}
+		return;
+	}
+	if (glm::length(Place) <= OriginRebaseDistance)
+	{
+		return;
+	}
+
+	const std::optional<FWorldSector> Nearest = FWorldSector::FindNearest(WorldOrigin, Place);
+	if (!Nearest.has_value())
+	{
+		if (!std::exchange(bWarnedOfNoNearestSector, true))
+		{
+			WW_LOG(LogScene,
+				Warning,
+				"Scene '{}' does not rebase its world origin: its game's camera, {}, is at ({}, {}, {}) from "
+				"the sector [{}, {}, {}], further than any sector of the world is from its origin",
+				Name,
+				DescribeCamera(*GameCamera),
+				Place.x,
+				Place.y,
+				Place.z,
+				WorldOrigin.X,
+				WorldOrigin.Y,
+				WorldOrigin.Z);
+		}
+		return;
+	}
+	if (*Nearest == WorldOrigin)
+	{
+		return;
+	}
+
+	const std::optional<FVector> Added = FWorldSector::FindShift(WorldOrigin, *Nearest);
+	if (!Added.has_value())
+	{
+		if (!std::exchange(bWarnedOfNoRebaseShift, true))
+		{
+			WW_LOG(LogScene,
+				Warning,
+				"Scene '{}' does not rebase its world origin: the sector [{}, {}, {}] nearest to its game's "
+				"camera, {}, is more than {} sectors from [{}, {}, {}], which it is measured from, along an axis",
+				Name,
+				Nearest->X,
+				Nearest->Y,
+				Nearest->Z,
+				DescribeCamera(*GameCamera),
+				FWorldSector::MaxShiftSectors,
+				WorldOrigin.X,
+				WorldOrigin.Y,
+				WorldOrigin.Z);
+		}
+		return;
+	}
+
+	// A place halfway between two sectors has the higher for its nearest, from where the camera is no nearer: moving
+	// every root, the physics and every component for that would be for nothing.
+	const bool bIsNearer = glm::length(Place + *Added) < glm::length(Place);
+	if (!bIsNearer)
+	{
+		return;
+	}
+	MoveWorldOrigin(*Nearest, *Added);
 }
 
 void WScene::MoveWorldOrigin(const FWorldSector& NewOrigin, const FVector& Added)
@@ -456,6 +598,11 @@ void WScene::BeginPlay(double FrameSeconds, const FPlayServices& Services)
 	// What an earlier game warned of, this one warns of again.
 	CamerasWarnedOfAsSecond.clear();
 	CameraValuesWarnedOf.clear();
+	bWarnedOfRebaseDistance = false;
+	bWarnedOfNoRebaseCamera = false;
+	bWarnedOfRebaseCameraPlace = false;
+	bWarnedOfNoNearestSector = false;
+	bWarnedOfNoRebaseShift = false;
 
 	bIsPlaying = true;
 	PlayFrameSeconds = FrameSeconds;
@@ -517,7 +664,8 @@ void WScene::StepFrame()
 	AudioWorld->Step(*this);
 
 	// After everything else in the frame, which has seen one origin. The origin is the one that the request was taken
-	// against, as nothing between a play call and here moves it, so FindShift gives the shift that it gave then.
+	// against unless the request was kept from the telling of a move at the end of the frame before, after which the
+	// scene rebased to its camera: the shift is found again, and a sector that it no longer reaches is refused.
 	if (KeptWorldOrigin.has_value())
 	{
 		const FWorldSector NewOrigin = *KeptWorldOrigin;
@@ -525,19 +673,24 @@ void WScene::StepFrame()
 		if (NewOrigin != WorldOrigin)
 		{
 			const std::optional<FVector> Shift = FWorldSector::FindShift(WorldOrigin, NewOrigin);
-			WW_CHECKF(Shift.has_value(),
-				"Scene '{}' kept a world origin [{}, {}, {}] that it cannot be measured from",
-				Name,
-				NewOrigin.X,
-				NewOrigin.Y,
-				NewOrigin.Z);
-			MoveWorldOrigin(NewOrigin, *Shift);
+			if (Shift.has_value())
+			{
+				MoveWorldOrigin(NewOrigin, *Shift);
+			}
+			else
+			{
+				WarnOfUnreachedOrigin(Name, WorldOrigin, NewOrigin);
+			}
 		}
 	}
 
 	// Here, whoever asks for the camera or its view, so that the log of a game is the same in the editor's window, in
 	// an agent's session and in a test; and after the origin has moved, where the camera is seen from now.
 	WarnOfGameCameras();
+
+	// After the request of a play call, which a script made for a reason of its own, and before the input begins a
+	// frame, so that what is told of the move reads the input of the frame.
+	RebaseToGameCamera();
 
 	// Last, so that everything in the frame, also what was told of the moved origin, read the input that the frame was
 	// given, and what is given before the next frame is what that frame reads.

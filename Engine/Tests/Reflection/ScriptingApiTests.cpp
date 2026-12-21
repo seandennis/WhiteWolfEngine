@@ -130,6 +130,8 @@ TEST_SUITE("Scripting API")
 			{Scene, "FindGameCamera", "Camera", true},
 			{Scene, "GetWorldOrigin", "World", true},
 			{Scene, "SetWorldOrigin", "World", false},
+			{Scene, "GetOriginRebaseDistance", "World", true},
+			{Scene, "SetOriginRebaseDistance", "World", false},
 			{Scene, "IsKeyDown", "Input", true},
 			{Scene, "GetMouseMovement", "Input", true},
 			{Scene, "RayCastPhysics", "Physics", false},
@@ -479,7 +481,25 @@ TEST_SUITE("Scripting API")
 		FindApiFunction(WEntity::StaticClass(), "SetAbsoluteLocation").Invoke(Root, SetArguments, &bPut);
 		CHECK(bPut);
 		CHECK(Root->GetRelativeTransform().Location == FVector(1024.0 - 12.5, 4.0, 0.25));
+
+		// The distance to rebase at, read and set, and refused below zero.
+		const FFunction& GetDistance = FindApiFunction(WScene::StaticClass(), "GetOriginRebaseDistance");
+		const FFunction& SetDistance = FindApiFunction(WScene::StaticClass(), "SetOriginRebaseDistance");
+		double Distance = -7.0;
+		GetDistance.Invoke(Scene.Get(), {}, &Distance);
+		CHECK(Distance == 0.0);
+		double NewDistance = 750.0;
+		const std::array<void*, 1> DistanceArguments{&NewDistance};
+		SetDistance.Invoke(Scene.Get(), DistanceArguments, nullptr);
+		GetDistance.Invoke(Scene.Get(), {}, &Distance);
+		CHECK(Distance == 750.0);
 		CHECK(GetSceneWarnings(Capture).empty());
+
+		NewDistance = -1.0;
+		SetDistance.Invoke(Scene.Get(), DistanceArguments, nullptr);
+		GetDistance.Invoke(Scene.Get(), {}, &Distance);
+		CHECK(Distance == 750.0);
+		CHECK(GetSceneWarnings(Capture).size() == 1);
 	}
 
 	TEST_CASE("GetComponentOfClass warns of a name that no class has and of a class that is no component class")

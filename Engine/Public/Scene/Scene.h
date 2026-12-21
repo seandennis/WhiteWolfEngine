@@ -185,13 +185,42 @@ public:
 	 *
 	 * Refused, with a warning to LogScene and nothing changed or kept, for a scene that has been destroyed, for one
 	 * outside a game whose components are being told of a move, and for a sector that FindShift gives no shift to from
-	 * the origin that the scene is measured from now. A request that is taken is done.
+	 * the origin that the scene is measured from now. A request that is taken is done, but for one that is kept from
+	 * the telling of a move at the end of a frame, where the scene then rebases to its camera (SetOriginRebaseDistance)
+	 * as far as no shift reaches the sector from its new origin: that is refused at the end of the next frame with the
+	 * warning of a sector too far, and nothing is moved.
 	 *
 	 * @param NewOrigin The sector to measure the scene from.
 	 * @return True if the scene is measured from NewOrigin, or will be at the end of the frame.
 	 */
 	WFUNCTION(BlueprintCallable, Category = "World")
 	bool SetWorldOrigin(const FWorldSector& NewOrigin);
+
+	/**
+	 * Returns how far, in metres, the game's camera may be from the world origin before the scene is measured from the
+	 * sector nearest to it (D-131): 0, the default, is never. A scene file keeps it.
+	 */
+	WFUNCTION(BlueprintPure, Category = "World")
+	double GetOriginRebaseDistance() const;
+
+	/**
+	 * Sets how far the game's camera may be from the world origin before the scene rebases by itself.
+	 *
+	 * At the end of every frame of a game whose distance is above zero, after a world origin that a play call asked for
+	 * has been taken and the cameras have been warned of, the scene looks at the place of the game's camera
+	 * (FindGameCamera), its entity's location in the scene, and where that is further from the origin than the distance
+	 * and the sector nearest to it (FWorldSector::FindNearest) is another than the origin, is reached by a shift
+	 * (FWorldSector::FindShift) and brings the camera strictly nearer to the origin, the scene is measured from that
+	 * sector, as SetWorldOrigin measures it between frames, with every component told. A distance that is not finite or
+	 * below zero, as a file can hold, a game without a camera that has begun play, a camera at a place that is not
+	 * finite, a place that no sector is nearest to and a sector that no shift reaches are each warned of to LogScene
+	 * once in a game, and nothing is moved; the scene asks again at the end of every frame.
+	 *
+	 * @param NewDistance The distance in metres, or 0 for never. One that is not finite or is below zero is refused
+	 * with a warning to LogScene, and the distance is left as it was.
+	 */
+	WFUNCTION(BlueprintCallable, Category = "World")
+	void SetOriginRebaseDistance(double NewDistance);
 
 	/**
 	 * Begins the game: the scene plays from frame 0, and every component begins play before this returns. Nothing
@@ -223,10 +252,12 @@ public:
 	 * entities, so that what ticks in the next frame finds them there (D-122), and the components of the entities whose
 	 * bodies began or stopped touching in the step are told (D-123); then the sounds of the game play through the frame
 	 * (D-129); then the scene is measured from the world origin that a play call of the frame asked for (D-130); then
-	 * the scene warns of what it has not warned of yet in the game's cameras (FindGameCamera, D-133); and last the
-	 * input of the game begins a frame (FPlayServices::Input, D-132), so that everything in the frame, also what is
-	 * told of the moved origin, reads the input that the frame was given. A component attached during the frame begins
-	 * at the start of the next one. A component destroyed during the frame ends play at once and does not tick.
+	 * the scene warns of what it has not warned of yet in the game's cameras (FindGameCamera, D-133); then it is
+	 * measured from the sector nearest to its camera, if the camera has gone further than the distance for that
+	 * (SetOriginRebaseDistance, D-131); and last the input of the game begins a frame (FPlayServices::Input, D-132), so
+	 * that everything in the frame, also what is told of the moved origin, reads the input that the frame was given. A
+	 * component attached during the frame begins at the start of the next one. A component destroyed during the frame
+	 * ends play at once and does not tick.
 	 *
 	 * A fatal error if the scene does not play, or if it is called from inside a component's BeginPlay, Tick or
 	 * EndPlay, a collision or trigger callback, or OnWorldOriginShifted in a game.
@@ -399,6 +430,13 @@ private:
 	void WarnOfGameCameras();
 
 	/**
+	 * Measures the scene from the sector nearest to the game's camera where the camera is further from the origin than
+	 * OriginRebaseDistance, as SetOriginRebaseDistance says, at the end of a frame. What keeps it from that is warned
+	 * of once in a game.
+	 */
+	void RebaseToGameCamera();
+
+	/**
 	 * Measures the scene from another sector, which FindShift has given the shift to: the roots, the origin and, in a
 	 * game, the physics, and then tells every component of it. Nothing in it can fail.
 	 *
@@ -463,6 +501,10 @@ private:
 	WPROPERTY()
 	std::string Name;
 
+	/** How far the game's camera may be from the world origin before the scene rebases by itself, or 0 for never. */
+	WPROPERTY(Category = "World")
+	double OriginRebaseDistance = 0.0;
+
 	WPROPERTY(Transient)
 	std::vector<TObjectPtr<WEntity>> RootEntities;
 
@@ -520,4 +562,15 @@ private:
 
 	/** The values that the game has warned of being replaced in the view of each camera, by its identifier. */
 	std::unordered_map<int64, ECameraViewReplacements> CameraValuesWarnedOf;
+
+	/**
+	 * Whether the game has warned of what keeps it from rebasing to its camera, each once in a game: a distance that is
+	 * not finite or below zero, no camera that has begun play, a camera at a place that is not finite, a place that no
+	 * sector is nearest to, and a sector that no shift reaches. Forgotten when a game begins.
+	 */
+	bool bWarnedOfRebaseDistance = false;
+	bool bWarnedOfNoRebaseCamera = false;
+	bool bWarnedOfRebaseCameraPlace = false;
+	bool bWarnedOfNoNearestSector = false;
+	bool bWarnedOfNoRebaseShift = false;
 };
