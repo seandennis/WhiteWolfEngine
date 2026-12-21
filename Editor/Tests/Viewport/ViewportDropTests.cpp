@@ -9,6 +9,7 @@
 #include "Math/Vector.h"
 #include "Object/ObjectGlobals.h"
 #include "Reflection/PropertyValueTraits.h"
+#include "Rendering/CameraComponent.h"
 #include "Rendering/EnvironmentMap.h"
 #include "Rendering/SkyLightComponent.h"
 #include "Rendering/StaticMeshComponent.h"
@@ -29,6 +30,7 @@
 #include <ostream>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace
 {
@@ -77,6 +79,21 @@ namespace
 		INFO("Error: ", Error);
 		REQUIRE(Environment != nullptr);
 		return Environment;
+	}
+
+	/** What a drop says while the game's camera shows the picture. */
+	constexpr const char* GameCameraRefusal = "The game's camera has the viewport: nothing is put down while it does.";
+
+	/**
+	 * Adds an entity with a camera of a game ten metres along Z from the origin, in the scene that the editor shows:
+	 * during a game, the game's copy, in which it begins play at the start of the next frame.
+	 */
+	void AddGameCamera(FEditor& Editor)
+	{
+		WEntity* const Eye = Editor.GetScene().CreateEntity("Eye");
+		REQUIRE(Eye != nullptr);
+		Eye->SetWorldLocation(FVector(0.0, 0.0, 10.0));
+		REQUIRE(Eye->AddComponent<WCameraComponent>() != nullptr);
 	}
 
 	void CheckNear(const FVector3f& Actual, const FVector3f& Expected)
@@ -645,6 +662,79 @@ TEST_SUITE("FViewportDrop")
 		Editor.StopPlay();
 		CHECK(FViewportDrop::Find(Editor, EContentKind::Mesh, "Engine/Shapes#Cube", Middle, PictureSize).Sentence ==
 			"Place Cube in front of the camera");
+	}
+
+	TEST_CASE("While the game's camera shows the picture, no tile is put down, and the drop says why")
+	{
+		FAssetCommandTest Test;
+		LookFromFront(Test.Editor);
+		AddCube(Test.Editor, "Box", FVector(0.0));
+		AddGameCamera(Test.Editor);
+		Test.Editor.StartPlay();
+		REQUIRE(Test.Editor.IsGameCameraShown());
+
+		const std::initializer_list<std::pair<EContentKind, const char*>> Tiles = {
+			{EContentKind::Mesh, "Engine/Shapes#Cube"},
+			{EContentKind::Model, "Crate.glb"},
+			{EContentKind::Material, "Red.wwmaterial"},
+			{EContentKind::Environment, "Evening.hdr"},
+			{EContentKind::Picture, "Wood.png"},
+			{EContentKind::Sound, "Click.wav"},
+			{EContentKind::Scene, "Levels/Arena.wwscene"},
+			{EContentKind::Model, "../Crate.glb"},
+		};
+		for (const auto& [Kind, Path] : Tiles)
+		{
+			INFO("Path: ", Path);
+			const FViewportDrop Drop = FViewportDrop::Find(Test.Editor, Kind, Path, Middle, PictureSize);
+			CHECK(Drop.Action == EViewportDropAction::None);
+			CHECK(Drop.Path == Path);
+			CHECK(Drop.Sentence == GameCameraRefusal);
+		}
+		Test.Editor.StopPlay();
+	}
+
+	TEST_CASE("While the game's camera shows the picture, the drop says so also where no project is open")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		LookFromFront(Editor);
+		AddGameCamera(Editor);
+		Editor.StartPlay();
+		REQUIRE(Editor.IsGameCameraShown());
+
+		const FViewportDrop Drop = FViewportDrop::Find(Editor, EContentKind::Model, "Crate.glb", Middle, PictureSize);
+
+		CHECK(Drop.Action == EViewportDropAction::None);
+		CHECK(Drop.Sentence == GameCameraRefusal);
+		Editor.StopPlay();
+	}
+
+	TEST_CASE("A game without a camera, or whose camera has not begun play, has a shape placed as outside a game")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		LookFromFront(Editor);
+		AddCube(Editor, "Box", FVector(0.0));
+		Editor.StartPlay();
+		REQUIRE_FALSE(Editor.IsGameCameraShown());
+		const auto FindCube = [&Editor]
+		{
+			return FViewportDrop::Find(Editor, EContentKind::Mesh, "Engine/Shapes#Cube", Middle, PictureSize);
+		};
+		CHECK(FindCube().Action == EViewportDropAction::Place);
+		CHECK(FindCube().Sentence == "Place Cube on \"Box\"");
+
+		// A camera attached during the game begins at the start of the next frame, and has the picture from then on.
+		AddGameCamera(Editor);
+		REQUIRE_FALSE(Editor.IsGameCameraShown());
+		CHECK(FindCube().Action == EViewportDropAction::Place);
+		CHECK(FindCube().Sentence == "Place Cube on \"Box\"");
+		Editor.StepPlay(1);
+		REQUIRE(Editor.IsGameCameraShown());
+		CHECK(FindCube().Action == EViewportDropAction::None);
+		CHECK(FindCube().Sentence == GameCameraRefusal);
+		Editor.StopPlay();
 	}
 
 	TEST_CASE("Working out a drop loads nothing")

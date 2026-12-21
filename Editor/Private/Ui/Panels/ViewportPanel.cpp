@@ -292,18 +292,8 @@ void FViewportPanel::TakeDraggedContent(FUiFrame& Frame, const FVector2f& Pictur
 		return;
 	}
 
-	// Nothing is put down where the game's camera shows the picture: the place would be one of what the game sees,
-	// and the drop a change of the game that the user cannot aim.
+	// Where the game's camera shows the picture, the drop is refused like any other that does nothing (FViewportDrop).
 	FEditor& Editor = Frame.Editor;
-	if (Editor.IsGameCameraShown())
-	{
-		FViewportDrop Refused;
-		Refused.Path = Dragged->Path;
-		Refused.Sentence = "The game's camera has the viewport: nothing is put down while it does.";
-		Frame.Requests.ContentDrop = std::move(Refused);
-		return;
-	}
-
 	const ImVec2& Mouse = ImGui::GetIO().MousePos;
 	const FViewportDrop Drop = FViewportDrop::Find(
 		Editor, Dragged->Kind, Dragged->Path, FVector2f(Mouse.x, Mouse.y) - PictureCorner, PictureSize);

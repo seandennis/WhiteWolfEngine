@@ -166,6 +166,12 @@ FViewportDrop FViewportDrop::Find(const FEditor& Editor,
 	const FVector2f& Pixel,
 	const FVector2f& PictureSize)
 {
+	// Nothing is put down where the game's camera shows the picture, whatever the tile: the place would be one of what
+	// the game sees, and the drop a change of the game that the user cannot aim.
+	if (Editor.IsGameCameraShown())
+	{
+		return MakeRefusal(InPath, "The game's camera has the viewport: nothing is put down while it does.");
+	}
 	// A scene's file need not be an asset path, and is no asset.
 	if (Kind == EContentKind::Scene)
 	{

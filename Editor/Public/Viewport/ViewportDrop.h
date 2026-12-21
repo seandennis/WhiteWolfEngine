@@ -25,6 +25,9 @@ class FEditor;
  * a sound and a scene do nothing, and neither does what is already where it would go. The place is rounded to the
  * centimetre.
  *
+ * While the game's camera shows the picture (FEditor::IsGameCameraShown, D-133), nothing is put down, whatever the
+ * tile is: the point would be one of what the game sees, and the drop a change of the game that the user cannot aim.
+ *
  * What the viewport hides (FEditor::GetHiddenEntities) is left out as its picture leaves it out: the ray goes through
  * the meshes of hidden entities and of those below them, and their sky lights are passed over.
  */
@@ -56,7 +59,8 @@ struct FViewportDrop
 
 	/**
 	 * Works out what letting go of a tile does at a point of the viewport's picture, in the scene that the editor
-	 * shows: during a game, the game's copy. It changes nothing and loads nothing.
+	 * shows: during a game, the game's copy, and nothing while the game's camera shows the picture, which is asked
+	 * before anything else. It changes nothing and loads nothing.
 	 *
 	 * @param Kind What the tile is.
 	 * @param InPath The tile's path: an asset path, or the file of a scene.
