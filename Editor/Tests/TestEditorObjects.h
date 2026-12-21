@@ -263,7 +263,7 @@ public:
 	WPROPERTY()
 	int32 Frame = 1;
 
-	/** The frames that the component ticked in. Saved, so that a command reads it. */
+	/** The frames that the component ticked in, which Frame is counted against. */
 	WPROPERTY()
 	int32 FrameCount = 0;
 

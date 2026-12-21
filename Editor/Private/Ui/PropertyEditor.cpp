@@ -299,7 +299,7 @@ namespace
 	 * @return True if the user changed the number.
 	 */
 	template <typename NumberType>
-	bool DragPart(NumberType& Number, float Speed, int32 MaxDecimals)
+	bool DragPart(NumberType& Number, float Speed, [[maybe_unused]] int32 MaxDecimals)
 	{
 		if constexpr (std::floating_point<NumberType>)
 		{

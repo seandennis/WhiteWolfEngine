@@ -187,15 +187,13 @@ TEST_SUITE("FEditor world origin")
 				"The world origin was not set: component 2 of FWorldSector: 9223372036854775808 is out of range for "
 				"int64."},
 			{R"({"Sector": [8796093022209, 0, 0]})",
-				"The world origin was not set: the sector [8796093022209, 0, 0] is more than 8796093022208 sectors "
-				"from "
-				"[0, 0, 0], which the scene is measured from, along an axis, further than a place can be moved "
-				"exactly."},
+				"The world origin was not set: the sector [8796093022209, 0, 0] is more than 8796093022208 "
+				"sectors from [0, 0, 0], which the scene is measured from, along an axis, further than a place can "
+				"be moved exactly."},
 			{R"({"Sector": [0, -8796093022209, 0]})",
-				"The world origin was not set: the sector [0, -8796093022209, 0] is more than 8796093022208 sectors "
-				"from "
-				"[0, 0, 0], which the scene is measured from, along an axis, further than a place can be moved "
-				"exactly."},
+				"The world origin was not set: the sector [0, -8796093022209, 0] is more than 8796093022208 "
+				"sectors from [0, 0, 0], which the scene is measured from, along an axis, further than a place can "
+				"be moved exactly."},
 		};
 		for (const FRefusal& Refusal : Refusals)
 		{
@@ -208,7 +206,13 @@ TEST_SUITE("FEditor world origin")
 			CHECK(GetLocation(Test.Editor, Test.CrateId) == FVector(10.0, 2.0, -3.0));
 			CHECK(Test.Editor.GetViewportCamera() == Test.Camera);
 		}
-		CHECK_FALSE(Test.Editor.ExecuteCommand("Scene.SetWorldOrigin", ParseTestJson("{}")).HasSucceeded());
+		// Without a sector the registry refuses the call, in its own words.
+		const FCommandResult Missing = Test.Editor.ExecuteCommand("Scene.SetWorldOrigin", ParseTestJson("{}"));
+		CHECK_FALSE(Missing.HasSucceeded());
+		CHECK(Missing.GetError() == "The command \"Scene.SetWorldOrigin\" needs the argument \"Sector\".");
+		CHECK(Test.Editor.GetScene().GetWorldOrigin() == FWorldSector{});
+		CHECK(GetLocation(Test.Editor, Test.CrateId) == FVector(10.0, 2.0, -3.0));
+		CHECK(Test.Editor.GetViewportCamera() == Test.Camera);
 		CHECK(Test.Editor.GetHistory().GetUndoStepNames() == StepsBefore);
 
 		// The furthest that a shift reaches is taken.
@@ -225,6 +229,8 @@ TEST_SUITE("FEditor world origin")
 
 		ExecuteOrFail(Test.Editor, "Scene.SetWorldOrigin", R"({"Sector": [0, 0, 1]})");
 		CHECK(Test.Editor.GetScene().GetWorldOrigin() == FWorldSector{0, 0, 1});
+		CHECK(WriteTestJson(ExecuteOrFail(Test.Editor, "Scene.GetWorldOrigin").GetValue()) ==
+			R"({"Sector":[0,0,1],"SectorSize":1024})");
 		CHECK(GetLocation(Test.Editor, Test.CrateId) == FVector(10.0, 2.0, -3.0 - 1024.0));
 		CHECK(Test.Editor.GetViewportCamera() == MoveCamera(Test.Camera, FVector(4.0, 2.0, 6.0 - 1024.0)));
 		ExecuteOrFail(Test.Editor, "Play.Step", R"({"Frames": 2})");
@@ -233,6 +239,8 @@ TEST_SUITE("FEditor world origin")
 		// The scene being edited was never moved, and the camera is back where it is from its origin.
 		ExecuteOrFail(Test.Editor, "Play.Stop");
 		CHECK(Test.Editor.GetScene().GetWorldOrigin() == FWorldSector{});
+		CHECK(WriteTestJson(ExecuteOrFail(Test.Editor, "Scene.GetWorldOrigin").GetValue()) ==
+			R"({"Sector":[0,0,0],"SectorSize":1024})");
 		CHECK(GetLocation(Test.Editor, Test.CrateId) == FVector(10.0, 2.0, -3.0));
 		CHECK(Test.Editor.GetViewportCamera() == Test.Camera);
 		CHECK(Test.Editor.GetHistory().GetUndoStepNames() == StepsBefore);
@@ -332,6 +340,60 @@ TEST_SUITE("FEditor world origin")
 		ExecuteOrFail(Test.Editor, "Scene.SetWorldOrigin", R"({"Sector": [1, 0, 0]})");
 		CHECK(Test.Editor.GetViewportCamera() ==
 			MoveCamera(FViewportCamera(), FViewportCamera().Location - FVector(1024.0, 0.0, 0.0)));
+		CHECK(CountLoggedProblems(Test.LogCapture) == 0);
+	}
+
+	TEST_CASE("Entities copied before Scene.SetWorldOrigin are pasted where their originals are in the world")
+	{
+		FWorldOriginTest Test;
+		FJsonValue CopyArguments = FJsonValue::MakeObject();
+		CopyArguments.SetMember("Entities", ParseTestJson(std::format("[{}]", Test.CrateId)));
+		const FCommandResult Copied = Test.Editor.ExecuteCommand("Entity.Copy", CopyArguments);
+		REQUIRE(Copied.HasSucceeded());
+
+		ExecuteOrFail(Test.Editor, "Scene.SetWorldOrigin", R"({"Sector": [1, 0, 0]})");
+		REQUIRE(GetLocation(Test.Editor, Test.CrateId) == FVector(10.0 - 1024.0, 2.0, -3.0));
+
+		// The document says the sector that it was copied at, and its root is moved from there to the scene's: the copy
+		// is where the crate is, and the lid below it where the lid is below the crate.
+		FJsonValue PasteArguments = FJsonValue::MakeObject();
+		PasteArguments.SetMember("Document", Copied.GetValue());
+		const FCommandResult Pasted = Test.Editor.ExecuteCommand("Entity.Paste", PasteArguments);
+		REQUIRE(Pasted.HasSucceeded());
+		CHECK(WriteTestJson(*Pasted.GetValue().FindMember("Warnings")) == "[]");
+		const FJsonValue& Copies = *Pasted.GetValue().FindMember("Entities");
+		REQUIRE(Copies.GetElements().size() == 1);
+		const int64 CopyId = Copies.GetElements().front().GetInteger();
+		const WEntity* const Copy = Test.Editor.GetScene().FindEntityById(CopyId);
+		REQUIRE(Copy != nullptr);
+		CHECK(Copy->GetParent() == nullptr);
+		CHECK(GetLocation(Test.Editor, CopyId) == FVector(10.0 - 1024.0, 2.0, -3.0));
+		REQUIRE(Copy->GetChildren().size() == 1);
+		CHECK(Copy->GetChildren().front()->GetRelativeTransform().Location == FVector(0.0, 0.5, 0.0));
+		CHECK(CountLoggedProblems(Test.LogCapture) == 0);
+	}
+
+	TEST_CASE("An undo of a move far out gives the entities back their places, and the camera the rounding of the move")
+	{
+		FWorldOriginTest Test;
+		const FViewportCamera Camera = MakeCamera(FVector(4.0, 2.0, 0.3));
+		Test.Editor.SetViewportCamera(Camera);
+		const int64 MarkerId = AddEntity(Test.Editor, "Marker", FVector(0.0, 0.0, 0.3));
+		Test.Editor.BeginStep("Add Marker");
+		Test.Editor.EndStep();
+
+		// Ten billion kilometres from the new origin the places are steps of 2^-9 metres apart, and 0.3 is rounded to
+		// the nearest, 154/512.
+		ExecuteOrFail(Test.Editor, "Scene.SetWorldOrigin", R"({"Sector": [0, 0, -9765625000]})");
+		REQUIRE(GetLocation(Test.Editor, MarkerId).z == 1.0e13 + 154.0 / 512.0);
+
+		// The undo loads the scene as it was written down, so the marker is at 0.3 again; the camera is moved back by
+		// the shift and keeps the rounding.
+		REQUIRE(Test.Editor.Undo() == std::optional<std::string>("Scene.SetWorldOrigin"));
+		CHECK(Test.Editor.GetScene().GetWorldOrigin() == FWorldSector{});
+		CHECK(GetLocation(Test.Editor, MarkerId).z == 0.3);
+		CHECK(Test.Editor.GetViewportCamera().Location.z == 154.0 / 512.0);
+		CHECK(Test.Editor.GetViewportCamera() == MoveCamera(Camera, FVector(4.0, 2.0, 154.0 / 512.0)));
 		CHECK(CountLoggedProblems(Test.LogCapture) == 0);
 	}
 

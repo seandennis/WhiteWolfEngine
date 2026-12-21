@@ -832,7 +832,7 @@ void FEditor::RestoreState(const std::string& State)
 
 void FEditor::FollowSceneOrigin()
 {
-	const FWorldSector& SceneOrigin = GetScene().GetWorldOrigin();
+	const FWorldSector SceneOrigin = GetScene().GetWorldOrigin();
 	if (SceneOrigin == CameraOrigin)
 	{
 		return;

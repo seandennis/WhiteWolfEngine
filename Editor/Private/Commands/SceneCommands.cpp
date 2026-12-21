@@ -195,7 +195,7 @@ namespace
 		// Asked before the scene is, so that the refusal is in words of the command; the scene would refuse it the
 		// same.
 		WScene& Scene = Editor.GetScene();
-		const FWorldSector& OldOrigin = Scene.GetWorldOrigin();
+		const FWorldSector OldOrigin = Scene.GetWorldOrigin();
 		if (!FWorldSector::FindShift(OldOrigin, NewOrigin).has_value())
 		{
 			return FCommandResult::Failure(
@@ -289,12 +289,17 @@ void FSceneCommands::Register(FCommandRegistry& Registry)
 
 	Registry.Register(
 		{"Scene.SetWorldOrigin",
-			"Measures the scene from another sector of the world, without moving anything in the world: every entity "
-			"at the root is moved by the metres between the two sectors, and the camera of the viewport with them, so "
-			"that places far from the origin can be worked with exactly near it. While a game plays it acts on the "
-			"game's copy of the scene, at once, and its physics moves with it; otherwise it is a step of the history. "
-			"Returns the origin as Scene.GetWorldOrigin does. Refused for a sector more than 8796093022208 sectors "
-			"from the one that the scene is measured from along an axis.",
+			std::format("Measures the scene from another sector of the world, without moving anything in the world: "
+						"every entity at the root is moved by the metres between the two sectors, and the camera of "
+						"the viewport "
+						"with them, so that places far from the origin can be worked with exactly near it. While a "
+						"game plays it "
+						"acts on the game's copy of the scene, at once, and its physics moves with it; otherwise it is "
+						"a step of "
+						"the history. Returns the origin as Scene.GetWorldOrigin does. Refused for a sector more than "
+						"{} sectors "
+						"from the one that the scene is measured from along an axis.",
+				FWorldSector::MaxShiftSectors),
 			{FCommandParameter::Required("Sector",
 				ECommandArgumentType::Json,
 				"The sector to measure the scene from: three integers along X, Y and Z, for example [0, 0, 976562500], "

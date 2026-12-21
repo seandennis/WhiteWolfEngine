@@ -4,6 +4,7 @@
 #include "Math/Quat.h"
 #include "Math/Transform.h"
 #include "Math/Vector.h"
+#include "Math/WorldSector.h"
 #include "Object/ObjectGlobals.h"
 #include "Rendering/Image.h"
 #include "Scene/Entity.h"
@@ -1396,7 +1397,41 @@ TEST_SUITE("FViewportGizmo")
 
 		CHECK(GetTransform(Test, Crate) == Moved);
 		CHECK(Test.Editor.GetSelection() == std::vector<int64>{Crate});
+
+		// The command was given inside the step of the drag, which holds both: one undo puts back the place where the
+		// drag began and the origin.
 		CHECK(CountSteps(Test, "Move") == 1);
+		CHECK(CountSteps(Test, "Scene.SetWorldOrigin") == 0);
+		REQUIRE(Test.Editor.ExecuteCommand("Edit.Undo", FJsonValue::MakeObject()).HasSucceeded());
+		CHECK(Test.Editor.GetScene().GetWorldOrigin() == FWorldSector{});
+		CHECK(GetTransform(Test, Crate).Location == FVector(0.0));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A drag goes on in a scene that is measured from another sector than the one at the origin")
+	{
+		FEditorUiTest Test;
+		FJsonValue Arguments = FJsonValue::MakeObject();
+		Arguments.SetMember("Sector", ParseTestJson("[2, 0, -3]"));
+		REQUIRE(Test.Editor.ExecuteCommand("Scene.SetWorldOrigin", Arguments).HasSucceeded());
+		LookFromFront(Test.Editor);
+		const int64 Crate = AddEntity(Test, "Crate", FVector(0.0));
+		Test.Editor.SetSelection({Crate});
+		Test.DrawFrame();
+
+		// The drag compares the origin with the one that it began at, which is this scene's and not the zero sector.
+		PressAt(Test, Test.RequireItem(Handle("X")).GetCenter(), EMouseButton::Left);
+		MoveBy(Test, FVector2D(40.0, 0.0));
+		const double FirstMove = GetTransform(Test, Crate).Location.x;
+		REQUIRE(FirstMove > 0.1);
+		MoveBy(Test, FVector2D(40.0, 0.0));
+		CHECK(Test.Editor.IsStepOpen());
+		CHECK(GetTransform(Test, Crate).Location.x > FirstMove + 0.1);
+		Release(Test, EMouseButton::Left);
+		Test.DrawFrames(3);
+
+		CHECK(CountSteps(Test, "Move") == 1);
+		CHECK(Test.Editor.GetScene().GetWorldOrigin() == FWorldSector{2, 0, -3});
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
