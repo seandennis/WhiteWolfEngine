@@ -1,6 +1,5 @@
 #include "Scene/Component.h"
 
-#include "Object/ObjectGlobals.h"
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
 
@@ -27,10 +26,7 @@ bool WComponent::HasBegunPlay() const
 
 void WComponent::DestroyComponent()
 {
-	if (IsValid(this))
-	{
-		Destroy();
-	}
+	Destroy();
 }
 
 void WComponent::OnAttached()

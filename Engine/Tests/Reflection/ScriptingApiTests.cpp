@@ -2,6 +2,7 @@
 #include "Logging/LogVerbosity.h"
 #include "Math/Transform.h"
 #include "Math/Vector.h"
+#include "Math/WorldSector.h"
 #include "Object/Class.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/ObjectPtr.h"
@@ -417,6 +418,67 @@ TEST_SUITE("Scripting API")
 		CHECK(GetComponentByReflection(*Entity, "WComponent") == Other);
 		CHECK(GetComponentByReflection(*Entity, "WTestScript") == nullptr);
 		CHECK(GetComponentByReflection(*Entity, "WTestAbstractComponent") == nullptr);
+		CHECK(GetSceneWarnings(Capture).empty());
+	}
+
+	TEST_CASE("GetComponentOfClass of an entity that has been destroyed is null and logs nothing")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		WEntity* const Entity = Scene->CreateEntity("Gone");
+		REQUIRE(Entity != nullptr);
+		REQUIRE(Entity->AddComponent<WTestComponent>() != nullptr);
+		Entity->Destroy();
+
+		const FScopedLogCapture Capture;
+		CHECK(GetComponentByReflection(*Entity, "WTestComponent") == nullptr);
+		CHECK(GetComponentByReflection(*Entity, "WComponent") == nullptr);
+		CHECK(Capture.GetMessages().empty());
+	}
+
+	TEST_CASE("A script reads and moves the world origin, and reads and puts an entity's absolute place, by reflection")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		const FScopedTestScene Scene;
+		WEntity* const Root = Scene->CreateEntity("Root");
+		REQUIRE(Root != nullptr);
+		FTransform Transform;
+		Transform.Location = FVector(100.0, 2.0, -3.0);
+		Root->SetRelativeTransform(Transform);
+		const FFunction& GetWorldOrigin = FindApiFunction(WScene::StaticClass(), "GetWorldOrigin");
+		const FFunction& SetWorldOrigin = FindApiFunction(WScene::StaticClass(), "SetWorldOrigin");
+
+		FWorldSector Origin{7, 7, 7};
+		GetWorldOrigin.Invoke(Scene.Get(), {}, &Origin);
+		CHECK(Origin == FWorldSector{0, 0, 0});
+
+		FWorldSector NewOrigin{1, 0, -2};
+		const std::array<void*, 1> OriginArguments{&NewOrigin};
+		bool bMoved = false;
+		SetWorldOrigin.Invoke(Scene.Get(), OriginArguments, &bMoved);
+		CHECK(bMoved);
+		GetWorldOrigin.Invoke(Scene.Get(), {}, &Origin);
+		CHECK(Origin == FWorldSector{1, 0, -2});
+		// The root is measured from the new origin: a sector less along X and two more along Z.
+		CHECK(Root->GetRelativeTransform().Location == FVector(100.0 - 1024.0, 2.0, -3.0 + 2048.0));
+
+		FWorldSector Sector;
+		FVector Location;
+		const std::array<void*, 2> GetArguments{&Sector, &Location};
+		bool bRead = false;
+		FindApiFunction(WEntity::StaticClass(), "GetAbsoluteLocation").Invoke(Root, GetArguments, &bRead);
+		CHECK(bRead);
+		CHECK(Sector == FWorldSector{0, 0, 0});
+		CHECK(Location == FVector(100.0, 2.0, -3.0));
+
+		FWorldSector PutSector{2, 0, -2};
+		FVector PutLocation(-12.5, 4.0, 0.25);
+		const std::array<void*, 2> SetArguments{&PutSector, &PutLocation};
+		bool bPut = false;
+		FindApiFunction(WEntity::StaticClass(), "SetAbsoluteLocation").Invoke(Root, SetArguments, &bPut);
+		CHECK(bPut);
+		CHECK(Root->GetRelativeTransform().Location == FVector(1024.0 - 12.5, 4.0, 0.25));
 		CHECK(GetSceneWarnings(Capture).empty());
 	}
 
