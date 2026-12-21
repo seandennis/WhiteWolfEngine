@@ -20,7 +20,9 @@
  * thread, as everything of the engine runs on the main thread; keep an engine object in a static, which the garbage
  * collector does not see and which would outlive the scene; or hand the engine a pointer into its own code other than
  * through objects, as a function pointer or a callback kept by something of the engine, since a script's library may
- * be loaded again while the engine runs.
+ * be loaded again while the engine runs. A script keeps an object from one frame to the next only in a reflected
+ * TObjectPtr or TWeakObjectPtr property, or by its identifier, never in a raw pointer of its own: the raw pointers that
+ * the scripting API takes and gives are for the call.
  */
 WCLASS()
 class ENGINE_API WScript : public WComponent
