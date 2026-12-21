@@ -269,14 +269,19 @@ TEST_SUITE("WScene")
 		const FScopedTestScene Scene;
 		Scene->SetName("Field");
 		const double Infinity = std::numeric_limits<double>::infinity();
-		WEntity* const Lost = CreatePlaced(*Scene.Get(), "Lost", nullptr, FVector(2.0, 3.0, Infinity), 1.0f);
+		// A root that is lost along each axis in turn, and after them one at a finite place.
+		WEntity* const LostX = CreatePlaced(*Scene.Get(), "LostX", nullptr, FVector(Infinity, 2.0, 3.0), 1.0f);
+		WEntity* const LostY = CreatePlaced(*Scene.Get(), "LostY", nullptr, FVector(2.0, -Infinity, 3.0), 1.0f);
+		WEntity* const LostZ = CreatePlaced(*Scene.Get(), "LostZ", nullptr, FVector(2.0, 3.0, Infinity), 1.0f);
 		WEntity* const Fine = CreatePlaced(*Scene.Get(), "Fine", nullptr, FVector(1.0, 0.0, 0.0), 1.0f);
 
 		const FScopedLogCapture Capture;
 		CHECK(Scene->SetWorldOrigin(MakeSector(1, -1, 1)));
 
 		CHECK(Scene->GetWorldOrigin() == MakeSector(1, -1, 1));
-		CHECK(Lost->GetRelativeTransform().Location == FVector(2.0 - 1024.0, 3.0 + 1024.0, Infinity));
+		CHECK(LostX->GetRelativeTransform().Location == FVector(Infinity, 2.0 + 1024.0, 3.0 - 1024.0));
+		CHECK(LostY->GetRelativeTransform().Location == FVector(2.0 - 1024.0, -Infinity, 3.0 - 1024.0));
+		CHECK(LostZ->GetRelativeTransform().Location == FVector(2.0 - 1024.0, 3.0 + 1024.0, Infinity));
 		CHECK(Fine->GetRelativeTransform().Location == FVector(1.0 - 1024.0, 1024.0, -1024.0));
 		CHECK(Capture.GetMessages().empty());
 	}
