@@ -35,7 +35,8 @@
 #include <vector>
 
 // A game that moves its world origin (D-130): the physics origin moves with the entities by the same whole metres, so
-// that the physics backend is given the numbers that the same game not moved gives it, call for call.
+// that the physics backend is given the numbers that the same game not moved gives it, call for call, within the limits
+// that the decision names.
 
 namespace
 {
@@ -607,8 +608,8 @@ TEST_SUITE("WScene world origin and physics")
 	TEST_CASE("A game moved before it has made a body across zero from a first body at a half metre is a metre off")
 	{
 		// The limit of D-130 as it is: the physics origin is the first body's place rounded to whole metres, a half
-		// away from zero, and a move that takes the first body to the other side of zero along an axis rounds it the
-		// other way.
+		// away from zero, and a move that takes a first body at a half to the other side of zero along an axis rounds
+		// it the other way.
 		const auto Play = [](ERebase Rebase)
 		{
 			const FScopedSceneTest SceneTest;
@@ -635,6 +636,40 @@ TEST_SUITE("WScene world origin and physics")
 		CHECK(Play(ERebase::No) == FVector(0.5, 0.0, 0.0));
 		// Moved, 1,023.5 is rounded to 1,024, and the floor is made half a metre below it: a metre from where the game
 		// not moved has it.
+		CHECK(Play(ERebase::Yes) == FVector(-0.5, 0.0, 0.0));
+		CHECK(Capture.GetMessages().empty());
+	}
+
+	TEST_CASE("A game moved before it has made a body is a metre off where the move rounds the body up onto a half")
+	{
+		// The limit of D-130 as it is: ten billion kilometres out, double precision holds a place to 2^-9 metres, so
+		// the move rounds a first body at 0.4995 metres onto the half above it, which is rounded away from zero.
+		const auto Play = [](ERebase Rebase)
+		{
+			const FScopedSceneTest SceneTest;
+			const FScopedPhysicsRecord Record;
+			const FScopedTestScene Scene;
+			WEntity* const Floor = CreateAt(*Scene.Get(), "Floor", FVector(0.4995, 0.0, 0.0));
+			AddBody(*Floor, EBodyMotion::Static);
+			FPlayServices Services;
+			Services.PhysicsBackend = WTestPhysicsBackend::StaticClass();
+			Scene->BeginPlay(QuarterSecond, Services);
+			if (Rebase == ERebase::Yes)
+			{
+				// A shift of 1e13 metres along X, which puts the floor at 1e13 + 0.5 metres.
+				REQUIRE(Scene->SetWorldOrigin(FWorldSector{-9765625000, 0, 0}));
+			}
+			Scene->StepFrame();
+			Scene->EndPlay();
+			REQUIRE(FTestPhysicsRecord::Get().MadeBodies.size() == 1);
+			return FTestPhysicsRecord::Get().MadeBodies[0].Location;
+		};
+		const FScopedLogCapture Capture;
+
+		// Not moved, 0.4995 is rounded to 0, and the floor is made where it is.
+		CHECK(Play(ERebase::No) == FVector(0.4995, 0.0, 0.0));
+		// Moved, 1e13 + 0.5 is rounded to 1e13 + 1, and the floor is made half a metre below that: the physics origin
+		// is a metre from where the game not moved has it.
 		CHECK(Play(ERebase::Yes) == FVector(-0.5, 0.0, 0.0));
 		CHECK(Capture.GetMessages().empty());
 	}
