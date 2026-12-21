@@ -285,7 +285,8 @@ namespace
 	}
 }
 
-void FViewportToolbar::Draw(FUiFrame& Frame, const FVector2f& PictureCorner, const FVector2f& PictureSize)
+void FViewportToolbar::Draw(
+	FUiFrame& Frame, const FVector2f& PictureCorner, const FVector2f& PictureSize, EViewportKeyboard Keyboard)
 {
 	FEditor& Editor = Frame.Editor;
 	const ImGuiStyle& Style = ImGui::GetStyle();
@@ -304,7 +305,13 @@ void FViewportToolbar::Draw(FUiFrame& Frame, const FVector2f& PictureCorner, con
 	ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, Style.FrameRounding);
 	constexpr ImGuiChildFlags ChildFlags = ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY |
 		ImGuiChildFlags_AlwaysAutoResize | ImGuiChildFlags_AlwaysUseWindowPadding;
-	constexpr ImGuiWindowFlags WindowFlags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+	// Dear ImGui asks the window that has the keyboard, which a click makes the toolbar's own, whether it takes the
+	// library's keys: while they are a game's, the arrow keys, Tab, Space and Enter must not go to the buttons.
+	ImGuiWindowFlags WindowFlags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+	if (Keyboard == EViewportKeyboard::Game)
+	{
+		WindowFlags |= ImGuiWindowFlags_NoNavInputs;
+	}
 	const bool bIsVisible = ImGui::BeginChild("##Toolbar", ImVec2(0.0f, 0.0f), ChildFlags, WindowFlags);
 
 	// The look of the toolbar's own window is not that of the lists that open from it.

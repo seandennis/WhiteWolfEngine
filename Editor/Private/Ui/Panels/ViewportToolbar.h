@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Math/Vector.h"
+#include "Ui/Panels/ViewportKeyboard.h"
 
 #include <array>
 
@@ -28,8 +29,11 @@ public:
 	 *
 	 * @param PictureCorner Where the top left corner of the picture is on the surface, in pixels.
 	 * @param PictureSize The width and the height of the picture, in pixels.
+	 * @param Keyboard Whose the keys are: while they are a game's, the toolbar's window takes none of Dear ImGui's keys
+	 *     that move the mark of the keyboard and press what it is on.
 	 */
-	void Draw(FUiFrame& Frame, const FVector2f& PictureCorner, const FVector2f& PictureSize);
+	void Draw(
+		FUiFrame& Frame, const FVector2f& PictureCorner, const FVector2f& PictureSize, EViewportKeyboard Keyboard);
 
 private:
 	/** How many groups of buttons the toolbar has. */

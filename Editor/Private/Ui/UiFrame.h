@@ -4,6 +4,7 @@
 
 class FEditor;
 class FImportQueue;
+class FInputState;
 class FUiClipboard;
 class FUiContent;
 class FUiItems;
@@ -61,6 +62,18 @@ struct FUiFrame
 	 * the field is done with, so that the mark of the keyboard is hidden again where it was hidden before.
 	 */
 	FUiKeyboardFocus& KeyboardFocus;
+
+	/**
+	 * The window's own input of the frame, as the window was given it, which the viewport gives a game (D-132): not
+	 * what Dear ImGui has taken in, which the library takes in an order of its own and in part later (FUiInput).
+	 */
+	const FInputState& WindowInput;
+
+	/**
+	 * True if the viewport gave the game its keys and mouse in the frame that was laid out before: what the menu bar,
+	 * which is laid out before the viewport, goes by for which of its keys it carries out.
+	 */
+	bool bIsGameFedFromViewport = false;
 
 	/**
 	 * True once the frame has put the panels where the default layout has them, which it does before it lays them out:

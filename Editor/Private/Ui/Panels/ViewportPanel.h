@@ -2,10 +2,13 @@
 
 #include "CoreMinimal.h"
 
+#include "Input/MouseButton.h"
 #include "Math/Vector.h"
 #include "Ui/Panels/ViewportGizmo.h"
 #include "Ui/Panels/ViewportToolbar.h"
 
+#include <array>
+#include <cstddef>
 #include <memory>
 #include <string>
 
@@ -40,6 +43,10 @@ struct FUiFrame;
  *
  * Over the top of the picture lies a toolbar (FViewportToolbar) that sets what the gizmo does, how fast the camera
  * flies and how the scene is shaded.
+ *
+ * While a game plays, its camera shows the picture and the panel has the keyboard, the panel gives the game the keys
+ * and the mouse of the window, from the second such frame on, and lets go of the game in the first frame after that
+ * it does not, or is not laid out (D-132).
  */
 class FViewportPanel
 {
@@ -75,7 +82,26 @@ public:
 		return Navigation != ENavigation::None;
 	}
 
+	/**
+	 * Returns true if the panel gave the game its keys and mouse in the frame that was laid out last, or would have,
+	 * as it does in the first frame of feeding, which feeds nothing.
+	 */
+	bool IsFeedingGame() const
+	{
+		return bWasFeeding;
+	}
+
+	/**
+	 * Lets go of the game that the panel fed, if it did: every key and button of the game's input comes up
+	 * (FInputState::ReleaseAll), and the panel forgets which buttons the game had. For a frame in which the panel is
+	 * not laid out at all, as one of a window that is minimised.
+	 */
+	void StopFeedingGame(FEditor& Editor);
+
 private:
+	/** How many mouse buttons a game is given, all those that have names, which are 0 to 4. */
+	static constexpr std::size_t GameButtonCount = TEnumNames<EMouseButton>::Values.size();
+
 	/** The ways the camera is steered while a mouse button is held down. */
 	enum class ENavigation : uint8
 	{
@@ -121,6 +147,23 @@ private:
 	 */
 	void TakeDraggedContent(FUiFrame& Frame, const FVector2f& PictureCorner, const FVector2f& PictureSize);
 
+	/**
+	 * Returns true if the panel gives the game its keys and mouse in this frame, asked inside the panel's window: a
+	 * game plays and is not paused, its camera shows the picture, and the panel's window or one inside it has the
+	 * keyboard.
+	 */
+	bool ShouldFeedGame(const FUiFrame& Frame) const;
+
+	/**
+	 * Gives the game what the window's input of the frame holds (D-132): the keys that went down and came up, in the
+	 * order they came, but Escape and typed characters; each mouse button that went down over the picture until it
+	 * comes up, wherever the mouse is by then; and the movement of the mouse and the turn of the wheel while the mouse
+	 * is over the picture or a button of the game is held.
+	 *
+	 * @param bIsOverPicture Whether the mouse is over the picture, which the toolbar's window is not.
+	 */
+	void FeedGame(const FUiFrame& Frame, bool bIsOverPicture);
+
 	/** How the camera is being steered, as of the frame that was laid out last. */
 	ENavigation Navigation = ENavigation::None;
 
@@ -135,4 +178,10 @@ private:
 
 	/** True if the frame that was laid out last shows the picture. */
 	bool bIsPictureShown = false;
+
+	/** True if the panel fed the game in the frame that was laid out last, or began to (IsFeedingGame). */
+	bool bWasFeeding = false;
+
+	/** Which mouse buttons, by their values, the game has: went down over the picture and have not come up for it. */
+	std::array<bool, GameButtonCount> GameButtons{};
 };

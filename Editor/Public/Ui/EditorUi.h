@@ -143,7 +143,8 @@ public:
 	 * out of sight: the next of the files that were dropped on the Content Browser is imported, as in a frame that is
 	 * drawn, unless a drop waits to be taken or input waits to be taken in, which are aimed at the picture that was
 	 * shown last. Files dropped in the frame wait to be taken by the first frame that is drawn. The pictures of tiles,
-	 * which nobody sees then, wait.
+	 * which nobody sees then, wait. A game that the viewport gave its keys and mouse to is let go of: every key and
+	 * button of its input comes up (D-132).
 	 *
 	 * @param Input What the window's keyboard and mouse did since the last frame, of which only the drops of files
 	 * are kept.

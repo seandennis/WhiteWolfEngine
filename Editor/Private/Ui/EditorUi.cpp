@@ -184,9 +184,10 @@ struct FEditorUi::FImplementation
 	 * Lays out one frame of the user interface: the menu bar, the toolbar and the status bar, the space the panels are
 	 * docked in between them, and the panels.
 	 *
+	 * @param Input The window's input of the frame, which the viewport gives a game that it feeds.
 	 * @return False, with the reason in OutError, if a panel could not get what it draws with.
 	 */
-	bool LayOut(bool bForceContentRefresh, std::string& OutError)
+	bool LayOut(const FInputState& Input, bool bForceContentRefresh, std::string& OutError)
 	{
 		// What the frame before asked for of the pictures of tiles and tabs, and of the packages of opened files, is
 		// kept. What letting go of a dragged tile would do is said anew in each frame.
@@ -233,8 +234,10 @@ struct FEditorUi::FImplementation
 			Previews,
 			Statistics,
 			Clipboard,
-			KeyboardFocus};
+			KeyboardFocus,
+			Input};
 		Frame.bIsContentDrawerOpen = ContentDrawer.IsOpen();
+		Frame.bIsGameFedFromViewport = Viewport.IsFeedingGame();
 		MenuBar.Draw(Frame);
 		Toolbar.Draw(Frame);
 		StatusBar.Draw(Frame);
@@ -456,7 +459,7 @@ bool FEditorUi::Draw(FRenderTarget& Target, const FInputState& Input, double Del
 	const bool bHasRegainedFocus = Input.HasFocus() && !Ui.bHadFocus;
 	Ui.bHadFocus = Input.HasFocus();
 	ImGui::NewFrame();
-	const bool bWasLaidOut = Ui.LayOut(bHasRegainedFocus, OutError);
+	const bool bWasLaidOut = Ui.LayOut(Input, bHasRegainedFocus, OutError);
 	// A frame that was begun is ended whatever happened in it.
 	ImGui::Render();
 	if (!bWasLaidOut)
@@ -529,6 +532,10 @@ void FEditorUi::WorkWhileHidden(const FInputState& Input)
 	// that waits to be taken in, are aimed at the picture that was shown last, which an import would change.
 	Implementation->HoldDrops(Input);
 	ImGui::SetCurrentContext(Implementation->Context);
+
+	// A window that is drawn nothing has no viewport with the keyboard: the game that it gave its keys and mouse to is
+	// let go of now, not in the frame in which the window is drawn again.
+	Implementation->Viewport.StopFeedingGame(Implementation->Editor);
 	if (Implementation->WaitingDrops.empty() && !Implementation->UiInput.HasWaitingInput())
 	{
 		Implementation->Imports.ImportNext(Implementation->Editor, Implementation->Requests);

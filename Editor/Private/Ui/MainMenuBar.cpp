@@ -139,6 +139,12 @@ namespace
 			return;
 		}
 
+		// While the viewport gives the game its keys, they are the game's.
+		if (Frame.bIsGameFedFromViewport)
+		{
+			return;
+		}
+
 		// A letter that comes as a text field opens is meant for the field. The library keeps a letter from a
 		// shortcut only once the field has the keyboard, which is a frame later.
 		if (IsTextFieldTakingKeyboard())
@@ -339,33 +345,38 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 			// field opens, to copy the name that it shows, to paste one or to clear it: in the frames in which the
 			// library still gives them to the menu bar, they are lost, and not turned on the scene.
 			const bool bIsFieldTakingKeyboard = IsTextFieldTakingKeyboard();
-			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_Z) && !bIsFieldTakingKeyboard)
+
+			// While the viewport gives the game its keys, they are the game's: of the menu bar's keys only Escape and
+			// Alt+P, which stop and play the game, are carried out. The others are still asked for in every frame, as a
+			// key goes to whoever asked for it in the frame before, and what they ask is thrown away (D-132).
+			const bool bIsGameFed = Frame.bIsGameFedFromViewport;
+			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_Z) && !bIsFieldTakingKeyboard && !bIsGameFed)
 			{
 				FUiCommands::Undo(Frame.Editor);
 			}
 			const bool bWantsRedo = IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_Y) ||
 				IsShortcutPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z);
-			if (bWantsRedo && !bIsFieldTakingKeyboard)
+			if (bWantsRedo && !bIsFieldTakingKeyboard && !bIsGameFed)
 			{
 				FUiCommands::Redo(Frame.Editor);
 			}
-			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_C) && !bIsFieldTakingKeyboard)
+			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_C) && !bIsFieldTakingKeyboard && !bIsGameFed)
 			{
 				FUiCommands::CopyEntitiesToClipboard(Frame.Editor, Frame.Clipboard, Frame.Editor.GetSelection());
 			}
-			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_V) && !bIsFieldTakingKeyboard)
+			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_V) && !bIsFieldTakingKeyboard && !bIsGameFed)
 			{
 				FUiCommands::PasteEntitiesFromClipboard(Frame.Editor, Frame.Clipboard);
 			}
-			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_D))
+			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_D) && !bIsGameFed)
 			{
 				FUiCommands::DuplicateEntities(Frame.Editor, Frame.Editor.GetSelection());
 			}
-			if (IsShortcutPressed(ImGuiKey_Delete) && !bIsFieldTakingKeyboard)
+			if (IsShortcutPressed(ImGuiKey_Delete) && !bIsFieldTakingKeyboard && !bIsGameFed)
 			{
 				FUiCommands::DeleteEntities(Frame.Editor, Frame.Editor.GetSelection());
 			}
-			if (IsShortcutPressed(ImGuiKey_F2))
+			if (IsShortcutPressed(ImGuiKey_F2) && !bIsGameFed)
 			{
 				RenameSelection(Frame);
 			}
@@ -374,7 +385,7 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 			// Ctrl+Space opens the Content Drawer, or closes it, which the drawer does when it is laid out. Not while a
 			// mouse button is held: what the hand is in the middle of, as a drag of the gizmo, would lose the keyboard
 			// to the drawer. The question comes first, so that the key is asked for in every frame.
-			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_Space) && !ImGui::IsAnyMouseDown())
+			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiKey_Space) && !ImGui::IsAnyMouseDown() && !bIsGameFed)
 			{
 				Frame.Requests.bToggleContentDrawer = true;
 			}

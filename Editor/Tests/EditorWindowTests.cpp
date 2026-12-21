@@ -12,6 +12,7 @@
 #include "Platform/Platform.h"
 #include "Platform/ScopedHeadlessPlatform.h"
 #include "Platform/Window.h"
+#include "Rendering/CameraComponent.h"
 #include "Rendering/Image.h"
 #include "Rendering/ImageFile.h"
 #include "Rendering/RenderDevice.h"
@@ -417,6 +418,59 @@ TEST_SUITE("FEditorWindow")
 		CHECK(Test.Window->HasArea());
 		Test.RunFrame();
 		CHECK_FALSE(ReadTestTarget(*Test.Window->GetPicture()).GetPixels() == Shown.GetPixels());
+		Test.Editor.StopPlay();
+		CHECK(CountLoggedErrors(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A minimised window lets go of the game that its viewport gave its keys and mouse to")
+	{
+		FEditorWindowTest Test;
+		WEntity* const Eye = Test.Editor.GetScene().CreateEntity("Eye");
+		REQUIRE(Eye != nullptr);
+		Eye->SetWorldLocation(FVector(0.0, 0.0, 10.0));
+		REQUIRE(Eye->AddComponent<WCameraComponent>() != nullptr);
+		WEntity* const Entity = Test.Editor.GetScene().CreateEntity("Reader");
+		REQUIRE(Entity != nullptr);
+		WEditorTestInputReaderComponent* const Reader = Entity->AddComponent<WEditorTestInputReaderComponent>();
+		REQUIRE(Reader != nullptr);
+		Reader->Keys = {EKey::A};
+		Test.RunFrames(3);
+		const std::optional<FUiRectangle> Picture = Test.Window->GetUi().FindItem("Viewport");
+		REQUIRE(Picture.has_value());
+
+		// The game plays, the viewport is given the keyboard by a click, and A goes down.
+		Test.Editor.StartPlay();
+		FInputState& Input = Test.Window->GetWindow().GetInput();
+		FPlatform::PollEvents();
+		Input.HandleMouseMove(Picture->GetCenter());
+		Test.DrawFrame();
+		for (const EInputEvent Event : {EInputEvent::Pressed, EInputEvent::Released})
+		{
+			FPlatform::PollEvents();
+			Input.HandleMouseButtonEvent(EMouseButton::Left, Event);
+			Test.DrawFrame();
+		}
+		Test.RunFrames(2);
+		FPlatform::PollEvents();
+		Input.HandleKeyEvent(EKey::A, EInputEvent::Pressed);
+		Test.DrawFrame();
+		Test.RunFrames(2);
+		std::vector<std::string>& Frames = FEditorTestInputRecord::Get().Frames;
+		REQUIRE_FALSE(Frames.empty());
+		CHECK(Frames.back().starts_with("A down |"));
+		CHECK(std::count_if(Frames.begin(),
+				  Frames.end(),
+				  [](const std::string& Line) { return Line.starts_with("A pressed down |"); }) == 1);
+
+		// Minimised, the window is drawn nothing, and the game, which goes on, sees A come up.
+		Frames.clear();
+		Test.Window->GetWindow().Minimize();
+		Test.RunFrames(3);
+		REQUIRE_FALSE(Frames.empty());
+		CHECK(std::count_if(Frames.begin(),
+				  Frames.end(),
+				  [](const std::string& Line) { return Line.starts_with("A released up |"); }) == 1);
+		CHECK(Frames.back().starts_with("A up |"));
 		Test.Editor.StopPlay();
 		CHECK(CountLoggedErrors(Test.Capture) == 0);
 	}

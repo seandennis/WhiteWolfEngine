@@ -1,7 +1,14 @@
 #include "Ui/Panels/ViewportPanel.h"
 
 #include "Editor.h"
+#include "Input/InputEvent.h"
+#include "Input/InputState.h"
+#include "Input/Key.h"
+#include "Input/KeyboardEvent.h"
+#include "Input/MouseButton.h"
 #include "Math/Ray.h"
+#include "Play/PlayState.h"
+#include "Reflection/EnumValueName.h"
 #include "Rendering/CameraView.h"
 #include "Rendering/RenderDevice.h"
 #include "Rendering/RenderTarget.h"
@@ -13,6 +20,7 @@
 #include "Scene/Scene.h"
 #include "Ui/ImGuiLibrary.h"
 #include "Ui/Panels/UiPanel.h"
+#include "Ui/Panels/ViewportKeyboard.h"
 #include "Ui/UiCommands.h"
 #include "Ui/UiDraggedContent.h"
 #include "Ui/UiFrame.h"
@@ -55,17 +63,32 @@ bool FViewportPanel::Draw(FUiFrame& Frame, FRenderDevice& Device, std::string& O
 	// frame. A frame without the picture ends the steering, whatever takes the picture away.
 	const ENavigation Continued = Navigation;
 	Navigation = ENavigation::None;
+
+	// A panel that is not laid out has no keyboard to give the game: the game is let go of in that frame, whatever took
+	// the panel away.
 	if (!Frame.Workspace.bShowViewport)
 	{
 		Gizmo.LetGo(Frame);
+		StopFeedingGame(Frame.Editor);
 		return true;
+	}
+
+	// While the game has the keys, Dear ImGui's own are not taken in the panel's window: the arrow keys, Tab, Space and
+	// Enter would move the mark of the keyboard and press what it is on, and Alt by itself would take the keyboard to
+	// the menus. The library asks the window that has the keyboard, so the toolbar's is given the same.
+	const EViewportKeyboard Keyboard = bWasFeeding ? EViewportKeyboard::Game : EViewportKeyboard::Editor;
+	ImGuiWindowFlags PanelFlags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+	if (Keyboard == EViewportKeyboard::Game)
+	{
+		PanelFlags |= ImGuiWindowFlags_NoNavInputs;
 	}
 
 	// The picture reaches the edges of the panel.
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-	const bool bIsVisible = FUiPanel::Begin(
-		Frame, Title, Frame.Workspace.bShowViewport, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+	const bool bIsVisible = FUiPanel::Begin(Frame, Title, Frame.Workspace.bShowViewport, PanelFlags);
 	ImGui::PopStyleVar();
+
+	bool bIsFeeding = false;
 
 	bool bSucceeded = true;
 	if (bIsVisible)
@@ -106,6 +129,10 @@ bool FViewportPanel::Draw(FUiFrame& Frame, FRenderDevice& Device, std::string& O
 			// letting go of it does not hand the keyboard to the row of tabs, as Alt by itself does elsewhere.
 			ImGui::SetItemKeyOwner(ImGuiMod_Alt);
 
+			// Over the toolbar, a window of its own, the mouse is not over the picture; while a button is held on the
+			// picture, which then holds the mouse, it is wherever the mouse is.
+			const bool bIsOverPicture = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+
 			// What a tile of the Content Browser that is let go of on the picture puts down is selected at once, so
 			// that the gizmo, laid out next, is on it in this frame. While a tile is held, the mouse is the tile's,
 			// and nothing below steers, selects or takes anything with it.
@@ -134,7 +161,16 @@ bool FViewportPanel::Draw(FUiFrame& Frame, FRenderDevice& Device, std::string& O
 
 			// The toolbar comes last. Everything before it asks what the mouse does on the picture, which is the
 			// item that was laid out last until the toolbar is.
-			Toolbar.Draw(Frame, Corner, Size);
+			Toolbar.Draw(Frame, Corner, Size, Keyboard);
+
+			// The frame in which feeding begins feeds nothing: the keys that began the game or let it go on, and the
+			// click that gave the panel the keyboard, are not the game's, and a key or a button that was down then is
+			// the game's once it goes down again.
+			bIsFeeding = ShouldFeedGame(Frame);
+			if (bIsFeeding && bWasFeeding)
+			{
+				FeedGame(Frame, bIsOverPicture);
+			}
 		}
 	}
 	ImGui::End();
@@ -144,7 +180,96 @@ bool FViewportPanel::Draw(FUiFrame& Frame, FRenderDevice& Device, std::string& O
 	{
 		Gizmo.LetGo(Frame);
 	}
+
+	// The first frame that does not feed the game lets go of it: paused or stopped, its camera gone, the keyboard
+	// elsewhere, or the panel behind another tab.
+	if (bIsFeeding)
+	{
+		bWasFeeding = true;
+	}
+	else
+	{
+		StopFeedingGame(Frame.Editor);
+	}
 	return bSucceeded;
+}
+
+void FViewportPanel::StopFeedingGame(FEditor& Editor)
+{
+	if (bWasFeeding)
+	{
+		// The input of a game that stopped since is gone with it, and a new game has a new one, in which nothing is
+		// down.
+		FInputState* const GameInput = Editor.GetPlayInput();
+		if (GameInput != nullptr)
+		{
+			GameInput->ReleaseAll();
+		}
+	}
+	bWasFeeding = false;
+	GameButtons.fill(false);
+}
+
+bool FViewportPanel::ShouldFeedGame(const FUiFrame& Frame) const
+{
+	const FEditor& Editor = Frame.Editor;
+	return Editor.GetPlayState() == EPlayState::Playing && Editor.IsGameCameraShown() &&
+		ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
+}
+
+void FViewportPanel::FeedGame(const FUiFrame& Frame, bool bIsOverPicture)
+{
+	FInputState* const GameInput = Frame.Editor.GetPlayInput();
+	WW_CHECKF(GameInput != nullptr, "The viewport fed a game while none was playing");
+	const FInputState& WindowInput = Frame.WindowInput;
+
+	// The keys in the order they came. A typed character is no key, and Escape is never the game's: where it is free
+	// it stops the game, and where it is not, as while a button is held on the picture, it does nothing.
+	for (const FKeyboardEvent& Event : WindowInput.GetKeyboardEvents())
+	{
+		if (Event.Key != EKey::Unknown && Event.Key != EKey::Escape)
+		{
+			GameInput->HandleKeyEvent(Event.Key, Event.Event);
+		}
+	}
+
+	// A button that goes down over the picture is the game's until it comes up, wherever the mouse is by then. Of each
+	// button, one that the game has comes up first, where the frame says that it came up or the window no longer holds
+	// it down, as after a release and a press within the frame; then one that the game has not goes down where it went
+	// down over the picture, and up again where the window does not hold it down, as after a press and a release. So
+	// after the frame a button is down in the game only if the window holds it down.
+	const auto HasAnyButton = [this]()
+	{
+		return std::find(GameButtons.begin(), GameButtons.end(), true) != GameButtons.end();
+	};
+	const bool bHadButton = HasAnyButton();
+	for (const TEnumValueName<EMouseButton>& Entry : TEnumNames<EMouseButton>::Values)
+	{
+		const EMouseButton Button = Entry.Value;
+		bool& bHasButton = GameButtons[static_cast<std::size_t>(Button)];
+		if (bHasButton && (WindowInput.WasMouseButtonReleased(Button) || !WindowInput.IsMouseButtonDown(Button)))
+		{
+			GameInput->HandleMouseButtonEvent(Button, EInputEvent::Released);
+			bHasButton = false;
+		}
+		if (!bHasButton && bIsOverPicture && WindowInput.WasMouseButtonPressed(Button))
+		{
+			GameInput->HandleMouseButtonEvent(Button, EInputEvent::Pressed);
+			bHasButton = true;
+			if (!WindowInput.IsMouseButtonDown(Button))
+			{
+				GameInput->HandleMouseButtonEvent(Button, EInputEvent::Released);
+				bHasButton = false;
+			}
+		}
+	}
+
+	// The mouse moves and its wheel turns for the game over the picture, and wherever a button of the game is held.
+	if (bIsOverPicture || bHadButton || HasAnyButton())
+	{
+		GameInput->HandleMouseMovement(WindowInput.GetMouseDelta());
+		GameInput->HandleScroll(WindowInput.GetScrollDelta());
+	}
 }
 
 void FViewportPanel::Navigate(FUiFrame& Frame, int32 PictureHeight, ENavigation Continued)
