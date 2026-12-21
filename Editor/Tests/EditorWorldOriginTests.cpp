@@ -246,6 +246,18 @@ TEST_SUITE("FEditor world origin")
 		CHECK(CountLoggedProblems(Test.LogCapture) == 0);
 	}
 
+	TEST_CASE("Scene.SetWorldOrigin given a sector alone keeps the rebase distance that the scene has")
+	{
+		FWorldOriginTest Test;
+		ExecuteOrFail(Test.Editor, "Scene.SetWorldOrigin", R"({"RebaseDistance": 750})");
+
+		const FCommandResult Result = ExecuteOrFail(Test.Editor, "Scene.SetWorldOrigin", R"({"Sector": [0, 0, 1]})");
+		CHECK(WriteTestJson(Result.GetValue()) == R"({"Sector":[0,0,1],"SectorSize":1024,"RebaseDistance":750.0})");
+		CHECK(Test.Editor.GetScene().GetWorldOrigin() == FWorldSector{0, 0, 1});
+		CHECK(Test.Editor.GetScene().GetOriginRebaseDistance() == 750.0);
+		CHECK(CountLoggedProblems(Test.LogCapture) == 0);
+	}
+
 	TEST_CASE("Scene.SetWorldOrigin given both a sector and a distance takes both as one step")
 	{
 		FWorldOriginTest Test;
