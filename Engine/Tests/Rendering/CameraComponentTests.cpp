@@ -8,6 +8,7 @@
 #include "Math/Vector.h"
 #include "Object/Class.h"
 #include "Object/ObjectPtr.h"
+#include "Object/WeakObjectPtr.h"
 #include "Reflection/Function.h"
 #include "Reflection/FunctionFlags.h"
 #include "Reflection/Property.h"
@@ -88,7 +89,8 @@ TEST_SUITE("WCameraComponent")
 		REQUIRE(Parent != nullptr);
 		FTransform ParentTransform;
 		ParentTransform.Location = FVector(1.0e13, 5.0, -3.0e12);
-		ParentTransform.Rotation = glm::angleAxis(glm::radians(90.0f), FVector3f(0.0f, 1.0f, 0.0f));
+		// A half turn about Y, whose quaternion is exact in single precision, so that the place below it is exact too.
+		ParentTransform.Rotation = FQuat(0.0f, 0.0f, 1.0f, 0.0f);
 		ParentTransform.Scale = FVector3f(2.0f);
 		Parent->SetRelativeTransform(ParentTransform);
 		WEntity* const Child = Scene->CreateEntity("Eye", Parent);
@@ -106,10 +108,11 @@ TEST_SUITE("WCameraComponent")
 		const FCameraView View = Camera->MakeView();
 		const FTransform World = Child->GetWorldTransform();
 		CHECK(View.Location == World.Location);
-		// The parent turns the child's place a quarter around Y and doubles it: its X becomes -Z, two metres long.
-		CHECK(View.Location.x == doctest::Approx(1.0e13));
+		// The parent turns the child's place half around Y and doubles it: its X becomes -X, two metres long, and a
+		// whole number of metres from a whole number of metres is exact so far out.
+		CHECK(View.Location.x == 1.0e13 - 2.0);
 		CHECK(View.Location.y == 5.5);
-		CHECK(View.Location.z == doctest::Approx(-3.0e12 - 2.0));
+		CHECK(View.Location.z == -3.0e12);
 		const FQuat Expected = glm::normalize(ParentTransform.Rotation * ChildTransform.Rotation);
 		CHECK(View.Rotation.w == doctest::Approx(Expected.w));
 		CHECK(View.Rotation.x == doctest::Approx(Expected.x));
@@ -462,6 +465,73 @@ TEST_SUITE("WScene game camera")
 		}
 		CHECK(GetSceneWarnings(Capture).size() == 2);
 		Scene->EndPlay();
+	}
+
+	TEST_CASE("The game camera that is destroyed gives way to the next at once, and the last to none")
+	{
+		const FScopedSceneTest SceneTest;
+		const std::string SecondWarning = "Entity 'Second', WCameraComponent 6: another camera comes before it in the "
+										  "scene, so the game is not seen through it.";
+		{
+			// Destroyed between frames.
+			const FScopedTestScene Scene;
+			WCameraComponent* const First = AddCamera(*Scene.Get(), "First");
+			WCameraComponent* const Second = AddCamera(*Scene.Get(), "Second");
+			REQUIRE(Scene->CreateEntity("Spacer") != nullptr);
+
+			FScopedLogCapture Capture;
+			Scene->BeginPlay();
+			Scene->StepFrame();
+			REQUIRE(Scene->FindGameCamera() == First);
+			First->GetOwner()->Destroy();
+			CHECK(Scene->FindGameCamera() == Second);
+			Scene->StepFrame();
+			CHECK(Scene->FindGameCamera() == Second);
+			Second->GetOwner()->Destroy();
+			CHECK(Scene->FindGameCamera() == nullptr);
+			Scene->StepFrame();
+			CHECK(Scene->FindGameCamera() == nullptr);
+			Scene->EndPlay();
+			CHECK(GetSceneWarnings(Capture) ==
+				std::vector<std::string>{"Entity 'Second', WCameraComponent 4: another "
+										 "camera comes before it in the scene, so the "
+										 "game is not seen through it."});
+		}
+		{
+			// Destroyed from a tick, by a component that ticks before both.
+			const FScopedTestScene Scene;
+			WEntity* const Early = Scene->CreateEntity("Early");
+			REQUIRE(Early != nullptr);
+			REQUIRE(Early->AddComponent<WTestPlayComponent>() != nullptr);
+			WCameraComponent* const First = AddCamera(*Scene.Get(), "First");
+			WCameraComponent* const Second = AddCamera(*Scene.Get(), "Second");
+			const TWeakObjectPtr<WCameraComponent> WeakFirst(First);
+			const TWeakObjectPtr<WCameraComponent> WeakSecond(Second);
+			std::vector<WCameraComponent*> Found;
+			FTestComponentStats::Get().OnTick = [&](WTestComponent& Component)
+			{
+				const int64 Frame = Component.GetScene()->GetPlayedFrameCount();
+				WCameraComponent* const Doomed =
+					Frame == 1 ? WeakFirst.Get() : (Frame == 3 ? WeakSecond.Get() : nullptr);
+				if (Doomed != nullptr)
+				{
+					Doomed->GetOwner()->Destroy();
+					Found.push_back(Component.GetScene()->FindGameCamera());
+				}
+			};
+
+			FScopedLogCapture Capture;
+			Scene->BeginPlay();
+			Scene->StepFrame();
+			CHECK(Scene->FindGameCamera() == Second);
+			Scene->StepFrame();
+			CHECK(Scene->FindGameCamera() == Second);
+			Scene->StepFrame();
+			CHECK(Scene->FindGameCamera() == nullptr);
+			Scene->EndPlay();
+			CHECK(Found == std::vector<WCameraComponent*>{Second, nullptr});
+			CHECK(GetSceneWarnings(Capture) == std::vector<std::string>{SecondWarning});
+		}
 	}
 
 	TEST_CASE("The scene's FindGameCamera is a pure function of the category Camera, which a script calls")

@@ -7,7 +7,6 @@
 #include "Object/ObjectGlobals.h"
 #include "Object/ObjectPtr.h"
 #include "Physics/BoxColliderComponent.h"
-#include "Physics/ColliderComponent.h"
 #include "Reflection/Function.h"
 #include "Reflection/FunctionFlags.h"
 #include "Scene/Component.h"
@@ -20,8 +19,10 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <format>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -111,13 +112,17 @@ namespace
 
 TEST_SUITE("Scripting API")
 {
-	TEST_CASE("The functions of the scripting API are reflected in their categories, pure where they change and log "
-			  "nothing")
+	TEST_CASE(
+		"The functions of the scripting API are reflected in their categories, pure where they change nothing and "
+		"log nothing")
 	{
 		const WClass* const Scene = WScene::StaticClass();
 		const WClass* const Entity = WEntity::StaticClass();
 		const WClass* const Component = WComponent::StaticClass();
+		// Every reflected function of the three classes, each with its category and whether it is pure.
 		const std::vector<FApiFunction> Functions{
+			{Scene, "GetName", "Scene", true},
+			{Scene, "SetName", "Scene", false},
 			{Scene, "CreateEntity", "Scene", false},
 			{Scene, "DestroyEntity", "Scene", false},
 			{Scene, "FindEntityByName", "Scene", true},
@@ -133,8 +138,18 @@ TEST_SUITE("Scripting API")
 			{Scene, "GetOriginRebaseDistance", "World", true},
 			{Scene, "SetOriginRebaseDistance", "World", false},
 			{Scene, "IsKeyDown", "Input", true},
+			{Scene, "WasKeyPressed", "Input", true},
+			{Scene, "WasKeyReleased", "Input", true},
+			{Scene, "IsMouseButtonDown", "Input", true},
+			{Scene, "WasMouseButtonPressed", "Input", true},
+			{Scene, "WasMouseButtonReleased", "Input", true},
 			{Scene, "GetMouseMovement", "Input", true},
+			{Scene, "GetScroll", "Input", true},
 			{Scene, "RayCastPhysics", "Physics", false},
+			{Entity, "GetName", "Entity", true},
+			{Entity, "SetName", "Entity", false},
+			{Entity, "GetId", "Entity", true},
+			{Entity, "GetScene", "Entity", true},
 			{Entity, "AddComponentOfClass", "Component", false},
 			{Entity, "GetComponentOfClass", "Component", false},
 			{Entity, "GetComponents", "Component", true},
@@ -142,9 +157,17 @@ TEST_SUITE("Scripting API")
 			{Entity, "GetParent", "Hierarchy", true},
 			{Entity, "GetChildren", "Hierarchy", true},
 			{Entity, "SetParent", "Hierarchy", false},
+			{Entity, "GetRelativeTransform", "Transform", true},
+			{Entity, "SetRelativeTransform", "Transform", false},
+			{Entity, "GetWorldTransform", "Transform", true},
+			{Entity, "SetWorldTransform", "Transform", false},
+			{Entity, "GetWorldLocation", "Transform", true},
+			{Entity, "SetWorldLocation", "Transform", false},
 			{Entity, "GetAbsoluteLocation", "World", true},
 			{Entity, "SetAbsoluteLocation", "World", false},
 			{Component, "GetOwner", "Component", true},
+			{Component, "GetScene", "Component", true},
+			{Component, "GetId", "Component", true},
 			{Component, "DestroyComponent", "Component", false},
 		};
 		for (const FApiFunction& Expected : Functions)
@@ -155,8 +178,21 @@ TEST_SUITE("Scripting API")
 			CHECK(Function.HasAnyFlags(EFunctionFlags::BlueprintPure) == Expected.bIsPure);
 			CHECK(Function.HasAnyFlags(EFunctionFlags::BlueprintCallable) == !Expected.bIsPure);
 		}
-	}
 
+		// And the table is whole: a function that one of the classes gains is a row of it, or this fails.
+		for (const WClass* const Class : {Scene, Entity, Component})
+		{
+			for (const std::unique_ptr<FFunction>& Function : Class->GetOwnFunctions())
+			{
+				const std::string_view Name = Function->GetName();
+				CAPTURE(Name);
+				const bool bIsInTable = std::any_of(Functions.begin(),
+					Functions.end(),
+					[Class, Name](const FApiFunction& Row) { return Row.Class == Class && Row.Name == Name; });
+				CHECK(bIsInTable);
+			}
+		}
+	}
 	TEST_CASE("A script makes entities, finds them by name and destroys them with everything below them")
 	{
 		const FScopedSceneTest SceneTest;

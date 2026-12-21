@@ -453,5 +453,47 @@ TEST_SUITE("WScene input")
 		double Scroll = -1.0;
 		GetScroll->Invoke(Scene, {}, &Scroll);
 		CHECK(Scroll == 3.0);
+
+		// The other five, each called by reflection as what it asks holds and as it does not.
+		const auto Ask = [Scene](std::string_view Name, auto Value)
+		{
+			CAPTURE(Name);
+			const FFunction* const Function = WScene::StaticClass()->FindFunction(std::string(Name));
+			REQUIRE(Function != nullptr);
+			const std::array<void*, 1> Arguments{&Value};
+			// Asked into a false and into a true, so that an answer that is not written cannot pass for either.
+			bool bFromFalse = false;
+			Function->Invoke(Scene, Arguments, &bFromFalse);
+			bool bFromTrue = true;
+			Function->Invoke(Scene, Arguments, &bFromTrue);
+			REQUIRE(bFromFalse == bFromTrue);
+			return bFromFalse;
+		};
+		Session.GetInput().HandleKeyEvent(EKey::W, EInputEvent::Released);
+		Session.GetInput().HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Pressed);
+		CHECK_FALSE(Ask("WasKeyPressed", EKey::W));
+		CHECK(Ask("WasKeyReleased", EKey::W));
+		CHECK(Ask("IsMouseButtonDown", EMouseButton::Left));
+		CHECK(Ask("WasMouseButtonPressed", EMouseButton::Left));
+		CHECK_FALSE(Ask("WasMouseButtonReleased", EMouseButton::Left));
+		// A key and a button that are up and were never down were not let go of either.
+		CHECK_FALSE(Ask("WasKeyReleased", EKey::A));
+		CHECK_FALSE(Ask("WasMouseButtonReleased", EMouseButton::Right));
+
+		// The button held from the frame before, and the key pressed again.
+		Session.Step(1);
+		Session.GetInput().HandleKeyEvent(EKey::W, EInputEvent::Pressed);
+		CHECK(Ask("WasKeyPressed", EKey::W));
+		CHECK_FALSE(Ask("WasKeyReleased", EKey::W));
+		CHECK(Ask("IsMouseButtonDown", EMouseButton::Left));
+		CHECK_FALSE(Ask("WasMouseButtonPressed", EMouseButton::Left));
+		CHECK_FALSE(Ask("WasMouseButtonReleased", EMouseButton::Left));
+
+		// The key held from the frame before, and the button let go of.
+		Session.Step(1);
+		Session.GetInput().HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Released);
+		CHECK_FALSE(Ask("WasKeyPressed", EKey::W));
+		CHECK_FALSE(Ask("IsMouseButtonDown", EMouseButton::Left));
+		CHECK(Ask("WasMouseButtonReleased", EMouseButton::Left));
 	}
 }
