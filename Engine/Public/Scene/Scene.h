@@ -180,8 +180,8 @@ public:
 	 * above zero, if the physics backend is not a class of physics backend, is abstract or makes no physics scene, if
 	 * the audio engine is one that the frames of a game advance and another game plays with it, unless this game's
 	 * frames are longer than a second, so that it is not heard and does not take the engine, or if it is called
-	 * from inside a component's BeginPlay, Tick or EndPlay, a collision or trigger callback, or OnWorldOriginShifted in
-	 * a game.
+	 * from inside a component's BeginPlay, Tick or EndPlay, a collision or trigger callback, or OnWorldOriginShifted,
+	 * in a game or not.
 	 *
 	 * @param FrameSeconds The game time that a frame stands for.
 	 * @param Services What the game is given from outside the scene.

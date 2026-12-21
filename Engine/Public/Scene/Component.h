@@ -138,7 +138,8 @@ protected:
 	 * of the world of its own, outside the transforms of entities, moves it by the shift here. In a game the call is a
 	 * play call (D-082), from which the scene's BeginPlay, StepFrame and EndPlay, and its destruction, are fatal
 	 * errors and SetWorldOrigin is kept and done at the end of the next frame that is played, also where the telling
-	 * was at the end of a frame; outside a game SetWorldOrigin is refused from it.
+	 * was at the end of a frame; outside a game SetWorldOrigin is refused from it, and the scene's BeginPlay is a fatal
+	 * error from it.
 	 * Overrides call Super::OnWorldOriginShifted.
 	 *
 	 * @param Shift What was subtracted from every place of the world, in metres: the place that was at Shift is at

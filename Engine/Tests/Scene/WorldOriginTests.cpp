@@ -1029,4 +1029,32 @@ TEST_SUITE("WComponent OnWorldOriginShifted")
 			}
 		}
 	}
+
+	TEST_CASE("Outside a game a component that is told cannot begin a game")
+	{
+		const FShiftTest Test;
+		FTestComponentStats::Get().OnWorldOriginShifted = [](WTestComponent& Component, const FVector&)
+		{
+			Component.GetScene()->BeginPlay();
+		};
+		const FScopedLogCapture Capture;
+
+		CHECK_THROWS_AS(Test.Scene->SetWorldOrigin(MakeSector(1, 0, 0)), FFatalErrorException);
+		FTestComponentStats::Get().OnWorldOriginShifted = nullptr;
+
+		const std::vector<FLogMessage> Messages = Capture.GetMessages();
+		REQUIRE_FALSE(Messages.empty());
+		// The words after the place of the check, which the log puts before them.
+		const std::string Expected =
+			std::format("Scene '{}' cannot begin play from inside a component's OnWorldOriginShifted: "
+						"its components are being told that it is measured from another sector",
+				Test.Scene->GetName());
+		CHECK(Messages.back().Text.ends_with("] " + Expected));
+
+		// Nothing of a game was begun, and the telling is over: the next move is taken and told.
+		CHECK_FALSE(Test.Scene->IsPlaying());
+		CHECK(Test.Scene->SetWorldOrigin(MakeSector(2, 0, 0)));
+		CHECK(Test.Scene->GetWorldOrigin() == MakeSector(2, 0, 0));
+		CHECK_FALSE(Test.Scene->IsPlaying());
+	}
 }

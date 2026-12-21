@@ -388,6 +388,12 @@ void WScene::BeginPlay(double FrameSeconds, const FPlayServices& Services)
 		"Scene '{}' cannot begin play with {} as its physics backend: the class is abstract",
 		Name,
 		BackendClass != nullptr ? BackendClass->GetName() : std::string());
+	// Outside a game the telling of a moved origin is no play call, and the components after the one that is told
+	// would be told from inside a game that the first began, which none of them has begun.
+	WW_CHECKF(!bIsTellingOfShift,
+		"Scene '{}' cannot begin play from inside a component's OnWorldOriginShifted: its components are being told "
+		"that it is measured from another sector",
+		Name);
 
 	// The audio is made first, as it checks the engine that it is given, so that a game that cannot begin leaves
 	// nothing made. Like the physics, it is there before the first component begins, which can play a sound.
