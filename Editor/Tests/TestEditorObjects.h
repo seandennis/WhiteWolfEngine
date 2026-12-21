@@ -5,6 +5,7 @@
 #include "Assets/AssetManager.h"
 #include "Audio/Sound.h"
 #include "Core/FileHelper.h"
+#include "Input/Key.h"
 #include "Json/JsonReader.h"
 #include "Json/JsonValue.h"
 #include "Json/JsonWriter.h"
@@ -114,6 +115,10 @@ public:
 
 	WPROPERTY(Category = "Motion")
 	std::vector<EEditorTestGear> Gears;
+
+	/** No key yet, as a script's key that nothing has chosen holds: a value of an enum whose values have gaps. */
+	WPROPERTY(Category = "Motion")
+	EKey Key = EKey::Unknown;
 
 	WPROPERTY(Category = "Motion")
 	float Speed = 1.5f;

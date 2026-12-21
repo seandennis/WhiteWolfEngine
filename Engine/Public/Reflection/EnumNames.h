@@ -42,6 +42,16 @@
  * code: whether a name is its value's own, by custom the value's name in the code, as two names swapped between
  * their values or a name spelt wrongly compile, and a value that is added at the end of the enum and not to
  * Values, which cannot be saved: saving it is a fatal error (TPropertyValueTraits).
+ *
+ * An enum whose values are not 0, 1, 2, as EKey, whose values are the codes of the platform's keys, says so in its
+ * TEnumNames, and is held to another rule:
+ *
+ *     static constexpr bool bHasGaps = true;
+ *
+ * Its Values have at least one value, each above the one before, and may leave out any value of the enum, below
+ * zero too where the type that the enum keeps its values in has a sign. What it gives up is the promise that a value
+ * left out does not compile: one that Values does not have, wherever it lies, is the fatal error of saving, as a
+ * combination of the values of an enum of flags is. Only an enum whose values are numbers of their own declares it.
  */
 template <typename EnumType>
 struct TEnumNames;
@@ -89,6 +99,106 @@ constexpr bool AreEnumValuesInOrder()
 		++Index;
 	}
 	return true;
+}
+
+/**
+ * True for an enum whose TEnumNames declares that its values have gaps (bHasGaps, true), which holds them to
+ * AreEnumValuesIncreasing in place of AreEnumValuesInOrder. A TEnumNames that declares nothing, or false, has none.
+ */
+template <typename EnumType>
+	requires THasEnumNames<EnumType>
+inline constexpr bool THasEnumGaps = []
+{
+	if constexpr (requires { TEnumNames<EnumType>::bHasGaps; })
+	{
+		static_assert(std::is_same_v<std::remove_cv_t<decltype(TEnumNames<EnumType>::bHasGaps)>, bool>,
+			"bHasGaps of a TEnumNames is a bool");
+		return TEnumNames<EnumType>::bHasGaps;
+	}
+	else
+	{
+		return false;
+	}
+}();
+
+/** Returns true if TEnumNames<EnumType> has at least one value, and each of its values is above the one before. */
+template <typename EnumType>
+	requires THasEnumNames<EnumType>
+constexpr bool AreEnumValuesIncreasing()
+{
+	if (std::size(TEnumNames<EnumType>::Values) == 0)
+	{
+		return false;
+	}
+
+	for (std::size_t Index = 1; Index < std::size(TEnumNames<EnumType>::Values); ++Index)
+	{
+		const TEnumNumber<EnumType> Before = GetEnumNumber(TEnumNames<EnumType>::Values[Index - 1].Value);
+		const TEnumNumber<EnumType> Value = GetEnumNumber(TEnumNames<EnumType>::Values[Index].Value);
+		if (!(Before < Value))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+/**
+ * Returns true if the values of TEnumNames<EnumType> keep the rule of its kind: AreEnumValuesIncreasing for an enum
+ * that declares gaps (THasEnumGaps), and AreEnumValuesInOrder for every other.
+ */
+template <typename EnumType>
+	requires THasEnumNames<EnumType>
+constexpr bool AreEnumValuesLawful()
+{
+	if constexpr (THasEnumGaps<EnumType>)
+	{
+		return AreEnumValuesIncreasing<EnumType>();
+	}
+	else
+	{
+		return AreEnumValuesInOrder<EnumType>();
+	}
+}
+
+/**
+ * Returns the place in TEnumNames<EnumType>::Values of the line of Value, or the number of the lines where Value has
+ * none. It is found by a binary search, which both kinds of enum allow, as their values increase.
+ */
+template <typename EnumType>
+	requires THasEnumNames<EnumType>
+constexpr std::size_t FindEnumValueIndex(EnumType Value)
+{
+	static_assert(AreEnumValuesLawful<EnumType>(), "The values of a TEnumNames that is searched must keep its rule");
+
+	const TEnumNumber<EnumType> Number = GetEnumNumber(Value);
+	std::size_t Low = 0;
+	std::size_t High = std::size(TEnumNames<EnumType>::Values);
+	// The first line whose value is not below the one searched for lies in [Low, High).
+	while (Low < High)
+	{
+		const std::size_t Middle = Low + (High - Low) / 2;
+		if (GetEnumNumber(TEnumNames<EnumType>::Values[Middle].Value) < Number)
+		{
+			Low = Middle + 1;
+		}
+		else
+		{
+			High = Middle;
+		}
+	}
+
+	const bool bIsFound = Low < std::size(TEnumNames<EnumType>::Values) &&
+		GetEnumNumber(TEnumNames<EnumType>::Values[Low].Value) == Number;
+	return bIsFound ? Low : std::size(TEnumNames<EnumType>::Values);
+}
+
+/** Returns true if TEnumNames<EnumType> has a line, and so a name, for Value. */
+template <typename EnumType>
+	requires THasEnumNames<EnumType>
+constexpr bool HasEnumValueName(EnumType Value)
+{
+	return FindEnumValueIndex(Value) < std::size(TEnumNames<EnumType>::Values);
 }
 
 /** Returns true if every value that TEnumNames<EnumType> has has a name that is not empty. */

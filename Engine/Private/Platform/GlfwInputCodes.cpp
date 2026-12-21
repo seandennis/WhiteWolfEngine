@@ -1,16 +1,25 @@
 // EKey and EMouseButton have the values of GLFW's key and button codes, so that an event from GLFW becomes an
-// engine key with a cast and no table. This file is the proof: it compiles only while every value agrees.
+// engine key with a cast and no table. This file is the proof: it compiles only while every value agrees. It also
+// holds that every key and button whose code it checks has a name in TEnumNames, so that a key added to EKey and
+// to this list cannot lack one; the two Last, which are no key and no button, have none.
 #include "Input/Key.h"
 #include "Input/MouseButton.h"
 #include "Platform/Glfw.h"
+#include "Reflection/EnumNames.h"
 
 #define WW_CHECK_KEY_CODE(EngineName, GlfwName) \
 	static_assert(static_cast<int>(EKey::EngineName) == GLFW_KEY_##GlfwName, \
-		"EKey::" #EngineName " does not have the value of GLFW_KEY_" #GlfwName)
+		"EKey::" #EngineName " does not have the value of GLFW_KEY_" #GlfwName); \
+	static_assert(HasEnumValueName(EKey::EngineName), "EKey::" #EngineName " has no name in TEnumNames<EKey>")
 
 #define WW_CHECK_MOUSE_BUTTON_CODE(EngineName, GlfwName) \
 	static_assert(static_cast<int>(EMouseButton::EngineName) == GLFW_MOUSE_BUTTON_##GlfwName, \
-		"EMouseButton::" #EngineName " does not have the value of GLFW_MOUSE_BUTTON_" #GlfwName)
+		"EMouseButton::" #EngineName " does not have the value of GLFW_MOUSE_BUTTON_" #GlfwName); \
+	static_assert(HasEnumValueName(EMouseButton::EngineName), \
+		"EMouseButton::" #EngineName " has no name in TEnumNames<EMouseButton>")
+
+// GLFW's code for a key that it does not know is -1, which EKey keeps as 0: only its name is checked.
+static_assert(HasEnumValueName(EKey::Unknown), "EKey::Unknown has no name in TEnumNames<EKey>");
 
 WW_CHECK_KEY_CODE(Space, SPACE);
 WW_CHECK_KEY_CODE(Apostrophe, APOSTROPHE);
@@ -111,14 +120,17 @@ WW_CHECK_KEY_CODE(RightShift, RIGHT_SHIFT);
 WW_CHECK_KEY_CODE(RightControl, RIGHT_CONTROL);
 WW_CHECK_KEY_CODE(RightAlt, RIGHT_ALT);
 WW_CHECK_KEY_CODE(RightSuper, RIGHT_SUPER);
-WW_CHECK_KEY_CODE(Last, LAST);
+static_assert(static_cast<int>(EKey::Last) == GLFW_KEY_LAST, "EKey::Last does not have the value of GLFW_KEY_LAST");
+static_assert(!HasEnumValueName(EKey::Last), "EKey::Last is no key, and has no name");
 
 WW_CHECK_MOUSE_BUTTON_CODE(Left, LEFT);
 WW_CHECK_MOUSE_BUTTON_CODE(Right, RIGHT);
 WW_CHECK_MOUSE_BUTTON_CODE(Middle, MIDDLE);
 WW_CHECK_MOUSE_BUTTON_CODE(Extra1, 4);
 WW_CHECK_MOUSE_BUTTON_CODE(Extra2, 5);
-WW_CHECK_MOUSE_BUTTON_CODE(Last, LAST);
+static_assert(static_cast<int>(EMouseButton::Last) == GLFW_MOUSE_BUTTON_LAST,
+	"EMouseButton::Last does not have the value of GLFW_MOUSE_BUTTON_LAST");
+static_assert(!HasEnumValueName(EMouseButton::Last), "EMouseButton::Last is no button, and has no name");
 
 #undef WW_CHECK_KEY_CODE
 #undef WW_CHECK_MOUSE_BUTTON_CODE

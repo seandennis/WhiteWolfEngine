@@ -18,7 +18,6 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
-#include <utility>
 
 /**
  * Describes a value type that can be a reflected property: its name and how it converts to and from JSON.
@@ -277,14 +276,17 @@ template <typename EnumType>
 struct TPropertyValueTraits<EnumType>
 {
 	static_assert(!TEnumNames<EnumType>::TypeName.empty(), "TEnumNames needs the name of its enum as TypeName");
-	static_assert(AreEnumValuesInOrder<EnumType>(),
-		"TEnumNames needs every value of its enum in Values, in order: the values 0, 1, 2 and so on");
+	static_assert(THasEnumGaps<EnumType> || AreEnumValuesInOrder<EnumType>(),
+		"TEnumNames needs every value of its enum in Values, in order: the values 0, 1, 2 and so on, unless it "
+		"declares bHasGaps");
+	static_assert(!THasEnumGaps<EnumType> || AreEnumValuesIncreasing<EnumType>(),
+		"A TEnumNames that declares bHasGaps needs at least one value in Values, and each value above the one before");
 	static_assert(AreEnumNamesGiven<EnumType>(), "Every value in TEnumNames needs a name");
 	static_assert(AreEnumNamesDistinct<EnumType>(), "No two values in TEnumNames may have the same name");
 
 	static constexpr std::string_view TypeName = TEnumNames<EnumType>::TypeName;
 
-	/** The names of the values, in the order of the values: the name of the value N is ValueNames[N]. */
+	/** The names of the values, in the order of the lines of TEnumNames<EnumType>::Values. */
 	static constexpr std::array<std::string_view, std::size(TEnumNames<EnumType>::Values)> ValueNames = []
 	{
 		std::array<std::string_view, std::size(TEnumNames<EnumType>::Values)> Names{};
@@ -299,14 +301,13 @@ struct TPropertyValueTraits<EnumType>
 
 	static FJsonValue ToJson(const EnumType& Value)
 	{
-		const TEnumNumber<EnumType> Number = GetEnumNumber(Value);
-		const bool bHasName = std::cmp_greater_equal(Number, 0) && std::cmp_less(Number, ValueNames.size());
-		WW_CHECKF(bHasName,
+		const std::size_t Index = FindEnumValueIndex(Value);
+		WW_CHECKF(Index < ValueNames.size(),
 			"{} has no name for its value {}, which therefore cannot be saved: give it one in TEnumNames<{}>",
 			TypeName,
-			Number,
+			GetEnumNumber(Value),
 			TypeName);
-		return FJsonValue(ValueNames[static_cast<std::size_t>(Number)]);
+		return FJsonValue(ValueNames[Index]);
 	}
 
 	static bool FromJson(const FJsonValue& Json, EnumType& OutValue, std::string& OutError)

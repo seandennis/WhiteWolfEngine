@@ -43,7 +43,8 @@
 namespace
 {
 	constexpr int32 SurfaceWidth = 1280;
-	constexpr int32 SurfaceHeight = 1500;
+	// High enough for every row of the gadget (WEditorTestGadgetComponent) and a new element of its lists.
+	constexpr int32 SurfaceHeight = 1600;
 
 	/** Returns the name of the widget of a property of an entity or component, or of a part of it. */
 	std::string Row(int64 ObjectId, std::string_view Property)
@@ -859,6 +860,48 @@ TEST_SUITE("FDetailsPanel")
 		CHECK(GetGadget(Test, Ids).Gear == EEditorTestGear::Low);
 		Test.PressKey(EKey::Z, {EKey::LeftControl});
 		CHECK(GetGadget(Test, Ids).Gear == EEditorTestGear::Middle);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A key is chosen from the names of the keys, which go by their lines and not by the codes of the keys")
+	{
+		FEditorUiTest Test(SurfaceWidth, SurfaceHeight);
+		const FGadgetIds Ids = AddSelectedGadget(Test);
+		const std::string Field = Row(Ids.Component, "Key");
+		// A key that nothing has chosen is shown and saved, as the history writes the scene down after every command.
+		REQUIRE(GetGadget(Test, Ids).Key == EKey::Unknown);
+		REQUIRE(Test.HasItem(Field));
+
+		Test.Click(Field);
+		// The first lines are those of the first names, Unknown, whose code is 0, and Space, whose code is 32.
+		const std::string UnknownLine = Row(Ids.Component, "Key/Values/Unknown");
+		const std::string SpaceLine = Row(Ids.Component, "Key/Values/Space");
+		const std::string ApostropheLine = Row(Ids.Component, "Key/Values/Apostrophe");
+		REQUIRE(Test.HasItem(UnknownLine));
+		REQUIRE(Test.HasItem(SpaceLine));
+		REQUIRE(Test.HasItem(ApostropheLine));
+		CHECK(ReadLineBackground(Test, UnknownLine) != ReadLineBackground(Test, SpaceLine));
+		CHECK(ReadLineBackground(Test, ApostropheLine) == ReadLineBackground(Test, SpaceLine));
+		CHECK_FALSE(Test.HasItem(Row(Ids.Component, "Key/Values/Last")));
+		Test.Click(SpaceLine);
+
+		CHECK(GetGadget(Test, Ids).Key == EKey::Space);
+		CHECK(GetLastStepName(Test) == "Set Key");
+		CHECK_FALSE(Test.Editor.IsStepOpen());
+
+		// The line of the key that the field has is marked in the list.
+		Test.Click(Field);
+		CHECK(ReadLineBackground(Test, SpaceLine) != ReadLineBackground(Test, UnknownLine));
+		CHECK(ReadLineBackground(Test, UnknownLine) == ReadLineBackground(Test, ApostropheLine));
+		Test.Click(ApostropheLine);
+		CHECK(GetGadget(Test, Ids).Key == EKey::Apostrophe);
+
+		// The arrow puts back no key, which an undo takes back.
+		Test.Click(Row(Ids.Component, "Key/Reset"));
+		CHECK(GetGadget(Test, Ids).Key == EKey::Unknown);
+		CHECK(GetLastStepName(Test) == "Reset Key");
+		Test.PressKey(EKey::Z, {EKey::LeftControl});
+		CHECK(GetGadget(Test, Ids).Key == EKey::Apostrophe);
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 

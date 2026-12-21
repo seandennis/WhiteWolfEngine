@@ -1,19 +1,25 @@
 #include "Reflection/EnumNames.h"
 
+#include "Input/Key.h"
+#include "Input/MouseButton.h"
 #include "Json/JsonValue.h"
+#include "Logging/LogMessage.h"
 #include "Object/Class.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/TestObjects.h"
+#include "Physics/BodyMotion.h"
 #include "Reflection/ArrayProperty.h"
 #include "Reflection/EnumValueName.h"
 #include "Reflection/Property.h"
 #include "Reflection/PropertyValueTraits.h"
 #include "Reflection/TestEnumProperties.h"
 #include "Reflection/TestReflectionObjects.h"
+#include "Reflection/TestSpacedEnums.h"
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
 #include "Scene/TestSceneObjects.h"
+#include "Scene/TransformRule.h"
 #include "TestSupport/FatalErrorException.h"
 #include "TestSupport/ScopedLogCapture.h"
 
@@ -21,6 +27,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <format>
 #include <string>
 #include <string_view>
@@ -85,6 +92,34 @@ namespace
 	/** A type that is no enum, which a TEnumNames is written for all the same. */
 	struct FTestNotAnEnum
 	{
+	};
+
+	/** An enum that declares gaps and whose names are given in another order than its values. */
+	enum class ETestUnorderedGapsEnum : uint8
+	{
+		Low = 2,
+		High = 6,
+	};
+
+	/** An enum that declares gaps and whose names give one value twice. */
+	enum class ETestRepeatedGapsEnum : uint8
+	{
+		Low = 2,
+		AlsoLow = 2,
+		High = 6,
+	};
+
+	/** An enum that declares gaps and whose names name none of its values. */
+	enum class ETestEmptyGapsEnum : uint8
+	{
+		Only = 4,
+	};
+
+	/** An enum whose TEnumNames declares that it has no gaps, which is as declaring nothing. */
+	enum class ETestNoGapsEnum : uint8
+	{
+		First,
+		Second,
 	};
 }
 
@@ -163,6 +198,48 @@ struct TEnumNames<FTestNotAnEnum>
 	}};
 };
 
+template <>
+struct TEnumNames<ETestUnorderedGapsEnum>
+{
+	static constexpr std::string_view TypeName = "ETestUnorderedGapsEnum";
+	static constexpr bool bHasGaps = true;
+	static constexpr std::array<TEnumValueName<ETestUnorderedGapsEnum>, 2> Values{{
+		{ETestUnorderedGapsEnum::High, "High"},
+		{ETestUnorderedGapsEnum::Low, "Low"},
+	}};
+};
+
+template <>
+struct TEnumNames<ETestRepeatedGapsEnum>
+{
+	static constexpr std::string_view TypeName = "ETestRepeatedGapsEnum";
+	static constexpr bool bHasGaps = true;
+	static constexpr std::array<TEnumValueName<ETestRepeatedGapsEnum>, 3> Values{{
+		{ETestRepeatedGapsEnum::Low, "Low"},
+		{ETestRepeatedGapsEnum::AlsoLow, "AlsoLow"},
+		{ETestRepeatedGapsEnum::High, "High"},
+	}};
+};
+
+template <>
+struct TEnumNames<ETestEmptyGapsEnum>
+{
+	static constexpr std::string_view TypeName = "ETestEmptyGapsEnum";
+	static constexpr bool bHasGaps = true;
+	static constexpr std::array<TEnumValueName<ETestEmptyGapsEnum>, 0> Values{};
+};
+
+template <>
+struct TEnumNames<ETestNoGapsEnum>
+{
+	static constexpr std::string_view TypeName = "ETestNoGapsEnum";
+	static constexpr bool bHasGaps = false;
+	static constexpr std::array<TEnumValueName<ETestNoGapsEnum>, 2> Values{{
+		{ETestNoGapsEnum::First, "First"},
+		{ETestNoGapsEnum::Second, "Second"},
+	}};
+};
+
 namespace
 {
 	/** The names of the values of ETestPace, in their order. */
@@ -189,6 +266,53 @@ namespace
 		FTestPropertyJsonContext Context;
 		const FProperty& Property = FindValueProperty("Pace");
 		return Property.ImportJson(Property.GetValuePtr(&Object), Json, Context, OutError);
+	}
+
+	const FProperty& FindSpacedProperty(std::string_view Name)
+	{
+		const FProperty* const Property = WTestSpacedObject::StaticClass()->FindProperty(Name);
+		REQUIRE(Property != nullptr);
+		return *Property;
+	}
+
+	/** Returns the property Name of Object as it is saved. */
+	FJsonValue ExportSpaced(const WTestSpacedObject& Object, std::string_view Name)
+	{
+		FTestPropertyJsonContext Context;
+		const FProperty& Property = FindSpacedProperty(Name);
+		return Property.ExportJson(Property.GetValuePtr(&Object), Context);
+	}
+
+	/** Reads Json into the property Name of Object and returns whether it could. */
+	bool ImportSpaced(WTestSpacedObject& Object, std::string_view Name, const FJsonValue& Json, std::string& OutError)
+	{
+		FTestPropertyJsonContext Context;
+		const FProperty& Property = FindSpacedProperty(Name);
+		return Property.ImportJson(Property.GetValuePtr(&Object), Json, Context, OutError);
+	}
+
+	/** Returns true if a message that Capture recorded has Text in it. */
+	bool HasLoggedText(const FScopedLogCapture& Capture, std::string_view Text)
+	{
+		for (const FLogMessage& Message : Capture.GetMessages())
+		{
+			if (Message.Text.find(Text) != std::string::npos)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Returns a JSON array of the names Names. */
+	FJsonValue MakeNameArray(const std::vector<std::string_view>& Names)
+	{
+		FJsonValue Array = FJsonValue::MakeArray();
+		for (const std::string_view Name : Names)
+		{
+			Array.AddElement(FJsonValue(Name));
+		}
+		return Array;
 	}
 
 	/** Wraps the properties of one WTestComponent, the component 2 of the entity 1, in a scene document. */
@@ -404,5 +528,231 @@ TEST_SUITE("TEnumNames")
 		REQUIRE(Components.size() == 1);
 		CHECK(Components[0]->Pace == ETestPace::Steady);
 		CHECK(Components[0]->Paces.empty());
+	}
+}
+
+TEST_SUITE("TEnumNames with gaps")
+{
+	TEST_CASE("An enum that declares gaps is saved as the names of its values, alone and in a list")
+	{
+		const FScopedObjectTest ObjectTest;
+		WTestSpacedObject* const Object = NewObject<WTestSpacedObject>();
+
+		CHECK(ExportSpaced(*Object, "Spacing") == FJsonValue("Middle"));
+		Object->Spacing = ETestSpacedEnum::Near;
+		CHECK(ExportSpaced(*Object, "Spacing") == FJsonValue("Near"));
+		Object->Spacing = ETestSpacedEnum::Far;
+		CHECK(ExportSpaced(*Object, "Spacing") == FJsonValue("Far"));
+
+		Object->Spacings = {ETestSpacedEnum::Far, ETestSpacedEnum::Near, ETestSpacedEnum::Middle};
+		CHECK(ExportSpaced(*Object, "Spacings") == MakeNameArray({"Far", "Near", "Middle"}));
+	}
+
+	TEST_CASE("An enum that declares gaps reads the names of its values, alone and in a list")
+	{
+		const FScopedObjectTest ObjectTest;
+		WTestSpacedObject* const Object = NewObject<WTestSpacedObject>();
+		std::string Error;
+
+		CHECK(ImportSpaced(*Object, "Spacing", FJsonValue("Far"), Error));
+		CHECK(Object->Spacing == ETestSpacedEnum::Far);
+		CHECK(ImportSpaced(*Object, "Spacing", FJsonValue("Near"), Error));
+		CHECK(Object->Spacing == ETestSpacedEnum::Near);
+
+		CHECK(ImportSpaced(*Object, "Spacings", MakeNameArray({"Middle", "Far", "Middle"}), Error));
+		const std::vector<ETestSpacedEnum> Expected = {
+			ETestSpacedEnum::Middle, ETestSpacedEnum::Far, ETestSpacedEnum::Middle};
+		CHECK(Object->Spacings == Expected);
+		CHECK(Error.empty());
+	}
+
+	TEST_CASE(
+		"A name that no value of an enum with gaps has is refused with the names there are, and the value is kept")
+	{
+		const FScopedObjectTest ObjectTest;
+		WTestSpacedObject* const Object = NewObject<WTestSpacedObject>();
+		Object->Spacing = ETestSpacedEnum::Far;
+		std::string Name;
+
+		SUBCASE("A name of no value")
+		{
+			Name = "Beside";
+		}
+		SUBCASE("The number of a gap, as a name")
+		{
+			Name = "3";
+		}
+		SUBCASE("The number of a value, as a name")
+		{
+			Name = "5";
+		}
+
+		std::string Error;
+		CHECK_FALSE(ImportSpaced(*Object, "Spacing", FJsonValue(Name), Error));
+		CHECK(Error == std::format("\"{}\" is not one of Near, Middle, Far", Name));
+		CHECK(Object->Spacing == ETestSpacedEnum::Far);
+
+		// A list is kept whole.
+		Object->Spacings = {ETestSpacedEnum::Near};
+		Error.clear();
+		CHECK_FALSE(ImportSpaced(*Object, "Spacings", MakeNameArray({"Far", Name}), Error));
+		CHECK(Error == std::format("element 1: \"{}\" is not one of Near, Middle, Far", Name));
+		CHECK(Object->Spacings == std::vector<ETestSpacedEnum>{ETestSpacedEnum::Near});
+	}
+
+	TEST_CASE("The names of an enum with gaps are in the order of its values, and no number names one")
+	{
+		const std::vector<std::string_view> SpacedNames = {"Near", "Middle", "Far"};
+		CHECK(std::ranges::equal(FindSpacedProperty("Spacing").GetValueNames(), SpacedNames));
+		CHECK(FindSpacedProperty("Spacing").GetTypeName() == "ETestSpacedEnum");
+
+		// Each line is found by its value, and every number between and beyond the values by none.
+		for (uint8 Number = 0; Number <= 12; ++Number)
+		{
+			INFO("Number: ", static_cast<int32>(Number));
+			const ETestSpacedEnum Value = static_cast<ETestSpacedEnum>(Number);
+			std::size_t Expected = 3;
+			if (Number == 0)
+			{
+				Expected = 0;
+			}
+			else if (Number == 5)
+			{
+				Expected = 1;
+			}
+			else if (Number == 9)
+			{
+				Expected = 2;
+			}
+			CHECK(FindEnumValueIndex(Value) == Expected);
+			CHECK(HasEnumValueName(Value) == (Expected < 3));
+		}
+	}
+
+	TEST_CASE("Saving a value of an enum with gaps that has no name is a fatal error, and the values around it save")
+	{
+		const FScopedObjectTest ObjectTest;
+		const FScopedLogCapture Capture;
+		WTestSpacedObject* const Object = NewObject<WTestSpacedObject>();
+
+		// Every number that lies between two values, or beyond the last.
+		for (const uint8 Number : std::array<uint8, 7>{1, 3, 4, 6, 8, 10, 255})
+		{
+			INFO("Number: ", static_cast<int32>(Number));
+			Object->Spacing = static_cast<ETestSpacedEnum>(Number);
+			CHECK_THROWS_AS(ExportSpaced(*Object, "Spacing"), FFatalErrorException);
+		}
+		CHECK(HasLoggedText(Capture,
+			"ETestSpacedEnum has no name for its value 3, which therefore cannot be saved: give it one in "
+			"TEnumNames<ETestSpacedEnum>"));
+
+		// In a list too.
+		Object->Spacing = ETestSpacedEnum::Near;
+		Object->Spacings = {ETestSpacedEnum::Far, static_cast<ETestSpacedEnum>(3)};
+		CHECK_THROWS_AS(ExportSpaced(*Object, "Spacings"), FFatalErrorException);
+
+		// The first and the last value, and the one between, save.
+		Object->Spacings = {ETestSpacedEnum::Near, ETestSpacedEnum::Middle, ETestSpacedEnum::Far};
+		CHECK(ExportSpaced(*Object, "Spacings") == MakeNameArray({"Near", "Middle", "Far"}));
+	}
+
+	TEST_CASE("An enum that declares gaps may have values below zero, which are saved and read by name")
+	{
+		const FScopedObjectTest ObjectTest;
+		const FScopedLogCapture Capture;
+		WTestSpacedObject* const Object = NewObject<WTestSpacedObject>();
+		std::string Error;
+
+		CHECK(ExportSpaced(*Object, "Height") == FJsonValue("Level"));
+		Object->Height = ETestBelowZeroEnum::Under;
+		CHECK(ExportSpaced(*Object, "Height") == FJsonValue("Under"));
+		Object->Height = ETestBelowZeroEnum::Over;
+		CHECK(ExportSpaced(*Object, "Height") == FJsonValue("Over"));
+
+		CHECK(ImportSpaced(*Object, "Height", FJsonValue("Under"), Error));
+		CHECK(Object->Height == ETestBelowZeroEnum::Under);
+		CHECK_FALSE(ImportSpaced(*Object, "Height", FJsonValue("-3"), Error));
+		CHECK(Error == "\"-3\" is not one of Under, Level, Over");
+		CHECK(Object->Height == ETestBelowZeroEnum::Under);
+
+		for (const int8 Number : std::array<int8, 8>{-128, -4, -2, -1, 1, 6, 8, 127})
+		{
+			INFO("Number: ", static_cast<int32>(Number));
+			Object->Height = static_cast<ETestBelowZeroEnum>(Number);
+			CHECK_THROWS_AS(ExportSpaced(*Object, "Height"), FFatalErrorException);
+		}
+	}
+
+	TEST_CASE("An enum that declares gaps is held to values that increase, and every other to the values 0, 1, 2")
+	{
+		CHECK(THasEnumGaps<ETestSpacedEnum>);
+		CHECK(THasEnumGaps<ETestBelowZeroEnum>);
+		CHECK(THasEnumGaps<EKey>);
+		CHECK_FALSE(THasEnumGaps<ETestPace>);
+		CHECK_FALSE(THasEnumGaps<ETestNoGapsEnum>);
+		CHECK_FALSE(THasEnumGaps<ETestGappedEnum>);
+		CHECK_FALSE(THasEnumGaps<EMouseButton>);
+
+		CHECK(AreEnumValuesIncreasing<ETestSpacedEnum>());
+		CHECK(AreEnumValuesIncreasing<ETestBelowZeroEnum>());
+		CHECK(AreEnumValuesIncreasing<EKey>());
+		CHECK(AreEnumValuesLawful<ETestSpacedEnum>());
+		CHECK(AreEnumValuesLawful<ETestBelowZeroEnum>());
+		CHECK(AreEnumValuesLawful<EKey>());
+
+		// Values out of order, a value twice and no value at all each break the rule of increasing values.
+		CHECK_FALSE(AreEnumValuesIncreasing<ETestUnorderedGapsEnum>());
+		CHECK_FALSE(AreEnumValuesLawful<ETestUnorderedGapsEnum>());
+		CHECK_FALSE(AreEnumValuesIncreasing<ETestRepeatedGapsEnum>());
+		CHECK_FALSE(AreEnumValuesLawful<ETestRepeatedGapsEnum>());
+		CHECK_FALSE(AreEnumValuesIncreasing<ETestEmptyGapsEnum>());
+		CHECK_FALSE(AreEnumValuesLawful<ETestEmptyGapsEnum>());
+		// The two of them that are names of their own are not mistaken for another rule.
+		CHECK(AreEnumNamesGiven<ETestRepeatedGapsEnum>());
+		CHECK(AreEnumNamesDistinct<ETestRepeatedGapsEnum>());
+
+		// An enum that declares nothing, or declares no gaps, is held to 0, 1, 2: a value left out, or one below zero,
+		// still breaks it although its values increase.
+		CHECK(AreEnumValuesIncreasing<ETestGappedEnum>());
+		CHECK_FALSE(AreEnumValuesLawful<ETestGappedEnum>());
+		CHECK(AreEnumValuesIncreasing<ETestNegativeEnum>());
+		CHECK_FALSE(AreEnumValuesLawful<ETestNegativeEnum>());
+		CHECK(AreEnumValuesLawful<ETestNoGapsEnum>());
+		CHECK(AreEnumValuesLawful<ETestPace>());
+		CHECK(AreEnumValuesLawful<EMouseButton>());
+	}
+
+	TEST_CASE("The enums of the engine that have no gaps are saved and read as before, to the letter")
+	{
+		using FMotionTraits = TPropertyValueTraits<EBodyMotion>;
+		CHECK(FMotionTraits::ToJson(EBodyMotion::Static) == FJsonValue("Static"));
+		CHECK(FMotionTraits::ToJson(EBodyMotion::Dynamic) == FJsonValue("Dynamic"));
+		CHECK(FMotionTraits::ToJson(EBodyMotion::Kinematic) == FJsonValue("Kinematic"));
+		CHECK(FMotionTraits::ListValueNames() == "Static, Dynamic, Kinematic");
+
+		EBodyMotion Motion = EBodyMotion::Static;
+		std::string Error;
+		CHECK(FMotionTraits::FromJson(FJsonValue("Kinematic"), Motion, Error));
+		CHECK(Motion == EBodyMotion::Kinematic);
+		CHECK_FALSE(FMotionTraits::FromJson(FJsonValue("Flying"), Motion, Error));
+		CHECK(Error == "\"Flying\" is not one of Static, Dynamic, Kinematic");
+		CHECK_FALSE(FMotionTraits::FromJson(FJsonValue(1), Motion, Error));
+		CHECK(Error == "expected one of Static, Dynamic, Kinematic but found a number");
+		CHECK(Motion == EBodyMotion::Kinematic);
+
+		using FRuleTraits = TPropertyValueTraits<ETransformRule>;
+		CHECK(FRuleTraits::TypeName == "ETransformRule");
+		CHECK(FRuleTraits::ToJson(ETransformRule::KeepRelative) == FJsonValue("KeepRelative"));
+		CHECK(FRuleTraits::ToJson(ETransformRule::KeepWorld) == FJsonValue("KeepWorld"));
+		ETransformRule Rule = ETransformRule::KeepRelative;
+		CHECK(FRuleTraits::FromJson(FJsonValue("KeepWorld"), Rule, Error));
+		CHECK(Rule == ETransformRule::KeepWorld);
+		CHECK_FALSE(FRuleTraits::FromJson(FJsonValue("KeepBoth"), Rule, Error));
+		CHECK(Error == "\"KeepBoth\" is not one of KeepRelative, KeepWorld");
+		CHECK(Rule == ETransformRule::KeepWorld);
+
+		const FScopedLogCapture Capture;
+		CHECK_THROWS_AS(FMotionTraits::ToJson(static_cast<EBodyMotion>(3)), FFatalErrorException);
+		CHECK_THROWS_AS(FRuleTraits::ToJson(static_cast<ETransformRule>(2)), FFatalErrorException);
 	}
 }

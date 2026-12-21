@@ -2,12 +2,19 @@
 
 #include "CoreMinimal.h"
 
+#include "Reflection/EnumNames.h"
+#include "Reflection/EnumValueName.h"
+
+#include <array>
+#include <string_view>
+
 /**
  * A key on the keyboard, named after its position on a US layout: EKey::W is the key that types W there, wherever
  * the user's layout puts that letter. That is what makes W, A, S, D movement work on every keyboard.
  *
  * The values are the key codes of GLFW, the library that reports key presses, so no table is needed to convert
- * between the two; the platform layer checks at compile time that they agree.
+ * between the two; the platform layer checks at compile time that they agree, and that every key that it checks
+ * has a name in TEnumNames<EKey>.
  */
 enum class EKey : uint16
 {
@@ -123,4 +130,118 @@ enum class EKey : uint16
 
 	/** The largest key code; not a key itself. */
 	Last = 348,
+};
+
+/**
+ * The names of the keys, which make EKey a type that properties can have: a key that a script jumps with is saved as
+ * "Space". The values are the codes of the platform's keys, which have gaps, so it declares them. Unknown, which is no
+ * key, has a name, so that a property of a key that holds none yet can be saved; Last, the largest code, has none.
+ */
+template <>
+struct TEnumNames<EKey>
+{
+	static constexpr std::string_view TypeName = "EKey";
+	static constexpr bool bHasGaps = true;
+	static constexpr std::array<TEnumValueName<EKey>, 100> Values{{
+		{EKey::Unknown, "Unknown"},
+		{EKey::Space, "Space"},
+		{EKey::Apostrophe, "Apostrophe"},
+		{EKey::Comma, "Comma"},
+		{EKey::Minus, "Minus"},
+		{EKey::Period, "Period"},
+		{EKey::Slash, "Slash"},
+		{EKey::Zero, "Zero"},
+		{EKey::One, "One"},
+		{EKey::Two, "Two"},
+		{EKey::Three, "Three"},
+		{EKey::Four, "Four"},
+		{EKey::Five, "Five"},
+		{EKey::Six, "Six"},
+		{EKey::Seven, "Seven"},
+		{EKey::Eight, "Eight"},
+		{EKey::Nine, "Nine"},
+		{EKey::Semicolon, "Semicolon"},
+		{EKey::Equal, "Equal"},
+		{EKey::A, "A"},
+		{EKey::B, "B"},
+		{EKey::C, "C"},
+		{EKey::D, "D"},
+		{EKey::E, "E"},
+		{EKey::F, "F"},
+		{EKey::G, "G"},
+		{EKey::H, "H"},
+		{EKey::I, "I"},
+		{EKey::J, "J"},
+		{EKey::K, "K"},
+		{EKey::L, "L"},
+		{EKey::M, "M"},
+		{EKey::N, "N"},
+		{EKey::O, "O"},
+		{EKey::P, "P"},
+		{EKey::Q, "Q"},
+		{EKey::R, "R"},
+		{EKey::S, "S"},
+		{EKey::T, "T"},
+		{EKey::U, "U"},
+		{EKey::V, "V"},
+		{EKey::W, "W"},
+		{EKey::X, "X"},
+		{EKey::Y, "Y"},
+		{EKey::Z, "Z"},
+		{EKey::LeftBracket, "LeftBracket"},
+		{EKey::Backslash, "Backslash"},
+		{EKey::RightBracket, "RightBracket"},
+		{EKey::GraveAccent, "GraveAccent"},
+		{EKey::Escape, "Escape"},
+		{EKey::Enter, "Enter"},
+		{EKey::Tab, "Tab"},
+		{EKey::Backspace, "Backspace"},
+		{EKey::Insert, "Insert"},
+		{EKey::Delete, "Delete"},
+		{EKey::Right, "Right"},
+		{EKey::Left, "Left"},
+		{EKey::Down, "Down"},
+		{EKey::Up, "Up"},
+		{EKey::PageUp, "PageUp"},
+		{EKey::PageDown, "PageDown"},
+		{EKey::Home, "Home"},
+		{EKey::End, "End"},
+		{EKey::CapsLock, "CapsLock"},
+		{EKey::F1, "F1"},
+		{EKey::F2, "F2"},
+		{EKey::F3, "F3"},
+		{EKey::F4, "F4"},
+		{EKey::F5, "F5"},
+		{EKey::F6, "F6"},
+		{EKey::F7, "F7"},
+		{EKey::F8, "F8"},
+		{EKey::F9, "F9"},
+		{EKey::F10, "F10"},
+		{EKey::F11, "F11"},
+		{EKey::F12, "F12"},
+		{EKey::Numpad0, "Numpad0"},
+		{EKey::Numpad1, "Numpad1"},
+		{EKey::Numpad2, "Numpad2"},
+		{EKey::Numpad3, "Numpad3"},
+		{EKey::Numpad4, "Numpad4"},
+		{EKey::Numpad5, "Numpad5"},
+		{EKey::Numpad6, "Numpad6"},
+		{EKey::Numpad7, "Numpad7"},
+		{EKey::Numpad8, "Numpad8"},
+		{EKey::Numpad9, "Numpad9"},
+		{EKey::NumpadDecimal, "NumpadDecimal"},
+		{EKey::NumpadDivide, "NumpadDivide"},
+		{EKey::NumpadMultiply, "NumpadMultiply"},
+		{EKey::NumpadSubtract, "NumpadSubtract"},
+		{EKey::NumpadAdd, "NumpadAdd"},
+		{EKey::NumpadEnter, "NumpadEnter"},
+		{EKey::LeftShift, "LeftShift"},
+		{EKey::LeftControl, "LeftControl"},
+		{EKey::LeftAlt, "LeftAlt"},
+		{EKey::LeftSuper, "LeftSuper"},
+		{EKey::RightShift, "RightShift"},
+		{EKey::RightControl, "RightControl"},
+		{EKey::RightAlt, "RightAlt"},
+		{EKey::RightSuper, "RightSuper"},
+	}};
 };
