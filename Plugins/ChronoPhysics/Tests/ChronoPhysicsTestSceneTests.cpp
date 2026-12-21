@@ -31,7 +31,8 @@ namespace
 	/** How many frames the games of the test scene play: two seconds. */
 	constexpr int32 GameFrameCount = 120;
 
-	/** The frame after which a game of the test scene that is rebased moves its world origin: the middle of the game.
+	/**
+	 * The frame after which a game of the test scene that is rebased moves its world origin: the middle of the game.
 	 */
 	constexpr int32 RebaseFrame = GameFrameCount / 2;
 
@@ -224,21 +225,48 @@ namespace
 	}
 
 	/**
+	 * The step of double precision where a game of the test scene that is rebased in its middle ends: its bodies end
+	 * within two sectors of the new origin, and so between one and two sectors from it along an axis or nearer, where
+	 * neighbouring numbers are 2^-42 metres apart at most.
+	 */
+	double GetRebasedEndStep()
+	{
+		return GetStepAt(FWorldSector::SectorSize);
+	}
+
+	/** Returns how far apart two places are along the axis on which they are furthest apart. */
+	double GetLargestAxisDifference(const FVector& First, const FVector& Second)
+	{
+		const FVector Difference = glm::abs(First - Second);
+		return std::max({Difference.x, Difference.y, Difference.z});
+	}
+
+	/**
 	 * Checks that the test scene, placed a distance from the origin along each axis, ends a game as it ends one at the
 	 * origin: the physics is given the same numbers in both, and gives back the same, so the places differ only by the
 	 * rounding of the physics origin added back, and the rotations, the normals and what the bodies are told not at
-	 * all. A game that is rebased ends within two sectors of its new origin, where a step of double precision is
-	 * 2^-41 metres, and what it was told before the move was rounded where it was then.
+	 * all. A game that is not rebased has one tolerance, the step of double precision at the distance.
+	 *
+	 * A game that is rebased has two. The places of its bodies and the points of its rays are made after the move, of
+	 * the numbers of the physics and a physics origin within two sectors of zero, so they are within the step where
+	 * the game ends (GetRebasedEndStep): what a far game gets back from the move is its precision. The point of the
+	 * last collision that began was told before the move, rounded where the game was then, and moved by the shift, so
+	 * it is within the larger of that step and the step at the distance.
+	 *
+	 * @return How far the place of a body is from where it ends at the origin, for the body that is furthest from it,
+	 *         along the axis on which it is furthest.
 	 */
-	void CheckSameAsAtOrigin(double Distance, ESceneRebase Rebase = ESceneRebase::No)
+	double CheckSameAsAtOrigin(double Distance, ESceneRebase Rebase = ESceneRebase::No)
 	{
 		const FPlayedScene AtOrigin = PlayTestScene(FVector(0.0));
 		const FPlayedScene FarAway = PlayTestScene(FVector(Distance, -Distance, Distance), Rebase);
 		// A place with the physics origin added is the nearest number there, at most half a step from where it is.
-		const double EndStep = GetStepAt(2.0 * FWorldSector::SectorSize);
-		const double Tolerance =
-			Rebase == ESceneRebase::Yes ? std::max(GetStepAt(Distance), EndStep) : GetStepAt(Distance);
+		const bool bIsRebased = Rebase == ESceneRebase::Yes;
+		const double PlaceTolerance = bIsRebased ? GetRebasedEndStep() : GetStepAt(Distance);
+		const double ToldTolerance =
+			bIsRebased ? std::max(GetStepAt(Distance), GetRebasedEndStep()) : GetStepAt(Distance);
 
+		double LargestDifference = 0.0;
 		REQUIRE(FarAway.Bodies.size() == AtOrigin.Bodies.size());
 		for (std::size_t Index = 0; Index < AtOrigin.Bodies.size(); ++Index)
 		{
@@ -246,13 +274,14 @@ namespace
 			const FPlayedBody& Far = FarAway.Bodies[Index];
 			CAPTURE(Near.Name);
 			CHECK(Far.Name == Near.Name);
-			CheckNear(Far.Location, Near.Location, Tolerance);
+			CheckNear(Far.Location, Near.Location, PlaceTolerance);
+			LargestDifference = std::max(LargestDifference, GetLargestAxisDifference(Far.Location, Near.Location));
 			CHECK(Far.Rotation == Near.Rotation);
 			CHECK(Far.Calls == Near.Calls);
 			REQUIRE(Far.LastPoint.has_value() == Near.LastPoint.has_value());
 			if (Near.LastPoint.has_value())
 			{
-				CheckNear(*Far.LastPoint, *Near.LastPoint, Tolerance);
+				CheckNear(*Far.LastPoint, *Near.LastPoint, ToldTolerance);
 				CHECK(Far.LastNormal == Near.LastNormal);
 			}
 		}
@@ -264,9 +293,10 @@ namespace
 			const FPlayedRay& Far = FarAway.Rays[Index];
 			CAPTURE(Index);
 			CHECK(Far.Name == Near.Name);
-			CheckNear(Far.Point, Near.Point, Tolerance);
+			CheckNear(Far.Point, Near.Point, PlaceTolerance);
 			CHECK(Far.Normal == Near.Normal);
 		}
+		return LargestDifference;
 	}
 }
 
@@ -391,7 +421,13 @@ TEST_SUITE("FChronoPhysicsTestScene")
 	TEST_CASE("Played 120 frames 10 billion km from the origin, the test scene ends as at the origin, told the same")
 	{
 		const FScopedChronoPhysicsTest PhysicsTest;
-		CheckSameAsAtOrigin(1.0e13);
+		const double LargestDifference = CheckSameAsAtOrigin(1.0e13);
+		// Out there the places are whole steps of 2^-9 metres, so a body ends further from where it ends at the origin
+		// than a game rebased near its bodies may: the tolerance of a rebased game tells the two apart.
+		CHECK_MESSAGE(LargestDifference > GetRebasedEndStep(),
+			"the largest difference of a body's place from the game at the origin is ",
+			LargestDifference,
+			" metres");
 	}
 
 	TEST_CASE("Rebased in the middle of its game at the origin, the test scene ends as the game not rebased")
