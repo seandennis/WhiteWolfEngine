@@ -29,6 +29,7 @@
 #include <vector>
 
 class FAudioEngine;
+class FInputState;
 class FJsonValue;
 class FPlaySession;
 class WScene;
@@ -145,6 +146,17 @@ public:
 	{
 		return PlaySession != nullptr;
 	}
+
+	/**
+	 * Returns the input of the game's play session (FPlaySession::GetInput), which the game reads, or null while no
+	 * game exists. Keep no pointer to it from one command or frame to the next: a game that stops and starts in between
+	 * has a new one, in which nothing is down. Nothing in the editor lets go of what it holds but the viewport panel,
+	 * when it stops feeding the game (D-132); a pause does not.
+	 */
+	EDITOR_API FInputState* GetPlayInput();
+
+	/** Returns the input of the game's play session, or null while no game exists, to be read. */
+	EDITOR_API const FInputState* GetPlayInput() const;
 
 	/**
 	 * Begins a game in a copy of the scene being edited, made from what the history keeps of it: what a saved file

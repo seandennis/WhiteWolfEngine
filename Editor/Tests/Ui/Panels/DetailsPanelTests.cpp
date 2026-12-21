@@ -1159,13 +1159,21 @@ TEST_SUITE("FDetailsPanel")
 		const int64 Lamp = AddSelectedEntity(Test, "Lamp");
 		CHECK_FALSE(Test.HasItem("Details/AddComponent/WPointLightComponent"));
 
+		// The list is in the order of the names and scrolled where it holds more classes than its lines, as the classes
+		// of the tests make it: of its first lines, the classes that are no component to add are left out.
 		Test.Click("Details/AddComponent");
-		CHECK(Test.HasItem("Details/AddComponent/WPointLightComponent"));
 		CHECK(Test.HasItem("Details/AddComponent/WDirectionalLightComponent"));
 		CHECK_FALSE(Test.HasItem("Details/AddComponent/WComponent"));
 		CHECK_FALSE(Test.HasItem("Details/AddComponent/WMissingComponent"));
 
 		// The list opens with its search field ready: what is typed leaves the classes whose names contain it.
+		Test.Type("light");
+		CHECK(Test.HasItem("Details/AddComponent/WPointLightComponent"));
+		CHECK(Test.HasItem("Details/AddComponent/WDirectionalLightComponent"));
+		for (int32 Letter = 0; Letter < 5; ++Letter)
+		{
+			Test.PressKey(EKey::Backspace);
+		}
 		Test.Type("point");
 		CHECK(Test.HasItem("Details/AddComponent/WPointLightComponent"));
 		CHECK_FALSE(Test.HasItem("Details/AddComponent/WDirectionalLightComponent"));

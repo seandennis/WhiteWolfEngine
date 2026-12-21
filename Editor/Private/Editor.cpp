@@ -306,6 +306,16 @@ EPlayState FEditor::GetPlayState() const
 	return PlaySession->IsPaused() ? EPlayState::Paused : EPlayState::Playing;
 }
 
+FInputState* FEditor::GetPlayInput()
+{
+	return PlaySession != nullptr ? &PlaySession->GetInput() : nullptr;
+}
+
+const FInputState* FEditor::GetPlayInput() const
+{
+	return PlaySession != nullptr ? &PlaySession->GetInput() : nullptr;
+}
+
 void FEditor::StartPlay()
 {
 	WW_CHECKF(!IsPlaying(), "A game was started in the editor while one was playing already");

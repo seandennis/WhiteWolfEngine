@@ -3,11 +3,19 @@
 #include "Commands/CommandEffect.h"
 #include "Commands/CommandRegistry.h"
 #include "Editor.h"
+#include "Input/InputEvent.h"
+#include "Input/InputState.h"
+#include "Input/Key.h"
+#include "Input/MouseButton.h"
 #include "Json/JsonValue.h"
+#include "Math/Vector.h"
 #include "Play/PlayState.h"
+#include "Reflection/EnumValueName.h"
 #include "Scene/Scene.h"
 
+#include <cmath>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -45,14 +53,156 @@ namespace
 		const EPlayState State = Editor.GetPlayState();
 		FJsonValue Value = FJsonValue::MakeObject();
 		Value.SetMember("State", std::string(GetStateName(State)));
-		if (State != EPlayState::Stopped)
+		const FInputState* const Input = Editor.GetPlayInput();
+		if (State != EPlayState::Stopped && Input != nullptr)
 		{
 			const WScene& Played = Editor.GetScene();
 			Value.SetMember("Frame", Played.GetPlayedFrameCount());
 			Value.SetMember("Time", Played.GetPlayedSeconds());
 			Value.SetMember("FrameSeconds", Played.GetFrameSeconds());
+
+			// What is held, in the order of the names of the enums, so that an agent that forgot a key sees it.
+			FJsonValue HeldKeys = FJsonValue::MakeArray();
+			for (const TEnumValueName<EKey>& Entry : TEnumNames<EKey>::Values)
+			{
+				if (Entry.Value != EKey::Unknown && Input->IsKeyDown(Entry.Value))
+				{
+					HeldKeys.AddElement(FJsonValue(Entry.Name));
+				}
+			}
+			Value.SetMember("HeldKeys", std::move(HeldKeys));
+			FJsonValue HeldButtons = FJsonValue::MakeArray();
+			for (const TEnumValueName<EMouseButton>& Entry : TEnumNames<EMouseButton>::Values)
+			{
+				if (Input->IsMouseButtonDown(Entry.Value))
+				{
+					HeldButtons.AddElement(FJsonValue(Entry.Name));
+				}
+			}
+			Value.SetMember("HeldButtons", std::move(HeldButtons));
 		}
 		return Value;
+	}
+
+	/** Returns the names of the values of an enum that a command takes, with a comma between two, but Unknown. */
+	template <typename EnumType>
+	std::string ListNames()
+	{
+		std::string List;
+		for (const TEnumValueName<EnumType>& Entry : TEnumNames<EnumType>::Values)
+		{
+			if (Entry.Name == "Unknown")
+			{
+				continue;
+			}
+			if (!List.empty())
+			{
+				List += ", ";
+			}
+			List += Entry.Name;
+		}
+		return List;
+	}
+
+	/**
+	 * Finds the value of an enum by its name, letter for letter.
+	 *
+	 * @param What What a value of the enum is, for the sentence of a name that no value has: "key" or "button".
+	 * @param OutError Receives the sentence where no value has the name.
+	 */
+	template <typename EnumType>
+	std::optional<EnumType> FindByName(const std::string& Name, std::string_view What, std::string& OutError)
+	{
+		for (const TEnumValueName<EnumType>& Entry : TEnumNames<EnumType>::Values)
+		{
+			if (Entry.Name == Name)
+			{
+				return Entry.Value;
+			}
+		}
+		OutError = std::format("No {} is called \"{}\". The {}s are {}.", What, Name, What, ListNames<EnumType>());
+		return std::nullopt;
+	}
+
+	FCommandResult SetKey(FEditor& Editor, const FCommandArguments& Arguments)
+	{
+		FInputState* const Input = Editor.GetPlayInput();
+		if (Input == nullptr)
+		{
+			return FCommandResult::Failure(std::string(NoGameError));
+		}
+		std::string Error;
+		const std::optional<EKey> Key = FindByName<EKey>(Arguments.GetString("Key"), "key", Error);
+		if (!Key.has_value())
+		{
+			return FCommandResult::Failure(std::move(Error));
+		}
+		if (*Key == EKey::Unknown)
+		{
+			return FCommandResult::Failure(
+				"Unknown is no key: it is what a property of a key holds when it names none, and cannot be held.");
+		}
+
+		// A key that is set as it is already changes nothing, and is no second press or release.
+		Input->HandleKeyEvent(*Key, Arguments.GetBoolean("Down") ? EInputEvent::Pressed : EInputEvent::Released);
+		return FCommandResult::Success(DescribePlayState(Editor));
+	}
+
+	FCommandResult SetMouseButton(FEditor& Editor, const FCommandArguments& Arguments)
+	{
+		FInputState* const Input = Editor.GetPlayInput();
+		if (Input == nullptr)
+		{
+			return FCommandResult::Failure(std::string(NoGameError));
+		}
+		std::string Error;
+		const std::optional<EMouseButton> Button =
+			FindByName<EMouseButton>(Arguments.GetString("Button"), "button", Error);
+		if (!Button.has_value())
+		{
+			return FCommandResult::Failure(std::move(Error));
+		}
+
+		Input->HandleMouseButtonEvent(
+			*Button, Arguments.GetBoolean("Down") ? EInputEvent::Pressed : EInputEvent::Released);
+		return FCommandResult::Success(DescribePlayState(Editor));
+	}
+
+	FCommandResult MoveMouse(FEditor& Editor, const FCommandArguments& Arguments)
+	{
+		FInputState* const Input = Editor.GetPlayInput();
+		if (Input == nullptr)
+		{
+			return FCommandResult::Failure(std::string(NoGameError));
+		}
+		const FVector2D Movement(Arguments.GetNumber("X"), Arguments.GetNumber("Y"));
+		const FVector2D Sum = Input->GetMouseDelta() + Movement;
+		if (!std::isfinite(Sum.x) || !std::isfinite(Sum.y))
+		{
+			return FCommandResult::Failure(
+				"The movement, with what the next frame has already, would be no finite number of pixels.");
+		}
+
+		Input->HandleMouseMovement(Movement);
+		return FCommandResult::Success(DescribePlayState(Editor));
+	}
+
+	FCommandResult ScrollMouse(FEditor& Editor, const FCommandArguments& Arguments)
+	{
+		FInputState* const Input = Editor.GetPlayInput();
+		if (Input == nullptr)
+		{
+			return FCommandResult::Failure(std::string(NoGameError));
+		}
+		const double Amount = Arguments.GetNumber("Amount");
+		if (!std::isfinite(Input->GetScrollDelta().y + Amount))
+		{
+			return FCommandResult::Failure(
+				"The amount, with what the next frame has already, would be no finite number of notches.");
+		}
+
+		Input->HandleScroll(FVector2D(0.0, Amount));
+		return FCommandResult::Success(DescribePlayState(Editor));
 	}
 
 	FCommandResult StartPlay(FEditor& Editor, const FCommandArguments& /*Arguments*/)
@@ -191,9 +341,63 @@ void FPlayCommands::Register(FCommandRegistry& Registry)
 	Registry.Register(
 		{"Play.GetState",
 			"Returns whether a game exists: \"State\" is \"Stopped\", \"Playing\" or \"Paused\"; while there is a "
-			"game, \"Frame\" is the number of frames played, \"Time\" the seconds of game time they make, and "
-			"\"FrameSeconds\" the length of a frame.",
+			"game, \"Frame\" is the number of frames played, \"Time\" the seconds of game time they make, "
+			"\"FrameSeconds\" the length of a frame, and \"HeldKeys\" and \"HeldButtons\" the names of the keys and "
+			"the mouse buttons that are down in the game's input (Play.SetKey, Play.SetMouseButton), in the order "
+			"of the keys and of the buttons.",
 			{},
 			ECommandEffect::LeavesScene},
 		GetPlayState);
+
+	Registry.Register(
+		{"Play.SetKey",
+			"Holds a key down in the game's input, or lets it go, as a player's hand does: the next frame played "
+			"sees it pressed or released, and the frames after it see it held, or not, until this command changes it "
+			"or the game stops. Pausing changes nothing of it. Setting a key as it is already succeeds and is no "
+			"second press or release. Returns the game's state, as Play.GetState does, with what is held.",
+			{FCommandParameter::Required("Key",
+				 ECommandArgumentType::String,
+				 "The name of the key, as a script names it: \"A\" to \"Z\", \"Space\", \"Escape\", \"Left\", "
+				 "\"LeftShift\", \"F1\" and so on, named after its place on a US keyboard."),
+				FCommandParameter::Required(
+					"Down", ECommandArgumentType::Boolean, "True to hold the key down, false to let it go.")},
+			ECommandEffect::LeavesScene},
+		SetKey);
+
+	Registry.Register(
+		{"Play.SetMouseButton",
+			"Holds a mouse button down in the game's input, or lets it go: the next frame played sees it pressed or "
+			"released, and the frames after it see it held, or not, until this command changes it or the game stops. "
+			"Pausing changes nothing of it. Setting a button as it is already succeeds and is no second press or "
+			"release. Returns the game's state, as Play.GetState does, with what is held.",
+			{FCommandParameter::Required("Button",
+				 ECommandArgumentType::String,
+				 "The name of the button: \"Left\", \"Right\", \"Middle\", \"Extra1\" or \"Extra2\"."),
+				FCommandParameter::Required(
+					"Down", ECommandArgumentType::Boolean, "True to hold the button down, false to let it go.")},
+			ECommandEffect::LeavesScene},
+		SetMouseButton);
+
+	Registry.Register(
+		{"Play.MoveMouse",
+			"Moves the mouse in the game's input: the next frame played sees the movement, and no frame after it. "
+			"Two movements before one frame add up. The mouse has no place in a game, only movement. Returns the "
+			"game's state, as Play.GetState does.",
+			{FCommandParameter::Required("X",
+				 ECommandArgumentType::Number,
+				 "How far to the right the mouse moves, in pixels; left below zero."),
+				FCommandParameter::Required(
+					"Y", ECommandArgumentType::Number, "How far down the mouse moves, in pixels; up below zero.")},
+			ECommandEffect::LeavesScene},
+		MoveMouse);
+
+	Registry.Register(
+		{"Play.ScrollMouse",
+			"Turns the mouse's wheel in the game's input: the next frame played sees the turn, and no frame after it. "
+			"Two turns before one frame add up. Returns the game's state, as Play.GetState does.",
+			{FCommandParameter::Required("Amount",
+				ECommandArgumentType::Number,
+				"How far the wheel turns, in notches: away from the user above zero, towards the user below.")},
+			ECommandEffect::LeavesScene},
+		ScrollMouse);
 }

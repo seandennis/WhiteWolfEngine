@@ -6,6 +6,7 @@
 #include "Audio/Sound.h"
 #include "Core/FileHelper.h"
 #include "Input/Key.h"
+#include "Input/MouseButton.h"
 #include "Json/JsonReader.h"
 #include "Json/JsonValue.h"
 #include "Json/JsonWriter.h"
@@ -32,10 +33,12 @@
 #include <doctest/doctest.h>
 
 #include <array>
+#include <cstddef>
 #include <filesystem>
 #include <format>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 /** A component with properties of several kinds, for the tests of the editor's commands. */
@@ -297,9 +300,102 @@ protected:
 	}
 };
 
+/** What the input readers (WEditorTestInputReaderComponent) of a test read, a line for each frame that they ticked in.
+ */
+struct FEditorTestInputRecord
+{
+	std::vector<std::string> Frames;
+
+	/** Returns the record that every reader writes to. FScopedEditorTest empties it. */
+	static FEditorTestInputRecord& Get()
+	{
+		static FEditorTestInputRecord Record;
+		return Record;
+	}
+};
+
+/**
+ * A component that writes down in every frame of a game what its scene says of the game's input (D-132), as a script
+ * reads it: for each of its keys and buttons whether the frame saw it pressed, released, and down or up after, and the
+ * movement of the mouse and the turn of the wheel, as one line of FEditorTestInputRecord, as
+ * "Space pressed down, A up | Left up | Move (3, -4) | Scroll 0".
+ */
+WCLASS()
+class WEditorTestInputReaderComponent : public WComponent
+{
+	WW_DECLARE_CLASS(WEditorTestInputReaderComponent, WComponent)
+
+public:
+	WEditorTestInputReaderComponent()
+	{
+		bCanEverTick = true;
+	}
+
+	/** The keys that the reader writes down, in this order. */
+	WPROPERTY()
+	std::vector<EKey> Keys = {EKey::Space};
+
+	/** The mouse buttons that the reader writes down, in this order. */
+	WPROPERTY()
+	std::vector<EMouseButton> Buttons = {EMouseButton::Left};
+
+protected:
+	void Tick(double DeltaSeconds) override
+	{
+		Super::Tick(DeltaSeconds);
+		const WScene& Scene = *GetOwner()->GetScene();
+		std::string Line;
+		for (const EKey Key : Keys)
+		{
+			Line += std::format("{}{} {}",
+				Line.empty() ? "" : ", ",
+				NameOf(Key),
+				DescribeState(Scene.WasKeyPressed(Key), Scene.WasKeyReleased(Key), Scene.IsKeyDown(Key)));
+		}
+		Line += " |";
+		for (std::size_t Index = 0; Index < Buttons.size(); ++Index)
+		{
+			const EMouseButton Button = Buttons[Index];
+			Line += std::format("{} {} {}",
+				Index == 0 ? "" : ",",
+				NameOf(Button),
+				DescribeState(Scene.WasMouseButtonPressed(Button),
+					Scene.WasMouseButtonReleased(Button),
+					Scene.IsMouseButtonDown(Button)));
+		}
+		double MovementX = 0.0;
+		double MovementY = 0.0;
+		Scene.GetMouseMovement(MovementX, MovementY);
+		Line += std::format(" | Move ({}, {}) | Scroll {}", MovementX, MovementY, Scene.GetScroll());
+		FEditorTestInputRecord::Get().Frames.push_back(std::move(Line));
+	}
+
+private:
+	/** Returns the name of a key or a button, or "(no name)" for one that has none. */
+	template <typename EnumType>
+	static std::string_view NameOf(EnumType Value)
+	{
+		for (const TEnumValueName<EnumType>& Entry : TEnumNames<EnumType>::Values)
+		{
+			if (Entry.Value == Value)
+			{
+				return Entry.Name;
+			}
+		}
+		return "(no name)";
+	}
+
+	/** Returns "pressed released down" with each word that holds, the last "down" or "up". */ static std::string
+	DescribeState(bool bWasPressed, bool bWasReleased, bool bIsDown)
+	{
+		return std::format(
+			"{}{}{}", bWasPressed ? "pressed " : "", bWasReleased ? "released " : "", bIsDown ? "down" : "up");
+	}
+};
+
 /**
  * Isolates a test that creates an editor: collects garbage before and after it, and sets the counts of the movers
- * to zero. Declare it before the editor.
+ * to zero and empties the record of the input readers. Declare it before the editor.
  */
 class FScopedEditorTest
 {
@@ -308,6 +404,7 @@ public:
 	{
 		CollectGarbage();
 		FEditorTestMoverEvents::Get() = FEditorTestMoverEvents();
+		FEditorTestInputRecord::Get() = FEditorTestInputRecord();
 	}
 
 	~FScopedEditorTest()

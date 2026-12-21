@@ -44,15 +44,45 @@ namespace
 		return Entity->AddComponent<WEditorTestMoverComponent>()->GetId();
 	}
 
-	/** Returns the state of play that a command returned, as compact JSON. */
-	std::string DescribeState(std::string_view State, int64 Frame)
+	/**
+	 * Returns the state of play that a command returned, as compact JSON.
+	 *
+	 * @param HeldKeys The keys that are held, as a JSON list of their names.
+	 * @param HeldButtons The mouse buttons that are held, as a JSON list of their names.
+	 */
+	std::string DescribeState(
+		std::string_view State, int64 Frame, std::string_view HeldKeys = "[]", std::string_view HeldButtons = "[]")
 	{
-		return std::format(R"({{"State":"{}","Frame":{},"Time":{},"FrameSeconds":{}}})",
+		return std::format(R"({{"State":"{}","Frame":{},"Time":{},"FrameSeconds":{},"HeldKeys":{},"HeldButtons":{}}})",
 			State,
 			Frame,
 			WriteTestJson(FJsonValue(static_cast<double>(Frame) * WScene::DefaultFrameSeconds)),
-			WriteTestJson(FJsonValue(WScene::DefaultFrameSeconds)));
+			WriteTestJson(FJsonValue(WScene::DefaultFrameSeconds)),
+			HeldKeys,
+			HeldButtons);
 	}
+
+	/** Puts an entity with an input reader into the scene being edited, which writes down the keys Space and A. */
+	void AddInputReader(FEditor& Editor)
+	{
+		WEntity* const Entity = Editor.GetScene().CreateEntity("Reader");
+		REQUIRE(Entity != nullptr);
+		WEditorTestInputReaderComponent* const Reader = Entity->AddComponent<WEditorTestInputReaderComponent>();
+		REQUIRE(Reader != nullptr);
+		Reader->Keys = {EKey::Space, EKey::A};
+		Reader->Buttons = {EMouseButton::Left, EMouseButton::Right};
+	}
+
+	/** Returns what the input readers wrote down, a line for each frame, and forgets it. */
+	std::vector<std::string> TakeReadFrames()
+	{
+		std::vector<std::string> Frames = std::move(FEditorTestInputRecord::Get().Frames);
+		FEditorTestInputRecord::Get().Frames.clear();
+		return Frames;
+	}
+
+	/** What a reader writes down in a frame in which nothing of the input is down or happens. */
+	constexpr std::string_view NothingRead = "Space up, A up | Left up, Right up | Move (0, 0) | Scroll 0";
 }
 
 TEST_SUITE("Play commands")
@@ -258,5 +288,262 @@ TEST_SUITE("Play commands")
 
 		CHECK(Results[0] == Results[1]);
 		CHECK(Results[0].find(R"("FrameCount":120)") != std::string::npos);
+	}
+}
+
+TEST_SUITE("Play commands that give a game its input")
+{
+	TEST_CASE("A key set down is pressed in the next frame and held after it, until it is set up, which a frame sees")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		AddInputReader(Editor);
+		Execute(Editor, "Play.Start");
+		TakeReadFrames();
+
+		CHECK(WriteTestJson(Execute(Editor, "Play.SetKey", R"({"Key": "Space", "Down": true})")) ==
+			DescribeState("Playing", 0, R"(["Space"])"));
+		Execute(Editor, "Play.Step", R"({"Frames": 2})");
+		Execute(Editor, "Play.Step");
+		CHECK(TakeReadFrames() ==
+			std::vector<std::string>{"Space pressed down, A up | Left up, Right up | Move (0, 0) | Scroll 0",
+				"Space down, A up | Left up, Right up | Move (0, 0) | Scroll 0",
+				"Space down, A up | Left up, Right up | Move (0, 0) | Scroll 0"});
+
+		CHECK(WriteTestJson(Execute(Editor, "Play.SetKey", R"({"Key": "Space", "Down": false})")) ==
+			DescribeState("Playing", 3));
+		Execute(Editor, "Play.Step", R"({"Frames": 2})");
+		CHECK(TakeReadFrames() ==
+			std::vector<std::string>{
+				"Space released up, A up | Left up, Right up | Move (0, 0) | Scroll 0", std::string(NothingRead)});
+		Editor.StopPlay();
+	}
+
+	TEST_CASE("A key or a button set as it is already is no second press or release")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		AddInputReader(Editor);
+		Execute(Editor, "Play.Start");
+		Execute(Editor, "Play.SetKey", R"({"Key": "A", "Down": true})");
+		Execute(Editor, "Play.SetMouseButton", R"({"Button": "Right", "Down": true})");
+		Execute(Editor, "Play.Step");
+		TakeReadFrames();
+
+		Execute(Editor, "Play.SetKey", R"({"Key": "A", "Down": true})");
+		Execute(Editor, "Play.SetMouseButton", R"({"Button": "Right", "Down": true})");
+		Execute(Editor, "Play.SetKey", R"({"Key": "Space", "Down": false})");
+		Execute(Editor, "Play.SetMouseButton", R"({"Button": "Left", "Down": false})");
+		Execute(Editor, "Play.Step");
+
+		CHECK(TakeReadFrames() ==
+			std::vector<std::string>{"Space up, A down | Left up, Right down | Move (0, 0) | Scroll 0"});
+		Editor.StopPlay();
+	}
+
+	TEST_CASE(
+		"A button set down is pressed in the next frame and held after it, until it is set up, which a frame sees")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		AddInputReader(Editor);
+		Execute(Editor, "Play.Start");
+		TakeReadFrames();
+
+		CHECK(WriteTestJson(Execute(Editor, "Play.SetMouseButton", R"({"Button": "Right", "Down": true})")) ==
+			DescribeState("Playing", 0, "[]", R"(["Right"])"));
+		Execute(Editor, "Play.Step", R"({"Frames": 2})");
+		Execute(Editor, "Play.SetMouseButton", R"({"Button": "Right", "Down": false})");
+		Execute(Editor, "Play.Step", R"({"Frames": 2})");
+
+		CHECK(TakeReadFrames() ==
+			std::vector<std::string>{"Space up, A up | Left up, Right pressed down | Move (0, 0) | Scroll 0",
+				"Space up, A up | Left up, Right down | Move (0, 0) | Scroll 0",
+				"Space up, A up | Left up, Right released up | Move (0, 0) | Scroll 0",
+				std::string(NothingRead)});
+		Editor.StopPlay();
+	}
+
+	TEST_CASE("A movement and a turn of the wheel are seen by the next frame only, and two before one frame add up")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		AddInputReader(Editor);
+		Execute(Editor, "Play.Start");
+		TakeReadFrames();
+
+		Execute(Editor, "Play.MoveMouse", R"({"X": 3, "Y": -4})");
+		Execute(Editor, "Play.MoveMouse", R"({"X": 0.5, "Y": 1})");
+		Execute(Editor, "Play.ScrollMouse", R"({"Amount": 2})");
+		Execute(Editor, "Play.ScrollMouse", R"({"Amount": -0.5})");
+		Execute(Editor, "Play.Step", R"({"Frames": 2})");
+
+		CHECK(TakeReadFrames() ==
+			std::vector<std::string>{
+				"Space up, A up | Left up, Right up | Move (3.5, -3) | Scroll 1.5", std::string(NothingRead)});
+		Editor.StopPlay();
+	}
+
+	TEST_CASE("The same input given by the same commands gives the same frames")
+	{
+		const FScopedEditorTest EditorTest;
+		std::vector<std::vector<std::string>> Runs;
+		for (int32 Run = 0; Run < 2; ++Run)
+		{
+			FEditor Editor;
+			AddInputReader(Editor);
+			Execute(Editor, "Play.Start");
+			Execute(Editor, "Play.SetKey", R"({"Key": "A", "Down": true})");
+			Execute(Editor, "Play.MoveMouse", R"({"X": 7, "Y": 2})");
+			Execute(Editor, "Play.Step", R"({"Frames": 2})");
+			Execute(Editor, "Play.SetMouseButton", R"({"Button": "Left", "Down": true})");
+			Execute(Editor, "Play.ScrollMouse", R"({"Amount": 1})");
+			Execute(Editor, "Play.SetKey", R"({"Key": "A", "Down": false})");
+			Execute(Editor, "Play.Step", R"({"Frames": 2})");
+			Runs.push_back(TakeReadFrames());
+			Execute(Editor, "Play.Stop");
+		}
+
+		CHECK(Runs[0] == Runs[1]);
+		CHECK(Runs[0].size() == 4);
+	}
+
+	TEST_CASE("A game that stops and starts again has nothing held")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		AddInputReader(Editor);
+		Execute(Editor, "Play.Start");
+		Execute(Editor, "Play.SetKey", R"({"Key": "Space", "Down": true})");
+		Execute(Editor, "Play.SetMouseButton", R"({"Button": "Left", "Down": true})");
+		Execute(Editor, "Play.MoveMouse", R"({"X": 1, "Y": 1})");
+		Execute(Editor, "Play.Stop");
+		TakeReadFrames();
+
+		CHECK(WriteTestJson(Execute(Editor, "Play.Start")) == DescribeState("Playing", 0));
+		Execute(Editor, "Play.Step");
+
+		CHECK(TakeReadFrames() == std::vector<std::string>{std::string(NothingRead)});
+		Editor.StopPlay();
+	}
+
+	TEST_CASE("A key that is held when the game is paused is held in the frames that are stepped")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		AddInputReader(Editor);
+		Execute(Editor, "Play.Start");
+		TakeReadFrames();
+		Execute(Editor, "Play.SetKey", R"({"Key": "Space", "Down": true})");
+
+		CHECK(WriteTestJson(Execute(Editor, "Play.Pause")) == DescribeState("Paused", 0, R"(["Space"])"));
+		CHECK(WriteTestJson(Execute(Editor, "Play.Step", R"({"Frames": 2})")) ==
+			DescribeState("Paused", 2, R"(["Space"])"));
+
+		CHECK(TakeReadFrames() ==
+			std::vector<std::string>{"Space pressed down, A up | Left up, Right up | Move (0, 0) | Scroll 0",
+				"Space down, A up | Left up, Right up | Move (0, 0) | Scroll 0"});
+		Editor.StopPlay();
+	}
+
+	TEST_CASE("Every state of play names what is held, in the order of the keys and of the buttons")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		Execute(Editor, "Play.Start");
+		for (const char* const Key : {"LeftShift", "F1", "A", "Space"})
+		{
+			Execute(Editor, "Play.SetKey", std::format(R"({{"Key": "{}", "Down": true}})", Key));
+		}
+		for (const char* const Button : {"Extra2", "Right", "Left"})
+		{
+			Execute(Editor, "Play.SetMouseButton", std::format(R"({{"Button": "{}", "Down": true}})", Button));
+		}
+		constexpr std::string_view Keys = R"(["Space","A","F1","LeftShift"])";
+		constexpr std::string_view Buttons = R"(["Left","Right","Extra2"])";
+
+		CHECK(WriteTestJson(Execute(Editor, "Play.GetState")) == DescribeState("Playing", 0, Keys, Buttons));
+		CHECK(WriteTestJson(Execute(Editor, "Play.Step")) == DescribeState("Playing", 1, Keys, Buttons));
+		CHECK(WriteTestJson(Execute(Editor, "Play.Pause")) == DescribeState("Paused", 1, Keys, Buttons));
+		CHECK(WriteTestJson(Execute(Editor, "Play.Resume")) == DescribeState("Playing", 1, Keys, Buttons));
+		CHECK(WriteTestJson(Execute(Editor, "Play.MoveMouse", R"({"X": 1, "Y": 0})")) ==
+			DescribeState("Playing", 1, Keys, Buttons));
+		CHECK(WriteTestJson(Execute(Editor, "Play.ScrollMouse", R"({"Amount": 1})")) ==
+			DescribeState("Playing", 1, Keys, Buttons));
+		Editor.StopPlay();
+
+		// A game that starts has nothing held, which Play.Start says.
+		CHECK(WriteTestJson(Execute(Editor, "Play.Start")) == DescribeState("Playing", 0));
+		Editor.StopPlay();
+	}
+
+	TEST_CASE("Without a game, the commands of the input fail with a sentence and change nothing")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		const std::vector<std::string> UndoSteps = Editor.GetHistory().GetUndoStepNames();
+
+		CHECK(ExecuteFailing(Editor, "Play.SetKey", R"({"Key": "Space", "Down": true})") ==
+			"No game is playing. Play.Start starts one.");
+		CHECK(ExecuteFailing(Editor, "Play.SetMouseButton", R"({"Button": "Left", "Down": true})") ==
+			"No game is playing. Play.Start starts one.");
+		CHECK(ExecuteFailing(Editor, "Play.MoveMouse", R"({"X": 1, "Y": 2})") ==
+			"No game is playing. Play.Start starts one.");
+		CHECK(ExecuteFailing(Editor, "Play.ScrollMouse", R"({"Amount": 1})") ==
+			"No game is playing. Play.Start starts one.");
+
+		CHECK_FALSE(Editor.IsPlaying());
+		CHECK(Editor.GetPlayInput() == nullptr);
+		CHECK(Editor.GetHistory().GetUndoStepNames() == UndoSteps);
+	}
+
+	TEST_CASE("A name that no key or button has is refused with the names that there are, and Unknown as no key")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		AddInputReader(Editor);
+		Execute(Editor, "Play.Start");
+		Execute(Editor, "Play.SetKey", R"({"Key": "A", "Down": true})");
+		TakeReadFrames();
+
+		const std::string KeyError = ExecuteFailing(Editor, "Play.SetKey", R"({"Key": "space", "Down": true})");
+		CHECK(KeyError.starts_with("No key is called \"space\". The keys are Space, Apostrophe, "));
+		CHECK(KeyError.ends_with(", RightControl, RightAlt, RightSuper."));
+		CHECK(KeyError.find("Unknown") == std::string::npos);
+		CHECK(ExecuteFailing(Editor, "Play.SetKey", R"({"Key": "Unknown", "Down": true})") ==
+			"Unknown is no key: it is what a property of a key holds when it names none, and cannot be held.");
+		CHECK(ExecuteFailing(Editor, "Play.SetMouseButton", R"({"Button": "Back", "Down": true})") ==
+			"No button is called \"Back\". The buttons are Left, Right, Middle, Extra1, Extra2.");
+
+		// Nothing changed: the key that was held is held, and no frame sees anything else.
+		CHECK(WriteTestJson(Execute(Editor, "Play.GetState")) == DescribeState("Playing", 0, R"(["A"])"));
+		Execute(Editor, "Play.Step");
+		CHECK(TakeReadFrames() ==
+			std::vector<std::string>{"Space up, A pressed down | Left up, Right up | Move (0, 0) | Scroll 0"});
+		Editor.StopPlay();
+	}
+
+	TEST_CASE("A movement or a turn that would make the next frame's no finite number is refused, and changes nothing")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		AddInputReader(Editor);
+		Execute(Editor, "Play.Start");
+		TakeReadFrames();
+		Execute(Editor, "Play.MoveMouse", R"({"X": 1e308, "Y": -1e308})");
+		Execute(Editor, "Play.ScrollMouse", R"({"Amount": -1e308})");
+
+		CHECK(ExecuteFailing(Editor, "Play.MoveMouse", R"({"X": 1e308, "Y": 0})") ==
+			"The movement, with what the next frame has already, would be no finite number of pixels.");
+		CHECK(ExecuteFailing(Editor, "Play.MoveMouse", R"({"X": 0, "Y": -1e308})") ==
+			"The movement, with what the next frame has already, would be no finite number of pixels.");
+		CHECK(ExecuteFailing(Editor, "Play.ScrollMouse", R"({"Amount": -1e308})") ==
+			"The amount, with what the next frame has already, would be no finite number of notches.");
+
+		// What was given before is what the frame sees.
+		Execute(Editor, "Play.Step");
+		CHECK(TakeReadFrames() ==
+			std::vector<std::string>{"Space up, A up | Left up, Right up | Move (1e+308, -1e+308) | Scroll -1e+308"});
+		Editor.StopPlay();
 	}
 }
