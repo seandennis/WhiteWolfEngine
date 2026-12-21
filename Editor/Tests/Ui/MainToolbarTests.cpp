@@ -85,6 +85,7 @@ namespace
 		return Picture;
 	}
 }
+
 TEST_SUITE("FMainToolbar")
 {
 	TEST_CASE("Add makes a cube where the camera looks, and selects it")

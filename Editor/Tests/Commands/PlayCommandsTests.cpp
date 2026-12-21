@@ -2,6 +2,7 @@
 
 #include "Commands/CommandResult.h"
 #include "Json/JsonValue.h"
+#include "Play/PlayState.h"
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
 #include "TestEditorObjects.h"
@@ -443,6 +444,32 @@ TEST_SUITE("Play commands that give a game its input")
 		CHECK(TakeReadFrames() ==
 			std::vector<std::string>{"Space pressed down, A up | Left up, Right up | Move (0, 0) | Scroll 0",
 				"Space down, A up | Left up, Right up | Move (0, 0) | Scroll 0"});
+		Editor.StopPlay();
+	}
+
+	TEST_CASE("A paused game is given its input by the commands, which the frame stepped next reads")
+	{
+		const FScopedEditorTest EditorTest;
+		FEditor Editor;
+		AddInputReader(Editor);
+		Execute(Editor, "Play.Start");
+		Execute(Editor, "Play.Pause");
+		TakeReadFrames();
+
+		CHECK(WriteTestJson(Execute(Editor, "Play.SetKey", R"({"Key": "A", "Down": true})")) ==
+			DescribeState("Paused", 0, R"(["A"])"));
+		CHECK(WriteTestJson(Execute(Editor, "Play.SetMouseButton", R"({"Button": "Left", "Down": true})")) ==
+			DescribeState("Paused", 0, R"(["A"])", R"(["Left"])"));
+		CHECK(WriteTestJson(Execute(Editor, "Play.MoveMouse", R"({"X": 2, "Y": -1})")) ==
+			DescribeState("Paused", 0, R"(["A"])", R"(["Left"])"));
+		CHECK(WriteTestJson(Execute(Editor, "Play.ScrollMouse", R"({"Amount": 3})")) ==
+			DescribeState("Paused", 0, R"(["A"])", R"(["Left"])"));
+		Execute(Editor, "Play.Step", R"({"Frames": 2})");
+
+		CHECK(TakeReadFrames() ==
+			std::vector<std::string>{"Space up, A pressed down | Left pressed down, Right up | Move (2, -1) | Scroll 3",
+				"Space up, A down | Left down, Right up | Move (0, 0) | Scroll 0"});
+		CHECK(Editor.GetPlayState() == EPlayState::Paused);
 		Editor.StopPlay();
 	}
 

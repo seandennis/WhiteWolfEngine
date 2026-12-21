@@ -300,8 +300,7 @@ protected:
 	}
 };
 
-/** What the input readers (WEditorTestInputReaderComponent) of a test read, a line for each frame that they ticked in.
- */
+/** What the input readers (WEditorTestInputReaderComponent) of a test read, a line for each frame they ticked in. */
 struct FEditorTestInputRecord
 {
 	std::vector<std::string> Frames;
@@ -385,8 +384,8 @@ private:
 		return "(no name)";
 	}
 
-	/** Returns "pressed released down" with each word that holds, the last "down" or "up". */ static std::string
-	DescribeState(bool bWasPressed, bool bWasReleased, bool bIsDown)
+	/** Returns "pressed released down" with each word that holds, the last "down" or "up". */
+	static std::string DescribeState(bool bWasPressed, bool bWasReleased, bool bIsDown)
 	{
 		return std::format(
 			"{}{}{}", bWasPressed ? "pressed " : "", bWasReleased ? "released " : "", bIsDown ? "down" : "up");

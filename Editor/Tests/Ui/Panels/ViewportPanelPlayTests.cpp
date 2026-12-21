@@ -1,9 +1,11 @@
 #include "Assets/AssetManager.h"
 #include "Assets/TestAssets.h"
+#include "Commands/CommandResult.h"
 #include "Editor.h"
 #include "Input/InputEvent.h"
 #include "Input/Key.h"
 #include "Input/MouseButton.h"
+#include "Json/JsonValue.h"
 #include "Math/Color.h"
 #include "Math/Srgb.h"
 #include "Math/Vector.h"
@@ -17,6 +19,7 @@
 #include "Ui/EditorUi.h"
 #include "Ui/Panels/TestContentBrowser.h"
 #include "Ui/Panels/TestViewport.h"
+#include "Ui/TestClipboard.h"
 #include "Ui/TestEditorUi.h"
 #include "Ui/UiRectangle.h"
 #include "Viewport/GizmoMode.h"
@@ -30,6 +33,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
+#include <format>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -425,21 +429,38 @@ TEST_SUITE("FViewportPanel giving a game its keys and mouse")
 
 	TEST_CASE("While the game has the keys, the editor's keys do nothing, and they do again once the game is paused")
 	{
+		FTestClipboard Clipboard;
 		FEditorUiTest Test;
+		Test.Ui->SetClipboard(&Clipboard);
 		const int64 Cube = BeginFedGame(Test, {EKey::W});
 		Test.Editor.SetSelection({Cube});
+		const FCommandResult Copied =
+			Test.Editor.ExecuteCommand("Entity.Copy", ParseTestJson(std::format(R"({{"Entities": [{}]}})", Cube)));
+		REQUIRE(Copied.HasSucceeded());
+		Clipboard.Text = WriteTestJson(Copied.GetValue());
 		Test.DrawFrames(2);
 		const FViewportCamera Camera = Test.Editor.GetViewportCamera();
+		const std::size_t RootCount = Test.Editor.GetScene().GetRootEntities().size();
 
-		for (const EKey Key : {EKey::W, EKey::E, EKey::R, EKey::Space, EKey::F, EKey::Delete})
+		// In an order that ends with the gizmo turning things if the letters are carried out: W moves, Space takes the
+		// next of the three, R sizes and E turns.
+		for (const EKey Key : {EKey::W, EKey::Space, EKey::R, EKey::E, EKey::F, EKey::Delete})
 		{
 			Test.PressKey(Key);
 		}
-		Test.PressKey(EKey::Space, {EKey::LeftControl});
+		Test.PressKey(EKey::F2);
+		CHECK_FALSE(Test.HasItem("Outliner/Rename"));
+		for (const EKey Key : {EKey::Space, EKey::D, EKey::Z, EKey::Y, EKey::C, EKey::V})
+		{
+			Test.PressKey(Key, {EKey::LeftControl});
+		}
 		CHECK(Test.Editor.GetGizmoSettings().Mode == EGizmoMode::Translate);
 		CHECK(Test.Editor.GetViewportCamera() == Camera);
 		CHECK(Test.Editor.GetScene().FindEntityById(Cube) != nullptr);
 		CHECK_FALSE(Test.HasItem("ContentDrawer"));
+		// Neither duplicated nor pasted, and nothing copied.
+		CHECK(Test.Editor.GetScene().GetRootEntities().size() == RootCount);
+		CHECK(Clipboard.WriteCount == 0);
 		// The game was given them.
 		CHECK(ReadPart(StepAndRead(Test), EReadPart::Keys) == "W pressed released up");
 
@@ -576,10 +597,39 @@ TEST_SUITE("FViewportPanel giving a game its keys and mouse")
 		PressOnViewport(Test, EMouseButton::Right);
 		CHECK(ReadPart(StepAndRead(Test), EReadPart::Buttons) == "Left up, Right pressed down");
 
-		Test.MoveMouse(Test.RequireItem("Tab/Outliner").GetCenter());
-		CHECK(ReadPart(StepAndRead(Test), EReadPart::Buttons) == "Left up, Right down");
+		// The way from the picture to the other panel is the game's too, as the button that it holds is.
+		const FVector2D From = Test.Input.GetMousePosition();
+		const FVector2D To = Test.RequireItem("Tab/Outliner").GetCenter();
+		Test.MoveMouse(To);
+		const std::string Line = StepAndRead(Test);
+		CHECK(ReadPart(Line, EReadPart::Buttons) == "Left up, Right down");
+		CHECK(ReadPart(Line, EReadPart::Move) == std::format("Move ({}, {})", To.x - From.x, To.y - From.y));
 		Release(Test, EMouseButton::Right);
 		CHECK(ReadPart(StepAndRead(Test), EReadPart::Buttons) == "Left up, Right released up");
+		Test.Editor.StopPlay();
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A button held on the picture across a pause is not the game's once the game goes on")
+	{
+		FEditorUiTest Test;
+		BeginFedGame(Test, {EKey::A});
+		PressOnViewport(Test, EMouseButton::Right);
+		REQUIRE(ReadPart(StepAndRead(Test), EReadPart::Buttons) == "Left up, Right pressed down");
+
+		Test.Editor.PausePlay();
+		Test.DrawFrame();
+		Test.Editor.ResumePlay();
+		Test.DrawFrames(2);
+		REQUIRE(ReadPart(StepAndRead(Test), EReadPart::Buttons) == "Left up, Right released up");
+
+		// The button is still held, beside the picture now, and the mouse that it moves there is not the game's.
+		Test.MoveMouse(Test.RequireItem("Tab/Outliner").GetCenter());
+		MoveBy(Test, FVector2D(5.0, 0.0));
+		const std::string Line = StepAndRead(Test);
+		CHECK(ReadPart(Line, EReadPart::Buttons) == "Left up, Right up");
+		CHECK(ReadPart(Line, EReadPart::Move) == "Move (0, 0)");
+		Release(Test, EMouseButton::Right);
 		Test.Editor.StopPlay();
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
@@ -744,12 +794,114 @@ TEST_SUITE("FViewportPanel giving a game its keys and mouse")
 	{
 		FEditorUiTest Test;
 		BeginFedGame(Test, {EKey::A});
+		// One frame, drawn by hand, in which the files are dropped and the key goes down; the game reads it before the
+		// frames in which the editor takes the drop are drawn.
+		Test.Input.HandleMouseMove(Test.RequireItem("Viewport").GetCenter());
+		Test.Input.HandleFilesDropped({"Dropped.png"});
 		Test.Input.HandleKeyEvent(EKey::A, EInputEvent::Pressed);
-		Test.DropFiles("Viewport", {"Dropped.png"});
+		Test.DrawFrame();
 		CHECK(ReadPart(StepAndRead(Test), EReadPart::Keys) == "A pressed down");
 		Test.DrawFrames(3);
 		Test.Editor.StopPlay();
 		// What nothing takes is not imported, and the user is told so.
 		CHECK(CountLoggedProblems(Test.Capture) == 1);
+	}
+
+	TEST_CASE("A key in the frame of a press on a row of the outliner is nobody's, and one on a tile is the game's")
+	{
+		{
+			// The outliner is laid out before the viewport, and its row takes the keyboard as it is laid out: the
+			// viewport has none to give in that frame, and the menu bar goes by the frame before, when the game had it.
+			FEditorUiTest Test;
+			const int64 Cube = BeginFedGame(Test, {EKey::A});
+			Test.MoveMouse(Test.RequireItem(std::format("Outliner/{}", Cube)).GetCenter());
+			Test.Input.HandleKeyEvent(EKey::A, EInputEvent::Pressed);
+			Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Pressed);
+			Test.DrawFrame();
+			Release(Test, EMouseButton::Left);
+			Test.DrawFrames(2);
+			CHECK(ReadPart(StepAndRead(Test), EReadPart::Keys) == "A up");
+			CHECK(Test.Editor.GetSelection() == std::vector<int64>{Cube});
+			Test.Editor.StopPlay();
+			CHECK(CountLoggedProblems(Test.Capture) == 0);
+		}
+		{
+			// The Content Browser is laid out after the viewport, which still has the keyboard as it is laid out.
+			FEditorUiTest Test;
+			SetUpSameViews(Test);
+			AddInputReader(Test, {EKey::A});
+			ShowShapes(Test);
+			Test.Editor.StartPlay();
+			Test.DrawFrames(2);
+			Test.Click("Tab/Outliner");
+			Test.Click("Viewport");
+			Test.MoveMouse(Test.RequireItem("ContentBrowser/Tile/Engine/Shapes#Cube").GetCenter());
+			Test.Input.HandleKeyEvent(EKey::A, EInputEvent::Pressed);
+			Test.Input.HandleMouseButtonEvent(EMouseButton::Left, EInputEvent::Pressed);
+			Test.DrawFrame();
+			Release(Test, EMouseButton::Left);
+			Test.DrawFrames(2);
+			CHECK(ReadPart(StepAndRead(Test), EReadPart::Keys) == "A pressed released up");
+			Test.Editor.StopPlay();
+			CHECK(CountLoggedProblems(Test.Capture) == 0);
+		}
+	}
+
+	TEST_CASE("A game without a camera is given nothing by the viewport, whose picture is steered as outside a game")
+	{
+		FEditorUiTest Test;
+		Test.Editor.SetViewMode(ESceneViewMode::Unlit);
+		LookFromFront(Test.Editor);
+		AddShape(Test, "Cube", FAssetManager::CubeShape, FVector(0.0));
+		AddInputReader(Test, {EKey::A});
+		Test.Editor.StartPlay();
+		Test.DrawFrames(2);
+		Test.Click("Tab/Outliner");
+		Test.Click("Viewport");
+		REQUIRE_FALSE(Test.Editor.IsGameCameraShown());
+
+		Test.SetKeyDown(EKey::A, true);
+		MoveBy(Test, FVector2D(30.0, -10.0));
+		const std::string Line = StepAndRead(Test);
+		CHECK(ReadPart(Line, EReadPart::Keys) == "A up");
+		CHECK(ReadPart(Line, EReadPart::Move) == "Move (0, 0)");
+		Test.SetKeyDown(EKey::A, false);
+
+		const FViewportCamera Camera = Test.Editor.GetViewportCamera();
+		PressOnViewport(Test, EMouseButton::Right);
+		MoveBy(Test, FVector2D(50.0, 20.0));
+		Release(Test, EMouseButton::Right);
+		CHECK_FALSE(Test.Editor.GetViewportCamera() == Camera);
+		Test.Editor.StopPlay();
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE(
+		"A game whose camera is deleted while the viewport feeds it is let go of, and the picture is the editor's")
+	{
+		FEditorUiTest Test;
+		HoldDownA(Test);
+		const WEntity* const Eye = Test.Editor.GetScene().FindEntityByName("Eye");
+		REQUIRE(Eye != nullptr);
+		const FCommandResult Deleted = Test.Editor.ExecuteCommand(
+			"Entity.Delete", ParseTestJson(std::format(R"({{"Entity": {}}})", Eye->GetId())));
+		REQUIRE(Deleted.HasSucceeded());
+		CHECK_FALSE(Test.Editor.IsGameCameraShown());
+		const FCommandResult Captured =
+			Test.Editor.ExecuteCommand("Viewport.Capture", ParseTestJson(R"({"Width": 64, "Height": 36})"));
+		REQUIRE(Captured.HasSucceeded());
+		CHECK(WriteTestJson(Captured.GetValue()).find(R"("View":"Editor")") != std::string::npos);
+
+		Test.DrawFrame();
+		CHECK(ReadPart(StepAndRead(Test), EReadPart::Keys) == "A released up");
+
+		Test.SetKeyDown(EKey::A, false);
+		const FViewportCamera Camera = Test.Editor.GetViewportCamera();
+		PressOnViewport(Test, EMouseButton::Right);
+		MoveBy(Test, FVector2D(50.0, 20.0));
+		Release(Test, EMouseButton::Right);
+		CHECK_FALSE(Test.Editor.GetViewportCamera() == Camera);
+		Test.Editor.StopPlay();
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 }
