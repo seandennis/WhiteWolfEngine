@@ -2,6 +2,7 @@
 
 #include "Assets/TestAssets.h"
 #include "Commands/CommandResult.h"
+#include "Core/FileHelper.h"
 #include "Json/JsonValue.h"
 #include "Math/Transform.h"
 #include "Math/Vector.h"
@@ -14,6 +15,7 @@
 #include "TestEditorGraphics.h"
 #include "TestEditorObjects.h"
 #include "TestSupport/ScopedLogCapture.h"
+#include "TestSupport/ScopedTempDirectory.h"
 #include "Viewport/ViewportCamera.h"
 
 #include <doctest/doctest.h>
@@ -271,24 +273,63 @@ TEST_SUITE("FEditor world origin")
 	}
 
 	TEST_CASE(
-		"A scene that replaces the one shown keeps the camera where it is in the world, or puts it anew if too far")
+		"Scene.New and Scene.Open leave the camera's numbers as they are, and it follows the new scene from there")
 	{
 		FWorldOriginTest Test;
+		const FScopedTempDirectory Directory;
+		ExecuteOrFail(Test.Editor, "Scene.SetWorldOrigin", R"({"Sector": [0, 0, 9765625000]})");
+		const FViewportCamera Camera = MakeCamera(FVector(-3.0, 1.5, 7.25));
+		Test.Editor.SetViewportCamera(Camera);
+		FJsonValue SaveArguments = FJsonValue::MakeObject();
+		SaveArguments.SetMember("Path", FFileHelper::PathToUtf8(Directory.GetPath() / "Far.wwscene"));
+		REQUIRE(Test.Editor.ExecuteCommand("Scene.Save", SaveArguments).HasSucceeded());
 
-		WScene* const Near = NewObject<WScene>();
-		REQUIRE(Near->SetWorldOrigin(FWorldSector{0, -1, 0}));
-		Test.Editor.SetScene(*Near, std::filesystem::path());
-		CHECK(Test.Editor.GetViewportCamera() == MoveCamera(Test.Camera, FVector(4.0, 2.0 + 1024.0, 6.0)));
+		// Another scene is another world: the camera looks at it from the same numbers, here from the zero sector.
+		ExecuteOrFail(Test.Editor, "Scene.New");
+		REQUIRE(Test.Editor.GetScene().GetWorldOrigin() == FWorldSector{});
+		CHECK(Test.Editor.GetViewportCamera() == Camera);
 
-		// Two moves that a shift each reaches take a scene further from the camera's origin than one reaches.
-		WScene* const Far = NewObject<WScene>();
-		REQUIRE(Far->SetWorldOrigin(FWorldSector{FWorldSector::MaxShiftSectors, 0, 0}));
-		REQUIRE(Far->SetWorldOrigin(FWorldSector{2 * FWorldSector::MaxShiftSectors, 0, 0}));
-		Test.Editor.SetScene(*Far, std::filesystem::path());
+		// And here from the far sector of the file.
+		REQUIRE(Test.Editor.ExecuteCommand("Scene.Open", SaveArguments).HasSucceeded());
+		REQUIRE(Test.Editor.GetScene().GetWorldOrigin() == FWorldSector{0, 0, 9765625000});
+		CHECK(Test.Editor.GetViewportCamera() == Camera);
+
+		// The camera is measured from the origin of the scene that was opened: a move there takes it by that move
+		// alone.
+		ExecuteOrFail(Test.Editor, "Scene.SetWorldOrigin", R"({"Sector": [0, 0, 9765625001]})");
+		CHECK(Test.Editor.GetViewportCamera() == MoveCamera(Camera, FVector(-3.0, 1.5, 7.25 - 1024.0)));
+		CHECK(CountLoggedProblems(Test.LogCapture) == 0);
+	}
+
+	TEST_CASE("A scene object at another sector given to the editor leaves the camera's numbers as they are")
+	{
+		FWorldOriginTest Test;
+		WScene* const Other = NewObject<WScene>();
+		REQUIRE(Other->SetWorldOrigin(FWorldSector{3, -1, 0}));
+
+		Test.Editor.SetScene(*Other, std::filesystem::path());
+		CHECK(Test.Editor.GetViewportCamera() == Test.Camera);
+
+		// The next command follows the origin, and finds nothing to follow: the editor noted the new scene's.
+		ExecuteOrFail(Test.Editor, "Scene.GetWorldOrigin");
+		CHECK(Test.Editor.GetViewportCamera() == Test.Camera);
+		CHECK(CountLoggedProblems(Test.LogCapture) == 0);
+	}
+
+	TEST_CASE("A game moved further than a shift reaches puts the camera where a new one is when it stops")
+	{
+		FWorldOriginTest Test;
+		ExecuteOrFail(Test.Editor, "Play.Start");
+
+		// Two moves that a shift each reaches take the copy further from the scene being edited than one reaches.
+		ExecuteOrFail(Test.Editor, "Scene.SetWorldOrigin", R"({"Sector": [8796093022208, 0, 0]})");
+		ExecuteOrFail(Test.Editor, "Scene.SetWorldOrigin", R"({"Sector": [17592186044416, 0, 0]})");
+		ExecuteOrFail(Test.Editor, "Play.Stop");
+		CHECK(Test.Editor.GetScene().GetWorldOrigin() == FWorldSector{});
 		CHECK(Test.Editor.GetViewportCamera() == FViewportCamera());
 
-		// And from there the camera follows again.
-		ExecuteOrFail(Test.Editor, "Scene.SetWorldOrigin", R"({"Sector": [17592186044417, 0, 0]})");
+		// From there the camera follows again, by the shift of each move.
+		ExecuteOrFail(Test.Editor, "Scene.SetWorldOrigin", R"({"Sector": [1, 0, 0]})");
 		CHECK(Test.Editor.GetViewportCamera() ==
 			MoveCamera(FViewportCamera(), FViewportCamera().Location - FVector(1024.0, 0.0, 0.0)));
 		CHECK(CountLoggedProblems(Test.LogCapture) == 0);

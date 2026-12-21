@@ -339,10 +339,11 @@ public:
 
 	/**
 	 * Returns the point of view from which the viewport shows the scene, in the places of the scene that it shows:
-	 * measured from that scene's world origin. When the scene that is shown comes to be measured from another origin,
-	 * by a command, a frame of a game or its end, an undo or a redo or another scene, the camera is moved by the shift
-	 * between the two, so that it stays where it was in the world (D-131), or put where a new camera is where the two
-	 * are too far apart for a shift.
+	 * measured from that scene's world origin. For as long as the same scene is shown, the game's copy of it included,
+	 * the camera stays where it is in the world: when the scene comes to be measured from another origin, by a command,
+	 * a frame of a game, its start or its end, an undo or a redo, the camera is moved by the shift between the two
+	 * (D-131), or put where a new camera is where the two are too far apart for a shift. When another scene is shown,
+	 * which is another world, the camera keeps its numbers.
 	 */
 	const FViewportCamera& GetViewportCamera() const
 	{
@@ -351,7 +352,7 @@ public:
 
 	/**
 	 * Moves the camera of the viewport. It is the user's point of view and not part of the scene, so moving it is
-	 * not a step of the history, and it stays where it is in the world when another scene is opened.
+	 * not a step of the history, and it keeps its numbers when another scene is opened.
 	 *
 	 * @param NewCamera A valid camera (FViewportCamera::IsValid), in the places of the scene that is shown. Anything
 	 * else is a fatal error.
@@ -587,9 +588,11 @@ private:
 
 	/**
 	 * Moves the camera of the viewport to the world origin of the scene that is shown, if it is measured from another:
-	 * by the shift between the two, or to where a new camera is where FWorldSector::FindShift gives none, as for a
-	 * scene that is opened very far from the last. Called after whatever can change which scene is shown or the origin
-	 * of the one that is.
+	 * by the shift between the two, or to where a new camera is where FWorldSector::FindShift gives none, as after a
+	 * game whose copy travelled further than a shift reaches. Called after whatever can change the origin of the scene
+	 * that is shown, or show the scene being edited again in the place of the game's copy: a command, the frames of a
+	 * game, its end, an undo, a redo and a reload. Another scene that is shown is no move of the origin: SetScene notes
+	 * its origin as the camera's (CameraOrigin), and the camera keeps its numbers.
 	 */
 	void FollowSceneOrigin();
 
@@ -654,7 +657,10 @@ private:
 
 	FViewportCamera ViewportCamera;
 
-	/** The world origin that the camera of the viewport is measured from (FollowSceneOrigin). */
+	/**
+	 * The world origin that the camera of the viewport is measured from: that of the scene that is shown, as
+	 * FollowSceneOrigin last followed it or SetScene noted it for another scene.
+	 */
 	FWorldSector CameraOrigin;
 
 	ESceneViewMode ViewMode = ESceneViewMode::Lit;

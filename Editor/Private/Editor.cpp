@@ -244,7 +244,8 @@ FCommandResult FEditor::ExecuteCommand(std::string_view Name, const FJsonValue& 
 	{
 		RecordChanges(Name);
 	}
-	// A command may have moved the origin of the scene that is shown, or shown another scene.
+	// A command may have moved the origin of the scene that is shown. One that showed another scene has had that
+	// scene's origin noted (SetScene), and nothing is moved for it.
 	FollowSceneOrigin();
 	return Result;
 }
@@ -283,7 +284,10 @@ void FEditor::SetScene(WScene& NewScene, std::filesystem::path NewScenePath)
 	SelectedIdsToBeGivenOut.clear();
 	HiddenEntityIds.clear();
 	CopiedEntities.Forget();
-	FollowSceneOrigin();
+	// Another scene is another world, which has nothing to do with the one before: the camera keeps its numbers, as a
+	// camera moved by the shift between the two origins would look at the new scene from where the old one's sector is,
+	// and is measured from the new scene's origin from now on.
+	CameraOrigin = NewScene.GetWorldOrigin();
 }
 
 void FEditor::SetScenePath(std::filesystem::path NewScenePath)
