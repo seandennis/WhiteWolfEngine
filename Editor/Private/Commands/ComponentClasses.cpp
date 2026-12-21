@@ -3,6 +3,7 @@
 #include "Object/Class.h"
 #include "Scene/Component.h"
 #include "Scene/MissingComponent.h"
+#include "Scripting/Script.h"
 
 #include <algorithm>
 #include <format>
@@ -24,6 +25,13 @@ bool FComponentClasses::CanBeAdded(const WClass& Class, std::string& OutReason)
 	{
 		OutReason = std::format("The class {} is what all components have in common and holds nothing by itself. "
 								"Add a component of one of the classes that Component.ListClasses returns.",
+			Class.GetName());
+		return false;
+	}
+	if (&Class == WScript::StaticClass())
+	{
+		OutReason = std::format("The class {} is what all scripts have in common and does nothing by itself. Add a "
+								"component of a class that derives from it.",
 			Class.GetName());
 		return false;
 	}

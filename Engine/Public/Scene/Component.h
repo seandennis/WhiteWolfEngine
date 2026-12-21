@@ -51,6 +51,14 @@ public:
 	 */
 	bool HasBegunPlay() const;
 
+	/**
+	 * Removes the component from its entity and destroys it, as Destroy does: for a script, which reaches its own
+	 * component and others through reflected functions (D-134). A component that has been destroyed already is left
+	 * as it is.
+	 */
+	WFUNCTION(BlueprintCallable, Category = "Component")
+	void DestroyComponent();
+
 protected:
 	/** Called once, after the component has been added to its entity. GetOwner returns that entity. */
 	virtual void OnAttached();

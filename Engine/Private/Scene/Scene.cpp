@@ -250,11 +250,39 @@ WComponent* WScene::FindComponentById(int64 ComponentId) const
 	return Cast<WComponent>(FindObjectById(ComponentId));
 }
 
-WEntity* WScene::FindEntityByName(std::string_view EntityName) const
+void WScene::DestroyEntity(WEntity* Entity)
+{
+	if (Entity == nullptr)
+	{
+		WW_LOG(LogScene, Warning, "DestroyEntity: scene '{}' was given no entity to destroy", Name);
+		return;
+	}
+	if (!IsValid(Entity))
+	{
+		WW_LOG(LogScene,
+			Warning,
+			"DestroyEntity: entity '{}' has been destroyed already, and scene '{}' destroys nothing",
+			Entity->GetName(),
+			Name);
+		return;
+	}
+	if (Entity->GetScene() != this)
+	{
+		WW_LOG(LogScene,
+			Warning,
+			"DestroyEntity: entity '{}' is not in scene '{}', which destroys only its own entities",
+			Entity->GetName(),
+			Name);
+		return;
+	}
+	Entity->Destroy();
+}
+
+WEntity* WScene::FindEntityByName(const std::string& EntityName) const
 {
 	const std::vector<WEntity*> Entities = GetAllEntities();
-	const auto Found =
-		std::ranges::find_if(Entities, [EntityName](const WEntity* Entity) { return Entity->GetName() == EntityName; });
+	const auto Found = std::ranges::find_if(
+		Entities, [&EntityName](const WEntity* Entity) { return Entity->GetName() == EntityName; });
 	return Found != Entities.end() ? *Found : nullptr;
 }
 

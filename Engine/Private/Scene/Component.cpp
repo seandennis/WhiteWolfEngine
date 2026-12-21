@@ -1,5 +1,6 @@
 #include "Scene/Component.h"
 
+#include "Object/ObjectGlobals.h"
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
 
@@ -22,6 +23,14 @@ int64 WComponent::GetId() const
 bool WComponent::HasBegunPlay() const
 {
 	return bHasBegunPlay;
+}
+
+void WComponent::DestroyComponent()
+{
+	if (IsValid(this))
+	{
+		Destroy();
+	}
 }
 
 void WComponent::OnAttached()

@@ -53,6 +53,7 @@ public:
 	WEntity* GetParent() const;
 
 	/** Returns the entities whose parent this is, in the order they were attached. */
+	WFUNCTION(BlueprintPure, Category = "Hierarchy")
 	const std::vector<TObjectPtr<WEntity>>& GetChildren() const;
 
 	/**
@@ -61,8 +62,10 @@ public:
 	 * @param NewParent The new parent, or null to move the entity to the root of the scene.
 	 * @param TransformRule Whether the entity keeps its place in the world or its relative transform.
 	 * @return False, with a warning in the log and nothing changed, if NewParent is this entity or one of its
-	 * descendants, is in another scene, or has been destroyed.
+	 * descendants, is in another scene, or has been destroyed. Called by reflection, a parent that was destroyed before
+	 * the call stored its reference is given as null, and the entity is moved to the root (D-134).
 	 */
+	WFUNCTION(BlueprintCallable, Category = "Hierarchy")
 	bool SetParent(WEntity* NewParent, ETransformRule TransformRule = ETransformRule::KeepWorld);
 
 	/** Returns true if Other is this entity's parent, or its parent's parent, and so on. */
@@ -133,7 +136,32 @@ public:
 		return static_cast<ComponentType*>(AddComponent(ComponentType::StaticClass()));
 	}
 
+	/**
+	 * Creates a component of the class with the given name and adds it to this entity, for a script, which names
+	 * classes by their names (D-134). A script, of a class that derives from WScript, is a class like any other here.
+	 *
+	 * @return The new component, or null, with a warning to LogScene that begins "AddComponentOfClass:" and names the
+	 * entity and the name given, for an entity that has been destroyed, a name that no class has, a class that is not a
+	 * component class, an abstract class, WComponent itself, and WMissingComponent or a class derived from it, which
+	 * stands in for the components of a scene file whose class is not found.
+	 */
+	WFUNCTION(BlueprintCallable, Category = "Component")
+	WComponent* AddComponentOfClass(const std::string& ClassName);
+
+	/**
+	 * Returns the first component of this entity that is of the class with the given name or of a class derived from
+	 * it, so that "WColliderComponent", which is abstract, finds a box collider. Null, and nothing logged, where the
+	 * entity has none, also for an entity that has been destroyed.
+	 *
+	 * @return Null, with a warning to LogScene that begins "GetComponentOfClass:" and names the entity and the name
+	 * given, also where no class has the name or the class is not a component class: a name typed wrong is not taken
+	 * for a component that is not there.
+	 */
+	WFUNCTION(BlueprintCallable, Category = "Component")
+	WComponent* GetComponentOfClass(const std::string& ClassName) const;
+
 	/** Returns the components of this entity, in the order they were added. */
+	WFUNCTION(BlueprintPure, Category = "Component")
 	const std::vector<TObjectPtr<WComponent>>& GetComponents() const;
 
 	/** Returns the first component that is of the given class or of a class derived from it, or null. */
@@ -149,8 +177,10 @@ public:
 	/**
 	 * Removes a component from this entity and destroys it; the same as calling Destroy on the component.
 	 *
-	 * @return False if Component is null or does not belong to this entity.
+	 * @return False, with a warning to LogScene that names this entity, if Component is null or does not belong to
+	 * this entity, as one that has been removed already does not.
 	 */
+	WFUNCTION(BlueprintCallable, Category = "Component")
 	bool RemoveComponent(WComponent* Component);
 
 protected:

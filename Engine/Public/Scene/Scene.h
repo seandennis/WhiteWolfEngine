@@ -19,7 +19,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -84,9 +83,21 @@ public:
 	 * @param EntityName The entity's name. Names need not be unique.
 	 * @param ParentEntity The entity to attach it to, or null to put it at the root of the scene.
 	 * @return The new entity, or null, with a warning in the log, if this scene or ParentEntity has been destroyed
-	 * or ParentEntity is in another scene.
+	 * or ParentEntity is in another scene. Called by reflection, a parent that was destroyed before the call stored its
+	 * reference is given as null, and the entity is made at the root (D-134).
 	 */
+	WFUNCTION(BlueprintCallable, Category = "Scene")
 	WEntity* CreateEntity(const std::string& EntityName, WEntity* ParentEntity = nullptr);
+
+	/**
+	 * Destroys an entity of this scene with its components and everything below it, as WEntity::Destroy does: for a
+	 * script, which reaches entities through reflected functions (D-134).
+	 *
+	 * @param Entity The entity to destroy. Null, one that has been destroyed and one of another scene are refused with
+	 * a warning to LogScene, each with its own sentence, and nothing is destroyed.
+	 */
+	WFUNCTION(BlueprintCallable, Category = "Scene")
+	void DestroyEntity(WEntity* Entity);
 
 	/** Returns the entities without a parent, in the order they were created or moved to the root. */
 	const std::vector<TObjectPtr<WEntity>>& GetRootEntities() const;
@@ -102,8 +113,9 @@ public:
 	WFUNCTION(BlueprintPure, Category = "Scene")
 	WComponent* FindComponentById(int64 ComponentId) const;
 
-	/** Returns the first entity with the given name, in the order of GetAllEntities, or null. */
-	WEntity* FindEntityByName(std::string_view EntityName) const;
+	/** Returns the first entity with the given name, in the order of GetAllEntities, or null. Logs nothing. */
+	WFUNCTION(BlueprintPure, Category = "Scene")
+	WEntity* FindEntityByName(const std::string& EntityName) const;
 
 	/**
 	 * Returns the identifier that the next entity or component made in the scene gets: no object of the scene has had
@@ -237,18 +249,22 @@ public:
 	void EndPlay();
 
 	/** Returns true from BeginPlay until EndPlay. */
+	WFUNCTION(BlueprintPure, Category = "Scene")
 	bool IsPlaying() const;
 
 	/** Returns the game time that a frame stands for: what BeginPlay was given last, or DefaultFrameSeconds. */
+	WFUNCTION(BlueprintPure, Category = "Scene")
 	double GetFrameSeconds() const;
 
 	/** Returns the number of frames played since the game began; during a frame, the number of that frame, from 1. */
+	WFUNCTION(BlueprintPure, Category = "Scene")
 	int64 GetPlayedFrameCount() const;
 
 	/**
 	 * Returns the game time played: the number of frames times the length of a frame, which is exact however the
 	 * frames were stepped.
 	 */
+	WFUNCTION(BlueprintPure, Category = "Scene")
 	double GetPlayedSeconds() const;
 
 	/**

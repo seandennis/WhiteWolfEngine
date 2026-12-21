@@ -2,6 +2,7 @@
 
 #include "Object/Class.h"
 #include "Scene/EndPlayReason.h"
+#include "Scene/MissingComponent.h"
 #include "Scene/Scene.h"
 
 #include <cmath>
@@ -321,10 +322,107 @@ WComponent* WEntity::FindComponent(const WClass* ComponentClass) const
 	return nullptr;
 }
 
+WComponent* WEntity::AddComponentOfClass(const std::string& ClassName)
+{
+	if (!IsValid(this))
+	{
+		WW_LOG(LogScene,
+			Warning,
+			"AddComponentOfClass: entity '{}' has been destroyed, and is given no component of the class '{}'",
+			Name,
+			ClassName);
+		return nullptr;
+	}
+	WClass* const Class = WClass::FindByName(ClassName);
+	if (Class == nullptr)
+	{
+		WW_LOG(LogScene,
+			Warning,
+			"AddComponentOfClass: entity '{}' is given no component, as no class is called '{}'",
+			Name,
+			ClassName);
+		return nullptr;
+	}
+	if (!Class->IsChildOf(WComponent::StaticClass()))
+	{
+		WW_LOG(LogScene,
+			Warning,
+			"AddComponentOfClass: entity '{}' is given no component of the class '{}', which is not a component class",
+			Name,
+			ClassName);
+		return nullptr;
+	}
+	if (Class->IsAbstract())
+	{
+		WW_LOG(LogScene,
+			Warning,
+			"AddComponentOfClass: entity '{}' is given no component of the class '{}', which is abstract",
+			Name,
+			ClassName);
+		return nullptr;
+	}
+	if (Class == WComponent::StaticClass())
+	{
+		WW_LOG(LogScene,
+			Warning,
+			"AddComponentOfClass: entity '{}' is given no component of the class '{}', which is what all components "
+			"have in common and holds nothing by itself",
+			Name,
+			ClassName);
+		return nullptr;
+	}
+	if (Class->IsChildOf(WMissingComponent::StaticClass()))
+	{
+		WW_LOG(LogScene,
+			Warning,
+			"AddComponentOfClass: entity '{}' is given no component of the class '{}', which stands in for the "
+			"components of a scene file whose class is not found",
+			Name,
+			ClassName);
+		return nullptr;
+	}
+	return AddComponent(Class);
+}
+
+WComponent* WEntity::GetComponentOfClass(const std::string& ClassName) const
+{
+	const WClass* const Class = WClass::FindByName(ClassName);
+	if (Class == nullptr)
+	{
+		WW_LOG(LogScene,
+			Warning,
+			"GetComponentOfClass: entity '{}' was asked for a component of the class '{}', and no class has that name",
+			Name,
+			ClassName);
+		return nullptr;
+	}
+	if (!Class->IsChildOf(WComponent::StaticClass()))
+	{
+		WW_LOG(LogScene,
+			Warning,
+			"GetComponentOfClass: entity '{}' was asked for a component of the class '{}', which is not a component "
+			"class",
+			Name,
+			ClassName);
+		return nullptr;
+	}
+	return FindComponent(Class);
+}
+
 bool WEntity::RemoveComponent(WComponent* Component)
 {
-	if (Component == nullptr || Component->Owner.Get() != this)
+	if (Component == nullptr)
 	{
+		WW_LOG(LogScene, Warning, "RemoveComponent: entity '{}' was given no component to remove", Name);
+		return false;
+	}
+	if (Component->Owner.Get() != this)
+	{
+		WW_LOG(LogScene,
+			Warning,
+			"RemoveComponent: component {} is not a component of entity '{}', which removes only its own",
+			Component->GetId(),
+			Name);
 		return false;
 	}
 

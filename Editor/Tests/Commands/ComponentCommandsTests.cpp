@@ -35,6 +35,10 @@ TEST_SUITE("Component commands")
 		{
 			ClassName = "WEditorTestDerivedComponent";
 		}
+		SUBCASE("A script, of a class that derives from WScript")
+		{
+			ClassName = "WEditorTestScript";
+		}
 
 		const FCommandResult Result = Editor.ExecuteCommand("Component.Add",
 			ParseTestJson(std::format(R"({{"Entity": {}, "Class": "{}"}})", Entity->GetId(), ClassName)));
@@ -82,6 +86,12 @@ TEST_SUITE("Component commands")
 			ArgumentText = std::format(R"({{"Entity": {}, "Class": "WComponent"}})", Entity->GetId());
 			ExpectedError = "The class WComponent is what all components have in common and holds nothing by itself. "
 							"Add a component of one of the classes that Component.ListClasses returns.";
+		}
+		SUBCASE("The class that all scripts derive from")
+		{
+			ArgumentText = std::format(R"({{"Entity": {}, "Class": "WScript"}})", Entity->GetId());
+			ExpectedError = "The class WScript is what all scripts have in common and does nothing by itself. Add a "
+							"component of a class that derives from it.";
 		}
 		SUBCASE("The class that stands in for classes that are missing")
 		{
@@ -182,9 +192,11 @@ TEST_SUITE("Component commands")
 		CHECK(IsListed("WAudioListenerComponent"));
 		CHECK(IsListed("WEditorTestComponent"));
 		CHECK(IsListed("WEditorTestDerivedComponent"));
+		CHECK(IsListed("WEditorTestScript"));
 		// Nothing that an entity cannot be given.
 		CHECK_FALSE(IsListed("WComponent"));
 		CHECK_FALSE(IsListed("WMissingComponent"));
+		CHECK_FALSE(IsListed("WScript"));
 		CHECK_FALSE(IsListed("WColliderComponent"));
 		CHECK_FALSE(IsListed("WEditorTestAbstractComponent"));
 		CHECK_FALSE(IsListed("WEntity"));

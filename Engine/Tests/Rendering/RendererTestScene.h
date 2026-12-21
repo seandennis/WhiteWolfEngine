@@ -36,7 +36,6 @@
 #include <cmath>
 #include <numbers>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -191,7 +190,7 @@ inline WMaterial* AddTestSceneObject(
 
 /** Gives the entity of a name a rigid body of a motion and a collider of a kind, and returns the collider. */
 template <typename ColliderType>
-ColliderType* AddTestSceneBody(WScene& Scene, std::string_view EntityName, EBodyMotion Motion)
+ColliderType* AddTestSceneBody(WScene& Scene, const std::string& EntityName, EBodyMotion Motion)
 {
 	WEntity* const Entity = Scene.FindEntityByName(EntityName);
 	REQUIRE(Entity != nullptr);

@@ -27,6 +27,7 @@
 #include "Scene/EndPlayReason.h"
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
+#include "Scripting/Script.h"
 
 #include <doctest/doctest.h>
 
@@ -166,6 +167,17 @@ class WEditorTestSpeakerComponent : public WComponent
 public:
 	WPROPERTY()
 	TObjectPtr<WSound> Sound;
+};
+
+/** A script, of a class that derives from WScript: what the editor adds where it does not add WScript itself. */
+WCLASS()
+class WEditorTestScript : public WScript
+{
+	WW_DECLARE_CLASS(WEditorTestScript, WScript)
+
+public:
+	WPROPERTY()
+	int32 Count = 0;
 };
 
 /** A component class that cannot be created. */

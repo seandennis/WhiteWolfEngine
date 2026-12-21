@@ -1,5 +1,6 @@
 #include "Scene/Component.h"
 
+#include "Logging/LogMessage.h"
 #include "Object/Class.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/TestObjects.h"
@@ -152,9 +153,10 @@ TEST_SUITE("WComponent")
 		CHECK(FTestComponentStats::Get().DetachedWithOwnerCount == 1);
 	}
 
-	TEST_CASE("RemoveComponent refuses null and a component of another entity")
+	TEST_CASE("RemoveComponent refuses null and a component of another entity, with a warning that names the entity")
 	{
 		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
 		const FScopedTestScene Scene;
 		WEntity* const Entity = Scene->CreateEntity("Entity");
 		WEntity* const Other = Scene->CreateEntity("Other");
@@ -165,11 +167,17 @@ TEST_SUITE("WComponent")
 
 		CHECK(IsValid(Foreign));
 		CHECK(Other->GetComponents().size() == 1);
+		const std::vector<FLogMessage> Messages = Capture.GetMessages();
+		REQUIRE(Messages.size() == 2);
+		CHECK(Messages[0].Text == "RemoveComponent: entity 'Entity' was given no component to remove");
+		CHECK(Messages[1].Text ==
+			"RemoveComponent: component 3 is not a component of entity 'Entity', which removes only its own");
 	}
 
-	TEST_CASE("Removing a component twice succeeds only the first time")
+	TEST_CASE("Removing a component twice succeeds only the first time, and warns the second")
 	{
 		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
 		const FScopedTestScene Scene;
 		WEntity* const Entity = Scene->CreateEntity("Entity");
 		WTestComponent* const Component = Entity->AddComponent<WTestComponent>();
@@ -178,6 +186,10 @@ TEST_SUITE("WComponent")
 		CHECK_FALSE(Entity->RemoveComponent(Component));
 
 		CHECK(FTestComponentStats::Get().DetachedWithOwnerCount == 1);
+		const std::vector<FLogMessage> Messages = Capture.GetMessages();
+		REQUIRE(Messages.size() == 1);
+		CHECK(Messages[0].Text ==
+			"RemoveComponent: component 2 is not a component of entity 'Entity', which removes only its own");
 	}
 
 	TEST_CASE("Destroying an entity detaches and destroys its components, which still see their owner")
