@@ -166,34 +166,60 @@ TEST_SUITE("WCameraComponent")
 		CHECK(Capture.GetMessages().empty());
 	}
 
+	TEST_CASE("A camera that belongs to no entity is seen from the origin without a rotation, and keeps its own values")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+		FScopedLogCapture Capture;
+		WCameraComponent* const Camera = AddCamera(*Scene.Get(), "Camera");
+		Camera->VerticalFieldOfView = 45.0f;
+		Camera->NearPlane = 0.5f;
+		Camera->Exposure = 0.25f;
+		WEntity* const Entity = Camera->GetOwner();
+		FTransform Transform;
+		Transform.Location = FVector(30.0, -4.0, 12.5);
+		Transform.Rotation = glm::angleAxis(glm::radians(40.0f), FVector3f(0.0f, 1.0f, 0.0f));
+		Entity->SetRelativeTransform(Transform);
+		REQUIRE(Entity->RemoveComponent(Camera));
+
+		// Asked before anything collects, while the component is still allocated.
+		CHECK(Camera->GetOwner() == nullptr);
+		CHECK(Camera->FindReplacedValues() == (ECameraViewReplacements::Location | ECameraViewReplacements::Rotation));
+		const FCameraView View = Camera->MakeView();
+		CHECK(View.IsValid());
+		CHECK(View.Location == FVector(0.0));
+		CHECK(View.Rotation == FCameraView().Rotation);
+		CHECK(View.VerticalFieldOfView == 45.0f);
+		CHECK(View.NearPlane == 0.5f);
+		CHECK(View.Exposure == 0.25f);
+		CHECK(Capture.GetMessages().empty());
+	}
+
 	TEST_CASE("Each value that a picture cannot be drawn with is replaced, and warned of once in a game of many frames")
 	{
 		const float NotANumber = std::numeric_limits<float>::quiet_NaN();
 		const float Infinity = std::numeric_limits<float>::infinity();
+		const std::string_view LocationWarning =
+			"Entity 'Camera', WCameraComponent 2: its place (nan, 0, 0) is not finite, "
+			"so the game is seen from (0, 0, 0).";
+		const std::string_view RotationWarning =
+			"Entity 'Camera', WCameraComponent 2: its rotation [0, 0, 0, 0] is not finite or has no length, "
+			"so the game is seen facing along -Z.";
+		const std::string_view FieldOfViewWarning =
+			"Entity 'Camera', WCameraComponent 2: its vertical field of view 180 is not between 1 and 179 degrees, "
+			"so the game is seen with 60.";
+		const std::string_view NearPlaneWarning =
+			"Entity 'Camera', WCameraComponent 2: its near plane 0 is not finite and above zero, "
+			"so the game is seen with 0.1.";
+		const std::string_view ExposureWarning =
+			"Entity 'Camera', WCameraComponent 2: its exposure inf is not finite and above zero, "
+			"so the game is seen with 1.";
 		const std::array<FUnusableValue, 5> Values{{
-			{"Location",
-				ECameraViewReplacements::Location,
-				"Entity 'Camera', WCameraComponent 2: its place (nan, 0, 0) is not finite, so the game is seen from "
-				"(0, "
-				"0, 0)."},
-			{"Rotation",
-				ECameraViewReplacements::Rotation,
-				"Entity 'Camera', WCameraComponent 2: its rotation [0, 0, 0, 0] is not finite or has no length, so the "
-				"game is seen facing along -Z."},
-			{"VerticalFieldOfView",
-				ECameraViewReplacements::VerticalFieldOfView,
-				"Entity 'Camera', WCameraComponent 2: its vertical field of view 180 is not between 1 and 179 degrees, "
-				"so the game is seen with 60."},
-			{"NearPlane",
-				ECameraViewReplacements::NearPlane,
-				"Entity 'Camera', WCameraComponent 2: its near plane 0 is not finite and above zero, so the game is "
-				"seen "
-				"with 0.1."},
-			{"Exposure",
-				ECameraViewReplacements::Exposure,
-				"Entity 'Camera', WCameraComponent 2: its exposure inf is not finite and above zero, so the game is "
-				"seen "
-				"with 1."},
+			{"Location", ECameraViewReplacements::Location, LocationWarning},
+			{"Rotation", ECameraViewReplacements::Rotation, RotationWarning},
+			{"VerticalFieldOfView", ECameraViewReplacements::VerticalFieldOfView, FieldOfViewWarning},
+			{"NearPlane", ECameraViewReplacements::NearPlane, NearPlaneWarning},
+			{"Exposure", ECameraViewReplacements::Exposure, ExposureWarning},
 		}};
 		for (const FUnusableValue& Value : Values)
 		{
@@ -274,13 +300,18 @@ TEST_SUITE("WCameraComponent")
 			CHECK(Camera->MakeView().VerticalFieldOfView == 60.0f);
 		}
 
-		// The smallest near plane and exposure above zero are kept; zero, below zero and not a number are not.
+		// The smallest near plane and exposure above zero are kept, and the view of them is valid; zero, below zero,
+		// infinity and not a number are not kept.
 		const float Smallest = std::numeric_limits<float>::denorm_min();
 		Camera->VerticalFieldOfView = 60.0f;
 		Camera->NearPlane = Smallest;
 		Camera->Exposure = Smallest;
 		CHECK(Camera->FindReplacedValues() == ECameraViewReplacements::None);
-		for (const float Replaced : {0.0f, -1.0f, std::numeric_limits<float>::quiet_NaN()})
+		CHECK(Camera->MakeView().IsValid());
+		CHECK(Camera->MakeView().NearPlane == Smallest);
+		CHECK(Camera->MakeView().Exposure == Smallest);
+		for (const float Replaced :
+			{0.0f, -1.0f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()})
 		{
 			CAPTURE(Replaced);
 			Camera->NearPlane = Replaced;
