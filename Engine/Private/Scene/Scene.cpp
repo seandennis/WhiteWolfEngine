@@ -1,7 +1,9 @@
 #include "Scene/Scene.h"
 
 #include "Audio/AudioWorld.h"
+#include "Core/EnumClassFlags.h"
 #include "Input/InputState.h"
+#include "Math/Quat.h"
 #include "Math/Transform.h"
 #include "Math/WorldSector.h"
 #include "Object/Class.h"
@@ -10,6 +12,8 @@
 #include "Physics/PhysicsScene.h"
 #include "Physics/PhysicsWorld.h"
 #include "Physics/RigidBodyComponent.h"
+#include "Rendering/CameraComponent.h"
+#include "Rendering/CameraView.h"
 
 #include <glm/geometric.hpp>
 
@@ -67,6 +71,13 @@ namespace
 			}
 		}
 		return Gathered;
+	}
+
+	/** Names a camera of a scene in a warning, as "Entity 'Player', WCameraComponent 7". */
+	std::string DescribeCamera(const WCameraComponent& Camera)
+	{
+		return std::format(
+			"Entity '{}', {} {}", Camera.GetOwner()->GetName(), Camera.GetClass()->GetName(), Camera.GetId());
 	}
 
 	/** Where the fatal errors of play calls made from inside a game say that they were made. */
@@ -414,6 +425,9 @@ void WScene::BeginPlay(double FrameSeconds, const FPlayServices& Services)
 	PhysicsWorld = std::make_unique<FPhysicsWorld>(std::move(PhysicsScene));
 	AudioWorld = std::move(NewAudioWorld);
 	Input = Services.Input;
+	// What an earlier game warned of, this one warns of again.
+	CamerasWarnedOfAsSecond.clear();
+	CameraValuesWarnedOf.clear();
 
 	bIsPlaying = true;
 	PlayFrameSeconds = FrameSeconds;
@@ -429,6 +443,9 @@ void WScene::BeginPlay(double FrameSeconds, const FPlayServices& Services)
 			BeginComponentPlay(*Existing);
 		}
 	}
+
+	// Once every component has begun, so that the game's camera is the one that its first frame is seen through.
+	WarnOfGameCameras();
 }
 
 void WScene::StepFrame()
@@ -489,6 +506,10 @@ void WScene::StepFrame()
 			MoveWorldOrigin(NewOrigin, *Shift);
 		}
 	}
+
+	// Here, whoever asks for the camera or its view, so that the log of a game is the same in the editor's window, in
+	// an agent's session and in a test; and after the origin has moved, where the camera is seen from now.
+	WarnOfGameCameras();
 
 	// Last, so that everything in the frame, also what was told of the moved origin, read the input that the frame was
 	// given, and what is given before the next frame is what that frame reads.
@@ -707,6 +728,108 @@ double WScene::GetScroll() const
 {
 	const FInputState* const PlayInput = GetPlayInput();
 	return PlayInput != nullptr ? PlayInput->GetScrollDelta().y : 0.0;
+}
+
+WCameraComponent* WScene::FindGameCamera() const
+{
+	if (!bIsPlaying)
+	{
+		return nullptr;
+	}
+	for (WCameraComponent* const Camera : GetComponents<WCameraComponent>())
+	{
+		if (Camera->HasBegunPlay())
+		{
+			return Camera;
+		}
+	}
+	return nullptr;
+}
+
+void WScene::WarnOfGameCameras()
+{
+	const WCameraComponent* const GameCamera = FindGameCamera();
+	if (GameCamera == nullptr)
+	{
+		return;
+	}
+
+	for (const WCameraComponent* const Camera : GetComponents<WCameraComponent>())
+	{
+		const bool bIsAnotherBegunCamera = Camera != GameCamera && Camera->HasBegunPlay();
+		if (bIsAnotherBegunCamera && CamerasWarnedOfAsSecond.insert(Camera->GetId()).second)
+		{
+			WW_LOG(LogScene,
+				Warning,
+				"{}: another camera comes before it in the scene, so the game is not seen through it.",
+				DescribeCamera(*Camera));
+		}
+	}
+
+	const ECameraViewReplacements Replaced = GameCamera->FindReplacedValues();
+	ECameraViewReplacements& Warned = CameraValuesWarnedOf[GameCamera->GetId()];
+	const ECameraViewReplacements NotWarnedYet = Replaced & ~Warned;
+	if (NotWarnedYet == ECameraViewReplacements::None)
+	{
+		return;
+	}
+	Warned |= NotWarnedYet;
+
+	const std::string Camera = DescribeCamera(*GameCamera);
+	const FTransform WorldTransform = GameCamera->GetOwner()->GetWorldTransform();
+	const FCameraView Defaults;
+	if (EnumHasAnyFlags(NotWarnedYet, ECameraViewReplacements::Location))
+	{
+		const FVector& Location = WorldTransform.Location;
+		WW_LOG(LogScene,
+			Warning,
+			"{}: its place ({}, {}, {}) is not finite, so the game is seen from (0, 0, 0).",
+			Camera,
+			Location.x,
+			Location.y,
+			Location.z);
+	}
+	if (EnumHasAnyFlags(NotWarnedYet, ECameraViewReplacements::Rotation))
+	{
+		const FQuat& Rotation = WorldTransform.Rotation;
+		WW_LOG(LogScene,
+			Warning,
+			"{}: its rotation [{}, {}, {}, {}] is not finite or has no length, so the game is seen facing along -Z.",
+			Camera,
+			Rotation.w,
+			Rotation.x,
+			Rotation.y,
+			Rotation.z);
+	}
+	if (EnumHasAnyFlags(NotWarnedYet, ECameraViewReplacements::VerticalFieldOfView))
+	{
+		WW_LOG(LogScene,
+			Warning,
+			"{}: its vertical field of view {} is not between {} and {} degrees, so the game is seen with {}.",
+			Camera,
+			GameCamera->VerticalFieldOfView,
+			FCameraView::MinFieldOfView,
+			FCameraView::MaxFieldOfView,
+			Defaults.VerticalFieldOfView);
+	}
+	if (EnumHasAnyFlags(NotWarnedYet, ECameraViewReplacements::NearPlane))
+	{
+		WW_LOG(LogScene,
+			Warning,
+			"{}: its near plane {} is not finite and above zero, so the game is seen with {}.",
+			Camera,
+			GameCamera->NearPlane,
+			Defaults.NearPlane);
+	}
+	if (EnumHasAnyFlags(NotWarnedYet, ECameraViewReplacements::Exposure))
+	{
+		WW_LOG(LogScene,
+			Warning,
+			"{}: its exposure {} is not finite and above zero, so the game is seen with {}.",
+			Camera,
+			GameCamera->Exposure,
+			Defaults.Exposure);
+	}
 }
 
 const FInputState* WScene::GetPlayInput() const

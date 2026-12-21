@@ -10,6 +10,7 @@
 #include "Object/ObjectMacros.h"
 #include "Object/ObjectPtr.h"
 #include "Object/WeakObjectPtr.h"
+#include "Rendering/CameraViewReplacements.h"
 #include "Scene/Component.h"
 #include "Scene/EndPlayReason.h"
 #include "Scene/Entity.h"
@@ -20,11 +21,13 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 class FAudioWorld;
 class FInputState;
 class FPhysicsWorld;
+class WCameraComponent;
 class WPhysicsBackend;
 class WRigidBodyComponent;
 
@@ -180,7 +183,8 @@ public:
 
 	/**
 	 * Begins the game: the scene plays from frame 0, and every component begins play before this returns. Nothing
-	 * ticks until the first StepFrame.
+	 * ticks until the first StepFrame. Then the scene warns of its cameras, as at the end of every frame (D-133),
+	 * having forgotten what an earlier game warned of.
 	 *
 	 * The game is given what it needs from outside the scene (FPlayServices). With a physics backend, the scene makes
 	 * an object of its class and the physics scene of the game from it before the first component begins; without
@@ -206,10 +210,11 @@ public:
 	 * the physics of the game steps through the frame, and writes where its dynamic rigid bodies are to their
 	 * entities, so that what ticks in the next frame finds them there (D-122), and the components of the entities whose
 	 * bodies began or stopped touching in the step are told (D-123); then the sounds of the game play through the frame
-	 * (D-129); then the scene is measured from the world origin that a play call of the frame asked for (D-130); and
-	 * last the input of the game begins a frame (FPlayServices::Input, D-132), so that everything in the frame, also
-	 * what is told of the moved origin, reads the input that the frame was given. A component attached during the frame
-	 * begins at the start of the next one. A component destroyed during the frame ends play at once and does not tick.
+	 * (D-129); then the scene is measured from the world origin that a play call of the frame asked for (D-130); then
+	 * the scene warns of what it has not warned of yet in the game's cameras (FindGameCamera, D-133); and last the
+	 * input of the game begins a frame (FPlayServices::Input, D-132), so that everything in the frame, also what is
+	 * told of the moved origin, reads the input that the frame was given. A component attached during the frame begins
+	 * at the start of the next one. A component destroyed during the frame ends play at once and does not tick.
 	 *
 	 * A fatal error if the scene does not play, or if it is called from inside a component's BeginPlay, Tick or
 	 * EndPlay, a collision or trigger callback, or OnWorldOriginShifted in a game.
@@ -333,6 +338,16 @@ public:
 	WFUNCTION(BlueprintPure, Category = "Input")
 	double GetScroll() const;
 
+	/**
+	 * Returns the camera that the game is seen through (D-133): in a game, the first camera component in the order of
+	 * the scene that has begun play, so that one attached during a frame is the game's from the next frame on, once it
+	 * has begun. Null outside a game, as it ends, and in a game without a camera that has begun play. The scene is
+	 * searched when this is called; nothing is logged. What the scene warns of a game's cameras, it warns of at the end
+	 * of BeginPlay and of every frame, whoever asks for the camera or for its view.
+	 */
+	WFUNCTION(BlueprintPure, Category = "Camera")
+	WCameraComponent* FindGameCamera() const;
+
 protected:
 	void OnDestroyed() override;
 
@@ -359,6 +374,13 @@ private:
 
 	/** Returns the audio of the game, from BeginPlay until EndPlay has ended the play of every component, or null. */
 	FAudioWorld* GetAudioWorld() const;
+
+	/**
+	 * Warns to LogScene of the cameras of the game, once in a game for each: of a camera that has begun play after the
+	 * game's camera, which is not looked through, and of each value of the game's camera that its view replaces
+	 * (WCameraComponent::FindReplacedValues).
+	 */
+	void WarnOfGameCameras();
 
 	/**
 	 * Measures the scene from another sector, which FindShift has given the shift to: the roots, the origin and, in a
@@ -473,4 +495,13 @@ private:
 
 	/** The input of the game (FPlayServices::Input), from BeginPlay until EndPlay, or null without one. */
 	FInputState* Input = nullptr;
+
+	/**
+	 * The identifiers of the cameras that the game has warned of as coming after its camera. Kept with the game, and
+	 * forgotten when a game begins, so that a scene played again warns again.
+	 */
+	std::unordered_set<int64> CamerasWarnedOfAsSecond;
+
+	/** The values that the game has warned of being replaced in the view of each camera, by its identifier. */
+	std::unordered_map<int64, ECameraViewReplacements> CameraValuesWarnedOf;
 };
