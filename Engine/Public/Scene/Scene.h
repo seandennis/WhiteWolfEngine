@@ -144,7 +144,9 @@ public:
 	 * axis keeps that coordinate and has the others moved. The same sector again does nothing.
 	 *
 	 * In a game, the physics origin moves with the roots, by the same whole metres, so that the physics backend is
-	 * given the numbers that it would have been given without the move, and a dynamic body whose entity something
+	 * given the numbers that it would have been given without the move, but in a game moved before it has made a body
+	 * whose first body is then at an exact half metre along an axis that the move takes it across zero along, where
+	 * every number is a metre off (D-130); and a dynamic body whose entity something
 	 * moved since the last step is still moved to it by the next step. Between frames the move is done at once. From
 	 * inside a play call, a component's BeginPlay, Tick, EndPlay or OnWorldOriginShifted or a collision or trigger
 	 * callback, it is kept, the last request taken winning, and done at the end of the frame, after the sound of the

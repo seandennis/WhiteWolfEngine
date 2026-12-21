@@ -192,8 +192,8 @@ bool TPropertyValueTraits<FWorldSector>::FromJson(const FJsonValue& Json, FWorld
 		}
 		if (Element.IsNumber() && !Element.IsInteger())
 		{
-			OutError = std::format("component {} of {}: expected an integer written without a fraction or an exponent "
-								   "but found {}",
+			OutError = std::format("component {} of {}: expected an integer in the range of int64, written without a "
+								   "fraction or an exponent, but found {}",
 				Index,
 				TypeName,
 				Element.GetNumber());

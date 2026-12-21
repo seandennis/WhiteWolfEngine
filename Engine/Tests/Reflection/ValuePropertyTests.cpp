@@ -566,26 +566,26 @@ TEST_SUITE("TValueProperty")
 
 		CHECK_FALSE(Import(*Object, "Sector", ParseJson("[1, 2.5, 3]"), Error));
 		CHECK(Error ==
-			"component 1 of FWorldSector: expected an integer written without a fraction or an exponent "
-			"but found 2.5");
+			"component 1 of FWorldSector: expected an integer in the range of int64, written without a fraction or an "
+			"exponent, but found 2.5");
 		// A whole number written as a double is refused too: beyond 2^53 a double names another sector than the one
 		// written, as 9007199254740993.0 is read as 9007199254740992.
 		CHECK_FALSE(Import(*Object, "Sector", ParseJson("[1, 2, 3.0]"), Error));
 		CHECK(Error ==
-			"component 2 of FWorldSector: expected an integer written without a fraction or an exponent "
-			"but found 3");
+			"component 2 of FWorldSector: expected an integer in the range of int64, written without a fraction or an "
+			"exponent, but found 3");
 		CHECK_FALSE(Import(*Object, "Sector", ParseJson("[1e3, 2, 3]"), Error));
 		CHECK(Error ==
-			"component 0 of FWorldSector: expected an integer written without a fraction or an exponent "
-			"but found 1000");
+			"component 0 of FWorldSector: expected an integer in the range of int64, written without a fraction or an "
+			"exponent, but found 1000");
 
 		// One past each end of int64: the reader keeps the first as an unsigned integer and the second as a double.
 		CHECK_FALSE(Import(*Object, "Sector", ParseJson("[9223372036854775808, 2, 3]"), Error));
 		CHECK(Error == "component 0 of FWorldSector: 9223372036854775808 is out of range for int64");
 		CHECK_FALSE(Import(*Object, "Sector", ParseJson("[1, -9223372036854775809, 3]"), Error));
 		CHECK(Error ==
-			"component 1 of FWorldSector: expected an integer written without a fraction or an exponent "
-			"but found -9223372036854775808");
+			"component 1 of FWorldSector: expected an integer in the range of int64, written without a fraction or an "
+			"exponent, but found -9223372036854775808");
 
 		CHECK_FALSE(Import(*Object, "Sector", ParseJson("[1, \"2\", 3]"), Error));
 		CHECK(Error == "component 1 of FWorldSector: expected an integer but found a string");

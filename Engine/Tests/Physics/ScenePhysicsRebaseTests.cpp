@@ -392,6 +392,42 @@ TEST_SUITE("WScene world origin and physics")
 		CHECK(Capture.GetMessages().empty());
 	}
 
+	TEST_CASE("An entity turned and not moved between frames is turned in the next step after the origin moved at once")
+	{
+		const auto MakeScript = [](ERebase Rebase)
+		{
+			FYardScript Script;
+			Script.AfterFrame = [Rebase](WScene& Scene, const FYard& Yard, int64 Frame)
+			{
+				if (Frame != RebaseFrame)
+				{
+					return;
+				}
+				// A quarter turn about Y, at the same place.
+				FTransform Transform = Yard.Crate->GetRelativeTransform();
+				Transform.Rotation =
+					glm::normalize(FQuat(std::sqrt(0.5f), 0.0f, std::sqrt(0.5f), 0.0f) * Transform.Rotation);
+				Yard.Crate->SetRelativeTransform(Transform);
+				if (Rebase == ERebase::Yes)
+				{
+					CHECK(Scene.SetWorldOrigin(NewOrigin));
+				}
+			};
+			return Script;
+		};
+
+		const FScopedLogCapture Capture;
+		const std::vector<std::string> Moved = PlayYard(MakeScript(ERebase::Yes));
+		const std::vector<std::string> Still = PlayYard(MakeScript(ERebase::No));
+
+		// The game not moved moves the turned body in the next step, and so does the moved one: a turn is a move.
+		const std::vector<std::string> MovedAfter = GetLinesAfterFrame(Moved, RebaseFrame);
+		const std::vector<std::string> StillAfter = GetLinesAfterFrame(Still, RebaseFrame);
+		CHECK(MovedAfter == StillAfter);
+		CHECK(CountLinesStarting(MovedAfter, "MoveBody 2 ") == 1);
+		CHECK(Capture.GetMessages().empty());
+	}
+
 	TEST_CASE("A component that is told of a move between frames finds the physics moved with it")
 	{
 		// The carrier casts a ray from the crate's place in the world: as it is told in the moved game, and at the
@@ -565,6 +601,41 @@ TEST_SUITE("WScene world origin and physics")
 		REQUIRE(StillBodies.size() == 2);
 		CHECK(MovedBodies[0].Location == FVector(0.0));
 		CHECK(MovedBodies == StillBodies);
+		CHECK(Capture.GetMessages().empty());
+	}
+
+	TEST_CASE("A game moved before it has made a body across zero from a first body at a half metre is a metre off")
+	{
+		// The limit of D-130 as it is: the physics origin is the first body's place rounded to whole metres, a half
+		// away from zero, and a move that takes the first body to the other side of zero along an axis rounds it the
+		// other way.
+		const auto Play = [](ERebase Rebase)
+		{
+			const FScopedSceneTest SceneTest;
+			const FScopedPhysicsRecord Record;
+			const FScopedTestScene Scene;
+			WEntity* const Floor = CreateAt(*Scene.Get(), "Floor", FVector(-0.5, 0.0, 0.0));
+			AddBody(*Floor, EBodyMotion::Static);
+			FPlayServices Services;
+			Services.PhysicsBackend = WTestPhysicsBackend::StaticClass();
+			Scene->BeginPlay(QuarterSecond, Services);
+			if (Rebase == ERebase::Yes)
+			{
+				// A shift of 1,024 metres along X, which puts the floor at 1,023.5 metres.
+				REQUIRE(Scene->SetWorldOrigin(FWorldSector{-1, 0, 0}));
+			}
+			Scene->StepFrame();
+			Scene->EndPlay();
+			REQUIRE(FTestPhysicsRecord::Get().MadeBodies.size() == 1);
+			return FTestPhysicsRecord::Get().MadeBodies[0].Location;
+		};
+		const FScopedLogCapture Capture;
+
+		// Not moved, -0.5 is rounded to -1, and the floor is made half a metre above that.
+		CHECK(Play(ERebase::No) == FVector(0.5, 0.0, 0.0));
+		// Moved, 1,023.5 is rounded to 1,024, and the floor is made half a metre below it: a metre from where the game
+		// not moved has it.
+		CHECK(Play(ERebase::Yes) == FVector(-0.5, 0.0, 0.0));
 		CHECK(Capture.GetMessages().empty());
 	}
 

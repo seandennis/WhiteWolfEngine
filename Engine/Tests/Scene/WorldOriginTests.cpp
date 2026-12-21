@@ -62,6 +62,36 @@ namespace
 		return Locations;
 	}
 
+	/**
+	 * Keeps a scene that a test loaded in the root set for as long as it lives, and lets go of it when it goes, also
+	 * when a failed REQUIRE leaves the test.
+	 */
+	class FRootedScene
+	{
+	public:
+		explicit FRootedScene(WScene& InScene)
+			: Scene(InScene)
+		{
+			Scene.AddToRoot();
+		}
+
+		~FRootedScene()
+		{
+			Scene.RemoveFromRoot();
+		}
+
+		FRootedScene(const FRootedScene&) = delete;
+		FRootedScene& operator=(const FRootedScene&) = delete;
+
+		WScene& Get() const
+		{
+			return Scene;
+		}
+
+	private:
+		WScene& Scene;
+	};
+
 	/** Returns the one warning that was logged, or fails the test. */
 	std::string GetOnlyWarning(const FScopedLogCapture& Capture)
 	{
@@ -139,13 +169,18 @@ TEST_SUITE("WScene")
 			}
 			const std::vector<FVector> Before = GetWorldLocations(*Scene.Get());
 
-			// The sector nearest to the first root, which takes every place near the new origin.
+			// The sector nearest to the first root, which takes every place near the new origin, and one sector
+			// further along every axis, so that the scene moves along all three at every distance, also at the origin.
 			const std::optional<FWorldSector> Nearest =
 				FWorldSector::FindNearest(FWorldSector(), Scene->GetRootEntities()[0]->GetRelativeTransform().Location);
 			REQUIRE(Nearest.has_value());
-			const std::optional<FVector> Shift = FWorldSector::FindShift(FWorldSector(), *Nearest);
+			const FWorldSector NewOrigin = MakeSector(Nearest->X + 1, Nearest->Y - 1, Nearest->Z + 1);
+			const std::optional<FVector> Shift = FWorldSector::FindShift(FWorldSector(), NewOrigin);
 			REQUIRE(Shift.has_value());
-			REQUIRE(Scene->SetWorldOrigin(*Nearest));
+			REQUIRE(Shift->x <= -FWorldSector::SectorSize);
+			REQUIRE(Shift->y >= FWorldSector::SectorSize);
+			REQUIRE(Shift->z <= -FWorldSector::SectorSize);
+			REQUIRE(Scene->SetWorldOrigin(NewOrigin));
 
 			const std::vector<FVector> After = GetWorldLocations(*Scene.Get());
 			REQUIRE(After.size() == Before.size());
@@ -153,8 +188,8 @@ TEST_SUITE("WScene")
 			{
 				CAPTURE(Index);
 				CHECK(After[Index] == Before[Index] + *Shift);
-				// Measured from the new origin, every place is within a sector of it.
-				CHECK(std::abs(After[Index].x) <= FWorldSector::SectorSize);
+				// Measured from the new origin, every place is within two sectors of it along X.
+				CHECK(std::abs(After[Index].x) <= 2.0 * FWorldSector::SectorSize);
 			}
 		}
 	}
@@ -194,7 +229,7 @@ TEST_SUITE("WScene")
 			R"("WorldOrigin": [-9223372036854775808, 0, 0], "Entities": []})",
 			Error);
 		REQUIRE(Far != nullptr);
-		Far->AddToRoot();
+		const FRootedScene Rooted(*Far);
 		const std::string Before = FSceneSerializer::SaveToText(*Far);
 
 		const FScopedLogCapture Capture;
@@ -204,7 +239,28 @@ TEST_SUITE("WScene")
 		CHECK(GetOnlyWarning(Capture) ==
 			"Scene 'Far' cannot be measured from the sector [9223372036854775807, 0, 0]: it is measured from "
 			"[-9223372036854775808, 0, 0], and the two are more than 8796093022208 sectors apart along an axis");
-		Far->RemoveFromRoot();
+	}
+
+	TEST_CASE("A component that is attached while a scene is loaded finds the scene measured from its saved origin")
+	{
+		const FScopedSceneTest SceneTest;
+		std::vector<FWorldSector> Seen;
+		FTestComponentStats::Get().OnAttached = [&Seen](WTestComponent& Component)
+		{
+			Seen.push_back(Component.GetScene()->GetWorldOrigin());
+		};
+		std::string Error;
+		WScene* const Loaded = FSceneSerializer::LoadFromText(
+			R"({"Format": "WhiteWolfScene", "Version": 2, "Properties": {"Name": "Far"}, "WorldOrigin": [3, -2, 7], )"
+			R"("Entities": [{"Id": 1, "Components": [{"Id": 2, "Class": "WTestComponent", "Properties": {}}]}]})",
+			Error);
+		FTestComponentStats::Get().OnAttached = nullptr;
+		INFO("Error: ", Error);
+		REQUIRE(Loaded != nullptr);
+		const FRootedScene Rooted(*Loaded);
+
+		CHECK(Seen == std::vector<FWorldSector>{MakeSector(3, -2, 7)});
+		CHECK(Loaded->GetWorldOrigin() == MakeSector(3, -2, 7));
 	}
 
 	TEST_CASE("A root at no finite place is moved along its finite coordinates, and does not stop the move")
@@ -669,12 +725,14 @@ TEST_SUITE("WEntity absolute location")
 						Origin),
 					Error);
 				REQUIRE(Loaded != nullptr);
-				Loaded->AddToRoot();
 				return Loaded;
 			};
-			WScene* const Last = LoadAt("[-4611686018427387904, 0, 0]");
-			WScene* const First = LoadAt("[4611686018427387904, 0, 0]");
-			WScene* const End = LoadAt("[-4611686018427387904, 0, 9223372036854775807]");
+			const FRootedScene RootedLast(*LoadAt("[-4611686018427387904, 0, 0]"));
+			const FRootedScene RootedFirst(*LoadAt("[4611686018427387904, 0, 0]"));
+			const FRootedScene RootedEnd(*LoadAt("[-4611686018427387904, 0, 9223372036854775807]"));
+			WScene* const Last = &RootedLast.Get();
+			WScene* const First = &RootedFirst.Get();
+			WScene* const End = &RootedEnd.Get();
 			// Half a sector down stays at the scene's sector, and anything below it goes to the one below, past the
 			// last.
 			WEntity* const Inside = CreatePlaced(*Last, "Inside", nullptr, FVector(-512.0, 0.0, 0.0), 1.0f);
@@ -710,9 +768,6 @@ TEST_SUITE("WEntity absolute location")
 				"GetAbsoluteLocation: entity 'AtEnd' is at (-511.5, 0, 0) from the sector [-4611686018427387904, 0, "
 				"9223372036854775807], in a sector further than 4611686018427387904 sectors from sector zero "
 				"along an axis");
-			Last->RemoveFromRoot();
-			First->RemoveFromRoot();
-			End->RemoveFromRoot();
 		}
 		SUBCASE("Destroyed")
 		{

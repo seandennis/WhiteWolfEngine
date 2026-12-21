@@ -1231,9 +1231,10 @@ TEST_SUITE("FSceneSerializer entities and the world origin")
 		}
 		SUBCASE("Version 1, whose world origin is a key that it does not know")
 		{
+			// Another sector than the scene's, from which the places would be a sector away if the key were read.
 			std::vector<std::string> Warnings;
 			const std::vector<WEntity*> Copies = LoadValid(
-				Parse(R"({"Format": "WhiteWolfEntities", "Version": 1, "WorldOrigin": [1, 0, 0], "Entities": )" +
+				Parse(R"({"Format": "WhiteWolfEntities", "Version": 1, "WorldOrigin": [0, 0, 0], "Entities": )" +
 					Entities + "}"),
 				*Scene.Get(),
 				0,
@@ -1290,8 +1291,8 @@ TEST_SUITE("FSceneSerializer entities and the world origin")
 		CHECK(Refuse("[1, 2, 3, 4]") == Prefix + "expected an array of 3 integers for FWorldSector");
 		CHECK(Refuse("[1.5, 0, 0]") ==
 			Prefix +
-				"component 0 of FWorldSector: expected an integer written without a fraction or an exponent but "
-				"found 1.5");
+				"component 0 of FWorldSector: expected an integer in the range of int64, written without a fraction or "
+				"an exponent, but found 1.5");
 		CHECK(
 			Refuse(R"([0, "1", 0])") == Prefix + "component 1 of FWorldSector: expected an integer but found a string");
 		CHECK(Refuse("[0, 0, 9223372036854775808]") ==

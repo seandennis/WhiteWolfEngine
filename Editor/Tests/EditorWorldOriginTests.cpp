@@ -181,11 +181,11 @@ TEST_SUITE("FEditor world origin")
 				"The world origin was not set: expected an array of 3 integers for FWorldSector."},
 			{R"({"Sector": "far"})", "The world origin was not set: expected an array of 3 integers for FWorldSector."},
 			{R"({"Sector": [0, 1.5, 0]})",
-				"The world origin was not set: component 1 of FWorldSector: expected an integer written without a "
-				"fraction or an exponent but found 1.5."},
+				"The world origin was not set: component 1 of FWorldSector: expected an integer in the range of int64, "
+				"written without a fraction or an exponent, but found 1.5."},
 			{R"({"Sector": [0, 0, 9223372036854775808]})",
-				"The world origin was not set: component 2 of FWorldSector: 9223372036854775808 is out of range for "
-				"int64."},
+				"The world origin was not set: component 2 of FWorldSector: "
+				"9223372036854775808 is out of range for int64."},
 			{R"({"Sector": [8796093022209, 0, 0]})",
 				"The world origin was not set: the sector [8796093022209, 0, 0] is more than 8796093022208 "
 				"sectors from [0, 0, 0], which the scene is measured from, along an axis, further than a place can "

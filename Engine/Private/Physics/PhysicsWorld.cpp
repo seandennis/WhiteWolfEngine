@@ -159,8 +159,9 @@ void FPhysicsWorld::NoteUnseenMoves()
 
 void FPhysicsWorld::ShiftOrigin(const FVector& Added)
 {
-	// Whole metres added to whole metres, exact. The points of the touches that are kept are not moved: a point is read
-	// only by the telling of the step that found the touch, and a touch that is kept has been told of.
+	// Whole metres added to whole metres, exact while both and the sum are within 2^53 metres. The points of the
+	// touches that are kept are not moved: a point is read only by the telling of the step that found the touch, and a
+	// touch that is kept has been told of.
 	if (Origin.has_value())
 	{
 		*Origin += Added;
