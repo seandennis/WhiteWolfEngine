@@ -48,8 +48,8 @@
  *
  *     static constexpr bool bHasGaps = true;
  *
- * Its Values have at least one value, each above the one before, and may leave out any value of the enum, below
- * zero too where the type that the enum keeps its values in has a sign. What it gives up is the promise that a value
+ * Its Values have at least one value, each above the one before, which may be below zero where the type that the enum
+ * keeps its values in has a sign, and may leave out any value of the enum. What it gives up is the promise that a value
  * left out does not compile: one that Values does not have, wherever it lies, is the fatal error of saving, as a
  * combination of the values of an enum of flags is. Only an enum whose values are numbers of their own declares it.
  */

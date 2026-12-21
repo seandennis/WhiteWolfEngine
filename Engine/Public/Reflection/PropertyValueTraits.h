@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 /**
  * Describes a value type that can be a reflected property: its name and how it converts to and from JSON.
