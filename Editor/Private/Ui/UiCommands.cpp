@@ -18,6 +18,7 @@
 #include "Ui/UiAsset.h"
 #include "Ui/UiClipboard.h"
 #include "Ui/UiNewEntity.h"
+#include "Ui/UiNewEntityPlace.h"
 #include "Ui/UiText.h"
 #include "Viewport/ViewportCamera.h"
 #include "Viewport/ViewportDrop.h"
@@ -554,11 +555,22 @@ void FUiCommands::AddEntity(FEditor& Editor, const FUiNewEntity& NewEntity)
 	CreateArguments.SetMember("Name", NewEntity.Name);
 	const int64 EntityId = ExecuteOwnCommand(Editor, "Entity.Create", CreateArguments).FindMember("Id")->GetInteger();
 
-	// What the user looks at is where the new thing goes: there it is in sight, wherever the camera has been
-	// flown to. To the centimetre, so that its place reads as a number someone might have typed.
 	FTransform Transform;
-	Transform.Location = FViewportDrop::RoundToCentimetre(Editor.GetViewportCamera().GetFocusPoint());
-	Transform.Rotation = NewEntity.Rotation.ToQuat();
+	const FViewportCamera& Camera = Editor.GetViewportCamera();
+	if (NewEntity.Place == EUiNewEntityPlace::ViewportCamera)
+	{
+		// Exactly where the viewport's camera is and turned as it is, so that a camera put there sees what the
+		// viewport shows.
+		Transform.Location = Camera.Location;
+		Transform.Rotation = Camera.GetRotation();
+	}
+	else
+	{
+		// What the user looks at is where the new thing goes: there it is in sight, wherever the camera has been
+		// flown to. To the centimetre, so that its place reads as a number someone might have typed.
+		Transform.Location = FViewportDrop::RoundToCentimetre(Camera.GetFocusPoint());
+		Transform.Rotation = NewEntity.Rotation.ToQuat();
+	}
 	ExecuteOwnCommand(Editor,
 		"Object.SetProperty",
 		MakePropertyArguments(EntityId, EntityTransformProperty, TPropertyValueTraits<FTransform>::ToJson(Transform)));

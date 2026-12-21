@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Math/Rotator.h"
+#include "Ui/UiNewEntityPlace.h"
 
 #include <string>
 
@@ -18,6 +19,12 @@ struct FUiNewEntity
 	/** For a WStaticMeshComponent, the asset path of the mesh that it shows; empty for none. */
 	std::string MeshPath;
 
-	/** How the entity is turned: a sun, for one, should not begin by shining along the ground. */
+	/**
+	 * How the entity is turned: a sun, for one, should not begin by shining along the ground. Not read for an entity
+	 * that is put at the viewport's camera, which is turned as the camera is.
+	 */
 	FRotator Rotation;
+
+	/** Where the entity is put. */
+	EUiNewEntityPlace Place = EUiNewEntityPlace::FocusPoint;
 };

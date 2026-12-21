@@ -8,6 +8,7 @@
 #include "Ui/UiFrame.h"
 #include "Ui/UiItems.h"
 #include "Ui/UiNewEntity.h"
+#include "Ui/UiNewEntityPlace.h"
 #include "Ui/UiPlayAction.h"
 #include "Ui/UiRequests.h"
 #include "Ui/UiTheme.h"
@@ -33,6 +34,9 @@ namespace
 		/** How far the new entity is tilted and turned, in degrees. */
 		float Pitch = 0.0f;
 		float Yaw = 0.0f;
+
+		/** Where the new entity is put. */
+		EUiNewEntityPlace Place = EUiNewEntityPlace::FocusPoint;
 	};
 
 	/** An entity with nothing on it is called what the outliner calls one. */
@@ -52,6 +56,11 @@ namespace
 		{"Sky Light", "Sky Light", "WSkyLightComponent", std::string_view()},
 	}};
 
+	// A camera is put where the viewport's camera is and turned as it is, so that the game is first seen as the
+	// viewport shows the scene when the line is chosen.
+	constexpr FAddEntry Camera{
+		"Camera", "Camera", "WCameraComponent", std::string_view(), 0.0f, 0.0f, EUiNewEntityPlace::ViewportCamera};
+
 	/** Lays out a line of the Add menu, and makes the entity if the line is chosen. */
 	void AddMenuEntry(FUiFrame& Frame, const FAddEntry& Entry)
 	{
@@ -68,6 +77,7 @@ namespace
 		NewEntity.MeshPath = Entry.MeshPath;
 		NewEntity.Rotation.Pitch = Entry.Pitch;
 		NewEntity.Rotation.Yaw = Entry.Yaw;
+		NewEntity.Place = Entry.Place;
 		FUiCommands::AddEntity(Frame.Editor, NewEntity);
 	}
 
@@ -196,5 +206,8 @@ void FMainToolbar::DrawAddMenu(FUiFrame& Frame)
 	{
 		AddMenuEntry(Frame, Light);
 	}
+
+	ImGui::SeparatorText("Cameras");
+	AddMenuEntry(Frame, Camera);
 	ImGui::EndPopup();
 }
