@@ -119,9 +119,9 @@ public:
 	 * Moves the physics with a scene whose origin moved, after its roots were moved (D-130): the physics origin, if the
 	 * game has made a body, by the metres added to every place of the scene; and what was read back from the entity of
 	 * every dynamic body, read again, as below a parent the entity's place is a sum that comes out in the last bit
-	 * apart from one moved by arithmetic. The physics scene is told nothing: every number that it is given after is the
-	 * number that it would have been given, as the bodies and the physics origin move by the same whole metres. The
-	 * origin is not brought nearer the bodies.
+	 * apart from one moved by arithmetic. The physics scene is told nothing: of a place that comes out of the move
+	 * exact it is given the number that it would have been given, within the limits that D-130 names, as the bodies and
+	 * the physics origin move by the same whole metres. The origin is not brought nearer the bodies.
 	 *
 	 * @param Added What was added to every place of the scene, whole sectors of metres.
 	 */

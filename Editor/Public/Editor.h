@@ -341,9 +341,9 @@ public:
 	 * Returns the point of view from which the viewport shows the scene, in the places of the scene that it shows:
 	 * measured from that scene's world origin. For as long as the same scene is shown, the game's copy of it included,
 	 * the camera stays where it is in the world: when the scene comes to be measured from another origin, by a command,
-	 * a frame of a game, its start or its end, an undo or a redo, the camera is moved by the shift between the two
-	 * (D-131), or put where a new camera is where the two are too far apart for a shift. When another scene is shown,
-	 * which is another world, the camera keeps its numbers.
+	 * a frame of a game or its end, an undo or a redo, the camera is moved by the shift between the two (D-131), or put
+	 * where a new camera is where the two are too far apart for a shift. When another scene is shown, which is another
+	 * world, the camera keeps its numbers.
 	 */
 	const FViewportCamera& GetViewportCamera() const
 	{

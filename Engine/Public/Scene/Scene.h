@@ -143,15 +143,22 @@ public:
 	 * eighths of a metre does within 2^49 metres of it, comes out exact. A root at a place that is not finite along an
 	 * axis keeps that coordinate and has the others moved. The same sector again does nothing.
 	 *
-	 * In a game, the physics origin moves with the roots, by the same whole metres, so that the physics backend is
-	 * given the numbers that it would have been given without the move, but in a game moved before it has made a body
-	 * whose first body is then at an exact half metre along an axis that the move takes it across zero along, where
-	 * every number is a metre off (D-130); and a dynamic body whose entity something
-	 * moved since the last step is still moved to it by the next step. Between frames the move is done at once. From
-	 * inside a play call, a component's BeginPlay, Tick, EndPlay or OnWorldOriginShifted or a collision or trigger
-	 * callback, it is kept, the last request taken winning, and done at the end of the frame, after the sound of the
-	 * game has stepped, so that a frame sees one origin; until then GetWorldOrigin says the origin as it was. A request
-	 * that is kept when the game ends is dropped.
+	 * In a game, the physics origin moves with the roots, by the same whole metres, and the physics backend is told
+	 * nothing: a place that comes out of the move exact is as far from the physics origin as it was, and a dynamic body
+	 * whose entity something moved since the last step is still moved to it by the next step. A place that the move
+	 * rounds, as it can one that it carries further from the origin, and every place that is made after the move, as
+	 * the physics writes one, a script puts one or one is summed below a parent, is rounded at its distance from the
+	 * new origin, and the backend is given it so, which can be another number than in the same game not moved. D-130
+	 * has the limits. Among them, a dynamic body whose entity something moved or turned since the last step and, after
+	 * the origin has moved, put back exactly as it had been, all before the next step, is moved by that step all the
+	 * same; and a game that is moved before it has made a body takes its physics origin from where its first body is
+	 * after the move, which can be a metre along an axis from the origin of the same game not moved, moved by the
+	 * shift, as it is where that body is a whole number of metres and a half along the axis and the move took its
+	 * entity from one side of zero to the other along it. Between frames the move is done at once. From inside a play
+	 * call, a component's BeginPlay, Tick, EndPlay or OnWorldOriginShifted or a collision or trigger callback, it is
+	 * kept, the last request taken winning, and done at the end of the frame, after the sound of the game has stepped,
+	 * so that a frame sees one origin; until then GetWorldOrigin says the origin as it was. A request that is kept when
+	 * the game ends is dropped.
 	 *
 	 * Once everything has moved, every component of the scene is told of it, in the order of the scene
 	 * (WComponent::OnWorldOriginShifted): in a game as a play call, from which a request is kept and done at the end of
