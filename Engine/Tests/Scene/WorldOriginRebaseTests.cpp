@@ -294,6 +294,29 @@ TEST_SUITE("WScene automatic rebase")
 		Test.Scene->EndPlay();
 	}
 
+	TEST_CASE(
+		"The rebase has no band: a camera that crosses the middle between two sectors is followed at each crossing")
+	{
+		FRebaseTest Test(FVector(600.0, 0.0, 0.0), 100.0);
+		const FScopedLogCapture Capture;
+		Test.Scene->BeginPlay();
+		CHECK(Test.StepFrames(1) == 1);
+		CHECK(Test.Scene->GetWorldOrigin() == MakeSector(1, 0, 0));
+		CHECK(Test.Eye->GetRelativeTransform().Location == FVector(-424.0, 0.0, 0.0));
+
+		// Back across the middle, 88 metres the other side of it: the scene is measured from the first sector again.
+		PutAt(*Test.Eye, FVector(-600.0, 0.0, 0.0));
+		CHECK(Test.StepFrames(1) == 1);
+		CHECK(Test.Scene->GetWorldOrigin() == FWorldSector());
+		CHECK(Test.Eye->GetRelativeTransform().Location == FVector(424.0, 0.0, 0.0));
+		CHECK(Test.Crate->GetRelativeTransform().Location == FVector(1.0, 2.0, 3.0));
+
+		CHECK(
+			GetShiftEvents() == std::vector<std::string>{"Shifted Crate (1024, 0, 0)", "Shifted Crate (-1024, 0, 0)"});
+		CHECK(Capture.GetMessages().empty());
+		Test.Scene->EndPlay();
+	}
+
 	TEST_CASE("The camera's place in the world is followed, which a parent that moves changes")
 	{
 		FRebaseTest Test(FVector(0.0), 100.0);

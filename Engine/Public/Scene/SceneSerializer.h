@@ -39,14 +39,13 @@ class WScene;
  * or with one that is not three such numbers, is refused. A file of version 1, which has none, is read with the
  * sector at the origin of the world.
  *
- * "Properties" holds every WPROPERTY() of the object that is not Transient, written by reflection, so a new
- * property, as the scene's distance to rebase its world origin at (D-131), is written without a new version, and a
- * file without it reads its default, without a warning. So a new
- * component type is saved and loaded without any code of its own. Entities appear parents before children, and
- * siblings in order. A reference to an entity or component of the same scene is written as that object's "Id", and
- * a reference to an asset of the content directory as its asset path, for example "Models/Crate.glb#Materials/0"
- * (FAssetPath); loading the scene loads the assets it refers to. A reference to anything else cannot be saved and
- * is written as null, with a warning in the log.
+ * "Properties" holds every WPROPERTY() of the object that is not Transient, written by reflection, so a new component
+ * type is saved and loaded without any code of its own. A new property, as the scene's distance to rebase its world
+ * origin at (D-131), is written without a new version, and a file without it reads its default, without a warning.
+ * Entities appear parents before children, and siblings in order. A reference to an entity or component of the same
+ * scene is written as that object's "Id", and a reference to an asset of the content directory as its asset path, for
+ * example "Models/Crate.glb#Materials/0" (FAssetPath); loading the scene loads the assets it refers to. A reference
+ * to anything else cannot be saved and is written as null, with a warning in the log.
  *
  * A component of a class of a plugin also names the plugin, after its class (D-117):
  *

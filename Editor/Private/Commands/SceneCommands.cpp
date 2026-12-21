@@ -330,9 +330,9 @@ void FSceneCommands::Register(FCommandRegistry& Registry)
 				FWorldSector::MaxShiftSectors),
 			{FCommandParameter::Optional("Sector",
 				 ECommandArgumentType::Json,
-				 "The sector to measure the scene from: three integers along X, Y and Z, for example [0, 0, "
-				 "976562500], "
-				 "the sector 1e12 metres along Z. The scene stays measured from its sector if left out."),
+				 "The sector to measure the scene from: three integers along X, Y and Z, for example "
+				 "[0, 0, 976562500], the sector 1e12 metres along Z. The scene stays measured from its sector if "
+				 "left out."),
 				FCommandParameter::Optional("RebaseDistance",
 					ECommandArgumentType::Number,
 					"How far from the origin, in metres, a game's camera may go before the game is measured from the "
