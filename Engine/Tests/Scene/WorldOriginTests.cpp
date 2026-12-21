@@ -766,8 +766,8 @@ TEST_SUITE("WEntity absolute location")
 				"in a sector further than 4611686018427387904 sectors from sector zero along an axis");
 			CHECK(Messages[2].Text ==
 				"GetAbsoluteLocation: entity 'AtEnd' is at (-511.5, 0, 0) from the sector [-4611686018427387904, 0, "
-				"9223372036854775807], in a sector further than 4611686018427387904 sectors from sector zero "
-				"along an axis");
+				"9223372036854775807], in a sector further than 4611686018427387904 sectors "
+				"from sector zero along an axis");
 		}
 		SUBCASE("Destroyed")
 		{
@@ -1073,9 +1073,8 @@ TEST_SUITE("WComponent OnWorldOriginShifted")
 
 			const std::vector<FLogMessage> Messages = Capture.GetMessages();
 			REQUIRE_FALSE(Messages.empty());
-			CHECK(Messages.back().Text.find(
-					  "from inside a component's BeginPlay, Tick or EndPlay, or a collision or trigger callback, or "
-					  "OnWorldOriginShifted") != std::string::npos);
+			CHECK(Messages.back().Text.find("from inside a component's BeginPlay, Tick or EndPlay, or a collision or "
+											"trigger callback, or OnWorldOriginShifted") != std::string::npos);
 			FTestComponentStats::Get().OnWorldOriginShifted = nullptr;
 			if (std::string_view(Call.Name) != "Destroy")
 			{

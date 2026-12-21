@@ -291,14 +291,11 @@ void FSceneCommands::Register(FCommandRegistry& Registry)
 		{"Scene.SetWorldOrigin",
 			std::format("Measures the scene from another sector of the world, without moving anything in the world: "
 						"every entity at the root is moved by the metres between the two sectors, and the camera of "
-						"the viewport "
-						"with them, so that places far from the origin can be worked with exactly near it. While a "
-						"game plays it "
-						"acts on the game's copy of the scene, at once, and its physics moves with it; otherwise it is "
-						"a step of "
-						"the history. Returns the origin as Scene.GetWorldOrigin does. Refused for a sector more than "
-						"{} sectors "
-						"from the one that the scene is measured from along an axis.",
+						"the viewport with them, so that places far from the origin can be worked with exactly near "
+						"it. While a game plays it acts on the game's copy of the scene, at once, and its physics "
+						"moves with it; otherwise it is a step of the history. Returns the origin as "
+						"Scene.GetWorldOrigin does. Refused for a sector more than {} sectors from the one that the "
+						"scene is measured from along an axis.",
 				FWorldSector::MaxShiftSectors),
 			{FCommandParameter::Required("Sector",
 				ECommandArgumentType::Json,

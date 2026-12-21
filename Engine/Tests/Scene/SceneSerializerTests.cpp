@@ -661,13 +661,11 @@ TEST_SUITE("FSceneSerializer")
 		CHECK(LoadWithOrigin("[1, 2.5, 3]") ==
 			std::string(Prefix) +
 				"component 1 of FWorldSector: expected an integer in the range of int64, written without a fraction or "
-				"an exponent, but found "
-				"2.5");
+				"an exponent, but found 2.5");
 		CHECK(LoadWithOrigin("[1, 2, 3.0]") ==
 			std::string(Prefix) +
 				"component 2 of FWorldSector: expected an integer in the range of int64, written without a fraction or "
-				"an exponent, but found "
-				"3");
+				"an exponent, but found 3");
 		CHECK(LoadWithOrigin("[9223372036854775808, 0, 0]") ==
 			std::string(Prefix) + "component 0 of FWorldSector: 9223372036854775808 is out of range for int64");
 		CHECK(LoadWithOrigin(R"([1, "2", 3])") ==
