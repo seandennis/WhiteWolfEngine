@@ -7,12 +7,16 @@
 #include "Math/Color.h"
 #include "Math/LinearColor.h"
 #include "Math/Srgb.h"
+#include "Math/Vector.h"
+#include "Rendering/CameraComponent.h"
 #include "Rendering/Image.h"
 #include "Rendering/ImageDifference.h"
 #include "Rendering/ImageFile.h"
 #include "Rendering/RenderDevice.h"
 #include "Rendering/SceneViewMode.h"
 #include "Rendering/TestRendering.h"
+#include "Scene/Entity.h"
+#include "Scene/Scene.h"
 #include "TestEditorGraphics.h"
 #include "TestEditorObjects.h"
 #include "TestSupport/ScopedLogCapture.h"
@@ -91,6 +95,19 @@ namespace
 		return std::abs(Color.R - Byte) <= 1 && std::abs(Color.G - Byte) <= 1 && std::abs(Color.B - Byte) <= 1;
 	}
 
+	/**
+	 * Puts a camera of a game five metres in front of the cube of SetUpCube, facing it, into the scene that the editor
+	 * shows, and turns the editor's camera away from the cube, so that the two see different pictures.
+	 */
+	void AddGameCameraAndLookAway(FEditor& Editor)
+	{
+		WEntity* const Eye = Editor.GetScene().CreateEntity("Eye");
+		REQUIRE(Eye != nullptr);
+		Eye->SetWorldLocation(FVector(0.0, 0.0, 5.0));
+		REQUIRE(Eye->AddComponent<WCameraComponent>() != nullptr);
+		ExecuteOrFail(Editor, "Viewport.SetCamera", R"({"LookAt": [0, 0, 10]})");
+	}
+
 	/** An editor whose render device is open, with validation, and the cube of SetUpCube. */
 	struct FCaptureTest
 	{
@@ -121,7 +138,7 @@ TEST_SUITE("Viewport commands capture")
 
 		const FCommandResult Result = Test.Capture(R"({"Width": 64, "Height": 36})");
 
-		CHECK(WriteTestJson(Result.GetValue()) == R"({"Width":64,"Height":36,"Playing":false})");
+		CHECK(WriteTestJson(Result.GetValue()) == R"({"Width":64,"Height":36,"Playing":false,"View":"Editor"})");
 		const FImage Picture = ReadReturnedPicture(Result);
 		REQUIRE(Picture.GetWidth() == 64);
 		REQUIRE(Picture.GetHeight() == 36);
@@ -137,7 +154,7 @@ TEST_SUITE("Viewport commands capture")
 
 		const FCommandResult Result = Test.Capture();
 
-		CHECK(WriteTestJson(Result.GetValue()) == R"({"Width":960,"Height":540,"Playing":false})");
+		CHECK(WriteTestJson(Result.GetValue()) == R"({"Width":960,"Height":540,"Playing":false,"View":"Editor"})");
 		const FImage Picture = ReadReturnedPicture(Result);
 		CHECK(Picture.GetWidth() == 960);
 		CHECK(Picture.GetHeight() == 540);
@@ -228,19 +245,78 @@ TEST_SUITE("Viewport commands capture")
 		ExecuteOrFail(Test.Editor, "Play.Start");
 
 		const FCommandResult AtStart = Test.Capture(R"({"Width": 64, "Height": 36})");
-		CHECK(WriteTestJson(AtStart.GetValue()) == R"({"Width":64,"Height":36,"Playing":true,"Frame":0})");
+		CHECK(WriteTestJson(AtStart.GetValue()) ==
+			R"({"Width":64,"Height":36,"Playing":true,"View":"Editor","Frame":0})");
 		CHECK(IsGrey(ReadReturnedPicture(AtStart).GetPixel(32, 18), 255));
 
 		// Three frames move the cube three metres to the side, out of the middle of the picture.
 		ExecuteOrFail(Test.Editor, "Play.Step", R"({"Frames": 3})");
 		const FCommandResult Moved = Test.Capture(R"({"Width": 64, "Height": 36})");
-		CHECK(WriteTestJson(Moved.GetValue()) == R"({"Width":64,"Height":36,"Playing":true,"Frame":3})");
+		CHECK(
+			WriteTestJson(Moved.GetValue()) == R"({"Width":64,"Height":36,"Playing":true,"View":"Editor","Frame":3})");
 		CHECK(IsGrey(ReadReturnedPicture(Moved).GetPixel(32, 18), GetEmptySpaceByte()));
 
 		ExecuteOrFail(Test.Editor, "Play.Stop");
 		const FCommandResult After = Test.Capture(R"({"Width": 64, "Height": 36})");
-		CHECK(WriteTestJson(After.GetValue()) == R"({"Width":64,"Height":36,"Playing":false})");
+		CHECK(WriteTestJson(After.GetValue()) == R"({"Width":64,"Height":36,"Playing":false,"View":"Editor"})");
 		CHECK(IsGrey(ReadReturnedPicture(After).GetPixel(32, 18), 255));
+		CHECK(CountLoggedErrors(Test.LogCapture) == 0);
+	}
+
+	TEST_CASE("While a game has a camera, playing or paused, Viewport.Capture is seen through it, and says so")
+	{
+		FCaptureTest Test;
+		AddGameCameraAndLookAway(Test.Editor);
+		const FViewportCamera Camera = Test.Editor.GetViewportCamera();
+
+		const FCommandResult Before = Test.Capture(R"({"Width": 64, "Height": 36})");
+		CHECK(WriteTestJson(Before.GetValue()) == R"({"Width":64,"Height":36,"Playing":false,"View":"Editor"})");
+		CHECK(IsGrey(ReadReturnedPicture(Before).GetPixel(32, 18), GetEmptySpaceByte()));
+
+		ExecuteOrFail(Test.Editor, "Play.Start");
+		const FCommandResult Playing = Test.Capture(R"({"Width": 64, "Height": 36})");
+		CHECK(
+			WriteTestJson(Playing.GetValue()) == R"({"Width":64,"Height":36,"Playing":true,"View":"Game","Frame":0})");
+		CHECK(IsGrey(ReadReturnedPicture(Playing).GetPixel(32, 18), 255));
+
+		ExecuteOrFail(Test.Editor, "Play.Pause");
+		const FCommandResult Paused = Test.Capture(R"({"Width": 64, "Height": 36})");
+		CHECK(WriteTestJson(Paused.GetValue()) == R"({"Width":64,"Height":36,"Playing":true,"View":"Game","Frame":0})");
+		CHECK(IsGrey(ReadReturnedPicture(Paused).GetPixel(32, 18), 255));
+
+		ExecuteOrFail(Test.Editor, "Play.Stop");
+		const FCommandResult After = Test.Capture(R"({"Width": 64, "Height": 36})");
+		CHECK(WriteTestJson(After.GetValue()) == R"({"Width":64,"Height":36,"Playing":false,"View":"Editor"})");
+		CHECK(IsGrey(ReadReturnedPicture(After).GetPixel(32, 18), GetEmptySpaceByte()));
+		CHECK(Test.Editor.GetViewportCamera() == Camera);
+		CHECK(CountLoggedErrors(Test.LogCapture) == 0);
+	}
+
+	TEST_CASE("A game whose camera has not begun play is captured through the editor's camera")
+	{
+		FCaptureTest Test;
+		ExecuteOrFail(Test.Editor, "Viewport.SetCamera", R"({"LookAt": [0, 0, 10]})");
+		ExecuteOrFail(Test.Editor, "Play.Start");
+
+		const FCommandResult Without = Test.Capture(R"({"Width": 64, "Height": 36})");
+		CHECK(WriteTestJson(Without.GetValue()) ==
+			R"({"Width":64,"Height":36,"Playing":true,"View":"Editor","Frame":0})");
+		CHECK(IsGrey(ReadReturnedPicture(Without).GetPixel(32, 18), GetEmptySpaceByte()));
+
+		// A camera attached to the game's copy between frames begins at the start of the next.
+		WEntity* const Eye = Test.Editor.GetScene().CreateEntity("Eye");
+		REQUIRE(Eye != nullptr);
+		Eye->SetWorldLocation(FVector(0.0, 0.0, 5.0));
+		REQUIRE(Eye->AddComponent<WCameraComponent>() != nullptr);
+		const FCommandResult NotBegun = Test.Capture(R"({"Width": 64, "Height": 36})");
+		CHECK(NotBegun.GetValue().FindMember("View")->GetString() == "Editor");
+		CHECK(IsGrey(ReadReturnedPicture(NotBegun).GetPixel(32, 18), GetEmptySpaceByte()));
+
+		ExecuteOrFail(Test.Editor, "Play.Step");
+		const FCommandResult Begun = Test.Capture(R"({"Width": 64, "Height": 36})");
+		CHECK(WriteTestJson(Begun.GetValue()) == R"({"Width":64,"Height":36,"Playing":true,"View":"Game","Frame":1})");
+		CHECK(IsGrey(ReadReturnedPicture(Begun).GetPixel(32, 18), 255));
+		ExecuteOrFail(Test.Editor, "Play.Stop");
 		CHECK(CountLoggedErrors(Test.LogCapture) == 0);
 	}
 

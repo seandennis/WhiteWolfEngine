@@ -113,13 +113,23 @@ bool FViewportPanel::Draw(FUiFrame& Frame, FRenderDevice& Device, std::string& O
 			const FVector2f Size(PictureSize.x, PictureSize.y);
 			TakeDraggedContent(Frame, Corner, Size);
 
-			// Of the rest, the gizmo comes first: a press that takes one of its handles neither steers the camera
-			// nor is a click on what is behind the gizmo.
-			Gizmo.Draw(Frame, Corner, Size);
-			if (!Gizmo.HadMouse())
+			// While the game's camera has the picture, it is the game's eyes and not the user's: the editor's camera is
+			// not steered, nothing is selected by a click on what the game sees, and the gizmo, which lies where the
+			// editor's camera would see things, is let go of and not laid out (D-133).
+			if (Frame.Editor.IsGameCameraShown())
 			{
-				Navigate(Frame, Height, Continued);
-				SelectClicked(Frame, Corner, Size, Continued);
+				Gizmo.LetGo(Frame);
+			}
+			else
+			{
+				// Of the rest, the gizmo comes first: a press that takes one of its handles neither steers the camera
+				// nor is a click on what is behind the gizmo.
+				Gizmo.Draw(Frame, Corner, Size);
+				if (!Gizmo.HadMouse())
+				{
+					Navigate(Frame, Height, Continued);
+					SelectClicked(Frame, Corner, Size, Continued);
+				}
 			}
 
 			// The toolbar comes last. Everything before it asks what the mouse does on the picture, which is the
@@ -282,7 +292,18 @@ void FViewportPanel::TakeDraggedContent(FUiFrame& Frame, const FVector2f& Pictur
 		return;
 	}
 
+	// Nothing is put down where the game's camera shows the picture: the place would be one of what the game sees,
+	// and the drop a change of the game that the user cannot aim.
 	FEditor& Editor = Frame.Editor;
+	if (Editor.IsGameCameraShown())
+	{
+		FViewportDrop Refused;
+		Refused.Path = Dragged->Path;
+		Refused.Sentence = "The game's camera has the viewport: nothing is put down while it does.";
+		Frame.Requests.ContentDrop = std::move(Refused);
+		return;
+	}
+
 	const ImVec2& Mouse = ImGui::GetIO().MousePos;
 	const FViewportDrop Drop = FViewportDrop::Find(
 		Editor, Dragged->Kind, Dragged->Path, FVector2f(Mouse.x, Mouse.y) - PictureCorner, PictureSize);
@@ -323,9 +344,17 @@ bool FViewportPanel::RenderScene(FSceneRenderer& Renderer, const FEditor& Editor
 
 	FViewportPicture::Configure(Renderer, Editor.GetViewMode(), Editor.GetHiddenEntities());
 
-	// What is selected has a line around it, with everything below it.
-	Renderer.OutlinedEntities = Editor.GetSelection();
+	// What is selected has a line around it, with everything below it, but not in what the game's camera sees, which
+	// is the game's picture.
+	if (Editor.IsGameCameraShown())
+	{
+		Renderer.OutlinedEntities.clear();
+	}
+	else
+	{
+		Renderer.OutlinedEntities = Editor.GetSelection();
+	}
 	Renderer.OutlineColor = FUiTheme::GetSelectionOutlineColor();
 	Renderer.OutlineWidth = FUiTheme::GetSelectionOutlineWidth();
-	return Renderer.Render(Editor.GetScene(), Editor.GetViewportCamera().GetView(), *Target, OutError);
+	return Renderer.Render(Editor.GetScene(), Editor.GetPictureView(), *Target, OutError);
 }

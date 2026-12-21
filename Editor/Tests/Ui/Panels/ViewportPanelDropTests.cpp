@@ -10,6 +10,7 @@
 #include "Math/Srgb.h"
 #include "Math/Transform.h"
 #include "Math/Vector.h"
+#include "Rendering/CameraComponent.h"
 #include "Rendering/EnvironmentMap.h"
 #include "Rendering/Image.h"
 #include "Rendering/Material.h"
@@ -516,6 +517,32 @@ TEST_SUITE("FViewportPanel drops")
 		CHECK(std::abs(Gizmo.x - OnCube.x) <= 1.5);
 		CHECK(std::abs(Gizmo.y - OnCube.y) <= 1.5);
 		Test.DrawFrames(3);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("While a game's camera has the viewport, a tile let go of on the picture puts nothing down, and says why")
+	{
+		FContentBrowserTest Test;
+		ShowShapes(Test);
+		LookDownAtOrigin(Test.Editor);
+		WEntity* const Eye = Test.Editor.GetScene().CreateEntity("Eye");
+		REQUIRE(Eye != nullptr);
+		Eye->SetWorldLocation(FVector(0.0, 0.0, 10.0));
+		REQUIRE(Eye->AddComponent<WCameraComponent>() != nullptr);
+		Test.Editor.StartPlay();
+		Test.DrawFrames(3);
+		REQUIRE(Test.Editor.IsGameCameraShown());
+
+		Test.HoldDragBetween(Test.RequireItem(CubeTile).GetCenter(), Test.RequireItem("Viewport").GetCenter());
+		CHECK(Test.HasItem("ContentBrowser/Drag/Refused"));
+		CHECK_FALSE(Test.HasItem("ContentBrowser/Drag/Drop"));
+		Test.ReleaseMouseButton();
+		Test.DrawFrames(3);
+
+		// The game's copy has the camera's entity and nothing else; nothing was selected or logged.
+		CHECK(Test.Editor.GetScene().GetRootEntities().size() == 1);
+		CHECK(Test.Editor.GetSelection().empty());
+		Test.Editor.StopPlay();
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 

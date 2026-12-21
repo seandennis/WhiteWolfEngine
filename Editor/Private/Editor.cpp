@@ -29,6 +29,8 @@
 #include "Physics/PhysicsBackends.h"
 #include "Plugins/PluginDescriptor.h"
 #include "Plugins/PluginManager.h"
+#include "Rendering/CameraComponent.h"
+#include "Rendering/CameraView.h"
 #include "Scene/Entity.h"
 #include "Scene/PlayServices.h"
 #include "Scene/PlaySession.h"
@@ -660,6 +662,24 @@ void FEditor::SetViewportCamera(const FViewportCamera& NewCamera)
 {
 	WW_CHECKF(NewCamera.IsValid(), "The camera of the viewport was given numbers that no picture can be drawn from");
 	ViewportCamera = NewCamera;
+}
+
+bool FEditor::IsGameCameraShown() const
+{
+	return IsPlaying() && GetScene().FindGameCamera() != nullptr;
+}
+
+FCameraView FEditor::GetPictureView() const
+{
+	if (IsPlaying())
+	{
+		const WCameraComponent* const GameCamera = GetScene().FindGameCamera();
+		if (GameCamera != nullptr)
+		{
+			return GameCamera->MakeView();
+		}
+	}
+	return ViewportCamera.GetView();
 }
 
 void FEditor::SetGizmoSettings(const FGizmoSettings& NewSettings)

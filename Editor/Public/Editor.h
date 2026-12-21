@@ -15,6 +15,7 @@
 #include "Object/WeakObjectPtr.h"
 #include "Play/PlayState.h"
 #include "Project/Project.h"
+#include "Rendering/CameraView.h"
 #include "Rendering/SceneViewMode.h"
 #include "Settings/EditorSettings.h"
 #include "Viewport/GizmoSettings.h"
@@ -358,6 +359,19 @@ public:
 	 * else is a fatal error.
 	 */
 	EDITOR_API void SetViewportCamera(const FViewportCamera& NewCamera);
+
+	/**
+	 * Returns whether the viewport and Viewport.Capture show the scene through the camera of a game: while a game
+	 * exists, playing or paused, and has a camera that has begun play (WScene::FindGameCamera, D-133).
+	 */
+	EDITOR_API bool IsGameCameraShown() const;
+
+	/**
+	 * Returns the point of view from which the viewport's picture and Viewport.Capture are drawn, in the places of the
+	 * scene that is shown: the game's camera's view (WCameraComponent::MakeView) while it is shown (IsGameCameraShown),
+	 * and otherwise the viewport's camera's. Always a valid view.
+	 */
+	EDITOR_API FCameraView GetPictureView() const;
 
 	/** Returns how the viewport shades the scene. */
 	ESceneViewMode GetViewMode() const

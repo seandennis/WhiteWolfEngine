@@ -145,7 +145,7 @@ namespace
 
 		FImage Picture;
 		if (!Editor.GetGraphics().DrawPicture(Editor.GetScene(),
-				Editor.GetViewportCamera().GetView(),
+				Editor.GetPictureView(),
 				Editor.GetViewMode(),
 				Editor.GetHiddenEntities(),
 				Width,
@@ -160,6 +160,8 @@ namespace
 		Value.SetMember("Width", Width);
 		Value.SetMember("Height", Height);
 		Value.SetMember("Playing", Editor.IsPlaying());
+		// Whose eyes the picture is seen through: the game's camera while a game shows it, the editor's otherwise.
+		Value.SetMember("View", Editor.IsGameCameraShown() ? "Game" : "Editor");
 		if (Editor.IsPlaying())
 		{
 			// Which moment of the game the picture shows.
@@ -371,18 +373,20 @@ void FViewportCommands::Register(FCommandRegistry& Registry)
 {
 	Registry.Register(
 		{"Viewport.GetCamera",
-			"Returns the point of view from which the viewport shows the scene: its Location, as [x, y, z] in metres; "
-			"its Yaw, the degrees it is turned around the up axis, counter-clockwise seen from above, where 0 looks "
-			"along -Z; its Pitch, the degrees it looks up from the horizon; its FieldOfView in degrees, from the top "
-			"to the bottom of the picture; and its Exposure, by which the light of the scene is multiplied.",
+			"Returns the point of view of the editor's own camera, from which the viewport shows the scene unless the "
+			"camera of a game shows it: its Location, as [x, y, z] in metres; its Yaw, the degrees it is turned around "
+			"the up axis, counter-clockwise seen from above, where 0 looks along -Z; its Pitch, the degrees it looks "
+			"up from the horizon; its FieldOfView in degrees, from the top to the bottom of the picture; and its "
+			"Exposure, by which the light of the scene is multiplied.",
 			{},
 			ECommandEffect::LeavesScene},
 		GetCamera);
 
 	Registry.Register(
 		{"Viewport.SetCamera",
-			"Moves the point of view from which the viewport shows the scene. What is left out stays as it is. The "
-			"camera is the user's eye and not part of the scene: moving it cannot be undone and is not saved.",
+			"Moves the editor's own camera, from which the viewport shows the scene unless the camera of a game shows "
+			"it. What is left out stays as it is. The camera is the user's eye and not part of the scene: moving it "
+			"cannot be undone and is not saved.",
 			{FCommandParameter::Optional(
 				 "Location", ECommandArgumentType::Json, "Where the camera is, as [x, y, z] in metres."),
 				FCommandParameter::Optional("Yaw",
@@ -408,7 +412,7 @@ void FViewportCommands::Register(FCommandRegistry& Registry)
 
 	Registry.Register(
 		{"Viewport.Focus",
-			"Moves the viewport's camera, without turning it, to where it sees entities whole: their meshes and "
+			"Moves the editor's own camera, without turning it, to where it sees entities whole: their meshes and "
 			"those of everything below them in the tree, or the places of the entities if they show no mesh. It is "
 			"how to look at something.",
 			{FCommandParameter::Optional("Entities",
@@ -463,10 +467,12 @@ void FViewportCommands::Register(FCommandRegistry& Registry)
 
 	Registry.Register(
 		{"Viewport.Capture",
-			"Takes a screenshot: draws the scene as the viewport's camera sees it (set it with Viewport.SetCamera or "
-			"Viewport.Focus), in the viewport's view mode, without the editor's marks (the line around what is "
-			"selected, the gizmo, the toolbar), and returns it as a PNG image, or writes it to Path instead. While a "
-			"game plays it is the game's scene, and the result says at which frame (\"Frame\"). Needs Vulkan 1.3, on a "
+			"Takes a screenshot: draws the scene as the viewport shows it, in the viewport's view mode, without the "
+			"editor's marks (the line around what is selected, the gizmo, the toolbar), and returns it as a PNG image, "
+			"or writes it to Path instead. It is seen through the editor's own camera (set it with Viewport.SetCamera "
+			"or Viewport.Focus), and while a game exists, playing or paused, and has a camera that has begun play, "
+			"through the game's camera; the result says which (\"View\": \"Game\" or \"Editor\"). While a game exists "
+			"it is the game's scene, and the result says at which frame (\"Frame\"). Needs Vulkan 1.3, on a "
 			"graphics card or in software; the first picture opens it, which takes a moment.",
 			{FCommandParameter::Optional("Width",
 				 ECommandArgumentType::Integer,
