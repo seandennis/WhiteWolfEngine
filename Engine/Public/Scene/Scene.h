@@ -4,6 +4,7 @@
 
 #include "Input/Key.h"
 #include "Input/MouseButton.h"
+#include "Math/Transform.h"
 #include "Math/Vector.h"
 #include "Math/WorldSector.h"
 #include "Object/ObjectGlobals.h"
@@ -28,6 +29,7 @@ class FInputState;
 class FPhysicsWorld;
 class WCameraComponent;
 class WPhysicsBackend;
+class WPrefab;
 class WRigidBodyComponent;
 
 /** Log category of scenes, entities and components. */
@@ -98,6 +100,23 @@ public:
 	 */
 	WFUNCTION(BlueprintCallable, Category = "Scene")
 	void DestroyEntity(WEntity* Entity);
+
+	/**
+	 * Puts a copy of a prefab's tree into this scene, its root below Parent with the relative transform
+	 * Combine(Transform, the saved root's) before any component hears that it is attached, as
+	 * FSceneSerializer::SpawnPrefab does: for a script, which spawns what it fires or builds (D-135). In a game, the
+	 * components begin play at the start of the next frame.
+	 *
+	 * @param Prefab The prefab to copy. Null and one that has been destroyed are refused with a warning to LogScene,
+	 * each with its own sentence.
+	 * @param Transform Where the root goes below Parent. Its rotation is taken as it is.
+	 * @param Parent The entity to put the root below, or null for the root of the scene.
+	 * @return The root of the copy, or null, with a warning to LogScene that begins "SpawnPrefab:" and says why, also
+	 * where FSceneSerializer::SpawnPrefab refuses: a prefab without a document, a scene or a parent that has been
+	 * destroyed, a parent of another scene, a transform that is not finite.
+	 */
+	WFUNCTION(BlueprintCallable, Category = "Scene")
+	WEntity* SpawnPrefab(WPrefab* Prefab, const FTransform& Transform, WEntity* Parent);
 
 	/** Returns the entities without a parent, in the order they were created or moved to the root. */
 	const std::vector<TObjectPtr<WEntity>>& GetRootEntities() const;

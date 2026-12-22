@@ -1,3 +1,4 @@
+#include "Json/JsonValue.h"
 #include "Logging/LogMessage.h"
 #include "Logging/LogVerbosity.h"
 #include "Math/Transform.h"
@@ -11,7 +12,9 @@
 #include "Reflection/FunctionFlags.h"
 #include "Scene/Component.h"
 #include "Scene/Entity.h"
+#include "Scene/Prefab.h"
 #include "Scene/Scene.h"
+#include "Scene/SceneSerializer.h"
 #include "Scene/TestSceneObjects.h"
 #include "Scene/TransformRule.h"
 #include "Scripting/TestScripts.h"
@@ -125,6 +128,7 @@ TEST_SUITE("Scripting API")
 			{Scene, "SetName", "Scene", false},
 			{Scene, "CreateEntity", "Scene", false},
 			{Scene, "DestroyEntity", "Scene", false},
+			{Scene, "SpawnPrefab", "Scene", false},
 			{Scene, "FindEntityByName", "Scene", true},
 			{Scene, "FindEntityById", "Scene", true},
 			{Scene, "FindComponentById", "Scene", true},
@@ -265,6 +269,54 @@ TEST_SUITE("Scripting API")
 		CHECK(Warnings[2] ==
 			"DestroyEntity: entity 'Stranger' is not in scene 'Level', which destroys only its own "
 			"entities");
+	}
+
+	TEST_CASE(
+		"SpawnPrefab puts a copy of the prefab below the parent that it is given, and gives null for no prefab, with "
+		"a warning")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Source;
+		WEntity* const Crate = Source->CreateEntity("Crate");
+		Source->CreateEntity("Lid", Crate);
+		FJsonValue Document;
+		std::string Error;
+		REQUIRE(FSceneSerializer::SavePrefabToJson(*Crate, Document, Error));
+		WPrefab* const Made = NewObject<WPrefab>();
+		REQUIRE(Made->SetDocument(Document, Error));
+		const FScopedTestScene Scene;
+		Scene->SetName("Level");
+		WEntity* const Shelf = Scene->CreateEntity("Shelf");
+		REQUIRE(Shelf != nullptr);
+		const FFunction& SpawnPrefab = FindApiFunction(WScene::StaticClass(), "SpawnPrefab");
+
+		const FScopedLogCapture Capture;
+		TObjectPtr<WPrefab> Given = Made;
+		FTransform Transform;
+		Transform.Location = FVector(1.0, 2.0, 3.0);
+		TObjectPtr<WEntity> Parent = Shelf;
+		const std::array<void*, 3> Arguments{&Given, &Transform, &Parent};
+		TObjectPtr<WEntity> Spawned;
+		SpawnPrefab.Invoke(Scene.Get(), Arguments, &Spawned);
+
+		REQUIRE(Spawned != nullptr);
+		CHECK(Spawned->GetName() == "Crate");
+		CHECK(Spawned->GetParent() == Shelf);
+		CHECK(Spawned->GetRelativeTransform().Location == FVector(1.0, 2.0, 3.0));
+		REQUIRE(Spawned->GetChildren().size() == 1);
+		CHECK(Spawned->GetChildren()[0]->GetName() == "Lid");
+		CHECK(GetSceneWarnings(Capture).empty());
+
+		TObjectPtr<WPrefab> None;
+		const std::array<void*, 3> NoneArguments{&None, &Transform, &Parent};
+		TObjectPtr<WEntity> NotSpawned = Shelf;
+		SpawnPrefab.Invoke(Scene.Get(), NoneArguments, &NotSpawned);
+
+		CHECK(NotSpawned == nullptr);
+		CHECK(Shelf->GetChildren().size() == 1);
+		const std::vector<std::string> Warnings = GetSceneWarnings(Capture);
+		REQUIRE(Warnings.size() == 1);
+		CHECK(Warnings[0] == "SpawnPrefab: scene 'Level' was given no prefab to spawn");
 	}
 
 	TEST_CASE("A parent destroyed before CreateEntity is refused where its reference was stored before, and is null, "

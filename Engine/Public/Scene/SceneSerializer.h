@@ -9,7 +9,9 @@
 
 class FJsonValue;
 class WEntity;
+class WPrefab;
 class WScene;
+struct FTransform;
 
 /**
  * Saves scenes as JSON and loads them again.
@@ -264,6 +266,39 @@ public:
 	 */
 	ENGINE_API static bool SavePrefabToJson(const WEntity& Root,
 		FJsonValue& OutJson,
+		std::string& OutError,
+		std::vector<std::string>* OutWarnings = nullptr);
+
+	/**
+	 * Puts a copy of a prefab's tree into a scene: entities and components made as LoadEntitiesFromJson makes them
+	 * with a SharedIdLimit of 0, each with a new identifier of the scene, references inside the tree to the copies and
+	 * one that names what the prefab does not hold left empty, with a warning, and a component whose class is not
+	 * available kept as a WMissingComponent with its data. The copy remembers nothing of its prefab.
+	 *
+	 * The root is put below Parent, or at the root of the scene, with the relative transform
+	 * FTransform::Combine(Transform, the saved root's), which it has before any component hears that it is attached
+	 * (OnAttached). It is in the places of the scene, whatever sector the scene is measured from: a prefab has no
+	 * world origin, and nothing is moved for one. In a game, the components begin play at the start of the next frame.
+	 *
+	 * The assets that the prefab holds (WPrefab::GetDependencies) are loaded already, so a spawn reads no file for
+	 * them. What its document names and it does not hold, a path that could not be loaded when it was given the
+	 * document, a weak reference to an asset, and what a component names whose class was not found then, is asked of
+	 * the asset manager at each spawn, and a path that still cannot be loaded is warned of at each.
+	 *
+	 * @param Transform Where the root goes below Parent. Its rotation is taken as it is: one that code makes is the
+	 * code's to keep at unit length.
+	 * @param OutError Receives the reason where nothing is made, which is logged nowhere: the prefab has no document,
+	 * the scene has been destroyed, Parent has been destroyed or is of another scene, or a component of Transform is
+	 * not a finite number.
+	 * @param OutWarnings If not null, receives one message for each problem of what was made, as a reference that is
+	 * left empty or a class that is not available. The same messages are written to the log. What the prefab warned of
+	 * in its document when it was given it, as a key that it does not know, is not warned of again.
+	 * @return The root of the copy, or null, with the scene as it was, where nothing is made.
+	 */
+	ENGINE_API static WEntity* SpawnPrefab(const WPrefab& Prefab,
+		WScene& Scene,
+		const FTransform& Transform,
+		WEntity* Parent,
 		std::string& OutError,
 		std::vector<std::string>* OutWarnings = nullptr);
 

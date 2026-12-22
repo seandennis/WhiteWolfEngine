@@ -18,9 +18,11 @@
 #include "Scene/Component.h"
 #include "Scene/Entity.h"
 #include "Scene/MissingComponent.h"
+#include "Scene/Prefab.h"
 #include "Scene/Scene.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <format>
 #include <initializer_list>
@@ -63,6 +65,17 @@ namespace
 		 */
 		Prefab,
 	};
+
+	/** Returns true if every component of a transform is a finite number. */
+	bool IsFinite(const FTransform& Transform)
+	{
+		const FVector& Location = Transform.Location;
+		const FQuat& Rotation = Transform.Rotation;
+		const FVector3f& Scale = Transform.Scale;
+		return std::isfinite(Location.x) && std::isfinite(Location.y) && std::isfinite(Location.z) &&
+			std::isfinite(Rotation.w) && std::isfinite(Rotation.x) && std::isfinite(Rotation.y) &&
+			std::isfinite(Rotation.z) && std::isfinite(Scale.x) && std::isfinite(Scale.y) && std::isfinite(Scale.z);
+	}
 
 	/** Puts every string that a JSON value holds, at any depth, into OutStrings, each once. */
 	void GatherStrings(const FJsonValue& Json, std::vector<std::string>& OutStrings)
@@ -444,14 +457,16 @@ private:
 
 /**
  * Reads one scene, a document of entities into a scene that exists, or the document of a prefab, which it checks for
- * a WPrefab. The document is checked completely before anything is created, so one with a structural error leaves
- * nothing behind. It is also the context through which properties resolve their object references.
+ * a WPrefab or spawns into a scene. The document is checked completely before anything is created, so one with a
+ * structural error leaves nothing behind. It is also the context through which properties resolve their object
+ * references.
  */
 class FSceneSerializer::FLoader final : private IPropertyJsonContext
 {
 public:
 	/**
-	 * @param InKind The document that is read: Scene for LoadScene, Entities for LoadEntities, Prefab for ReadPrefab.
+	 * @param InKind The document that is read: Scene for LoadScene, Entities for LoadEntities, Prefab for ReadPrefab
+	 * and SpawnPrefab.
 	 */
 	FLoader(const FJsonValue& InDocument, EDocumentKind InKind, std::vector<std::string>* InWarnings)
 		: Document(InDocument)
@@ -487,6 +502,26 @@ public:
 		}
 		OutAssetPaths = std::move(AssetPaths);
 		return true;
+	}
+
+	/**
+	 * Creates the entities of a prefab's document, which was checked when the prefab was given it, in a scene: its
+	 * root below Parent, or at the root of the scene, with the relative transform Combine(Transform, the saved root's),
+	 * which it has before any component hears that it is attached.
+	 */
+	WEntity* SpawnPrefab(WScene& InScene, const FTransform& Transform, WEntity* Parent)
+	{
+		// The prefab warned about its own text when it was given it: a spawn warns about what it makes.
+		bIsTextChecked = true;
+		std::string Error;
+		const bool bRead = ReadDocument(Error);
+		WW_CHECKF(bRead, "The checked document of a prefab was refused: {}", Error);
+
+		Scene = &InScene;
+		SpawnParent = Parent;
+		SpawnTransform = Transform;
+		CreateObjects();
+		return FindPrefabRoot().Entity;
 	}
 
 	WScene* LoadScene(std::string& OutError)
@@ -610,12 +645,24 @@ private:
 		}
 		else if (Kind == EDocumentKind::Prefab)
 		{
-			Reading = "Reading prefab";
+			Reading = bIsTextChecked ? "Spawning prefab" : "Reading prefab";
 		}
 		WW_LOG(LogScene, Warning, "{}: {}", Reading, Message);
 		if (Warnings != nullptr)
 		{
 			Warnings->push_back(std::move(Message));
+		}
+	}
+
+	/**
+	 * Warns about the text of the document, which does not depend on what it is read into: not again where the
+	 * document is a prefab's that was checked when the prefab was given it.
+	 */
+	void AddTextWarning(std::string Message)
+	{
+		if (!bIsTextChecked)
+		{
+			AddWarning(std::move(Message));
 		}
 	}
 
@@ -646,9 +693,19 @@ private:
 		{
 			if (std::ranges::find(KnownKeys, std::string_view(Member.first)) == KnownKeys.end())
 			{
-				AddWarning(std::format("{} has the unknown key \"{}\", which was ignored", Description, Member.first));
+				AddTextWarning(
+					std::format("{} has the unknown key \"{}\", which was ignored", Description, Member.first));
 			}
 		}
+	}
+
+	/** Returns the record of a prefab's root, the one entity without a parent, which a checked prefab has. */
+	const FEntityRecord& FindPrefabRoot() const
+	{
+		const auto Root =
+			std::ranges::find_if(Entities, [](const FEntityRecord& Record) { return !Record.bHasParent; });
+		WW_CHECKF(Root != Entities.end(), "A checked prefab has no root");
+		return *Root;
 	}
 
 	/**
@@ -1123,7 +1180,7 @@ private:
 			{
 				const std::string Found = PluginValue->IsString() ? std::format("\"{}\"", PluginValue->GetString())
 																  : std::string(PluginValue->GetTypeDescription());
-				AddWarning(std::format("{}: \"Plugin\" must be the name of a plugin, not {}; the value was ignored",
+				AddTextWarning(std::format("{}: \"Plugin\" must be the name of a plugin, not {}; the value was ignored",
 					DescribeInDocument(Description),
 					Found));
 			}
@@ -1143,8 +1200,24 @@ private:
 		CreateEntities();
 		CreateComponents();
 		LoadAllProperties();
+		PlacePrefabRoot();
 		PlaceEntitiesWithoutParent();
 		NotifyComponentsAttached();
+	}
+
+	/**
+	 * Gives the root of a prefab that is spawned its place, Combine(SpawnTransform, the saved root's), once what was
+	 * saved of it has been read and before any component hears that it is attached, so that OnAttached sees where the
+	 * spawn put it. Nothing is moved for a world origin: a prefab has none, and is spawned in the places of the scene.
+	 */
+	void PlacePrefabRoot()
+	{
+		if (Kind != EDocumentKind::Prefab)
+		{
+			return;
+		}
+		WEntity& Root = *FindPrefabRoot().Entity;
+		Root.SetRelativeTransform(FTransform::Combine(SpawnTransform, Root.GetRelativeTransform()));
 	}
 
 	/**
@@ -1162,7 +1235,10 @@ private:
 		std::unordered_map<int64, WEntity*> EntitiesById;
 		for (FEntityRecord& Record : Entities)
 		{
-			Record.Entity = Scene->CreateEntityWithId(std::string(), nullptr, MakeObjectId(Record.Id));
+			// The root of a prefab is spawned below the parent that it is given, which is of the scene and not
+			// destroyed; every other entity begins at the root and is put below its parent next.
+			WEntity* const Parent = Kind == EDocumentKind::Prefab && !Record.bHasParent ? SpawnParent : nullptr;
+			Record.Entity = Scene->CreateEntityWithId(std::string(), Parent, MakeObjectId(Record.Id));
 			EntitiesById.emplace(Record.Id, Record.Entity);
 			CreatedObjects.emplace(Record.Id, Record.Entity);
 		}
@@ -1378,6 +1454,11 @@ private:
 		// What a document of entities does not hold, it may share with the scene that its entities are created in.
 		const bool bIsShared = ObjectId < SharedIdLimit;
 		WObject* const Object = bIsShared ? Scene->FindObjectById(ObjectId) : nullptr;
+		if (Object == nullptr && Kind == EDocumentKind::Prefab)
+		{
+			OutError = std::format("{} is the identifier of nothing in the prefab", ObjectId);
+			return false;
+		}
 		if (Object == nullptr)
 		{
 			const bool bIsOutsideDocument = Kind == EDocumentKind::Entities && !bIsShared;
@@ -1417,6 +1498,16 @@ private:
 
 	/** What was created, by the identifier that the document has for it. */
 	std::unordered_map<int64, WObject*> CreatedObjects;
+
+	/**
+	 * True where the document is a prefab's that was checked when the prefab was given it, whose text is not warned
+	 * about again when it is spawned.
+	 */
+	bool bIsTextChecked = false;
+
+	/** Where a prefab is spawned: the parent of its root, or null for the scene's root, and its transform there. */
+	WEntity* SpawnParent = nullptr;
+	FTransform SpawnTransform;
 
 	/**
 	 * The identifiers below it name in the scene what they name in a document of entities: how such a document
@@ -1710,4 +1801,55 @@ bool FSceneSerializer::ReadPrefabDocument(const FJsonValue& Json,
 {
 	FLoader Loader(Json, EDocumentKind::Prefab, OutWarnings);
 	return Loader.ReadPrefab(OutAssetPaths, OutError);
+}
+
+WEntity* FSceneSerializer::SpawnPrefab(const WPrefab& Prefab,
+	WScene& Scene,
+	const FTransform& Transform,
+	WEntity* Parent,
+	std::string& OutError,
+	std::vector<std::string>* OutWarnings)
+{
+	if (!Prefab.HasDocument())
+	{
+		OutError = "the prefab has no document: one made with NewObject has none until SetDocument gives it one";
+		return nullptr;
+	}
+	if (!IsValid(&Scene))
+	{
+		OutError = std::format("scene '{}' has been destroyed", Scene.GetName());
+		return nullptr;
+	}
+	if (Parent != nullptr && !IsValid(Parent))
+	{
+		OutError = "the parent given for the prefab has been destroyed";
+		return nullptr;
+	}
+	if (Parent != nullptr && Parent->GetScene() != &Scene)
+	{
+		OutError = std::format("the parent given for the prefab is not in scene '{}'", Scene.GetName());
+		return nullptr;
+	}
+	if (!IsFinite(Transform))
+	{
+		const FVector& Location = Transform.Location;
+		const FQuat& Rotation = Transform.Rotation;
+		const FVector3f& Scale = Transform.Scale;
+		OutError = std::format("the transform to spawn the prefab with is not finite: location ({}, {}, {}), rotation "
+							   "(w {}, x {}, y {}, z {}), scale ({}, {}, {})",
+			Location.x,
+			Location.y,
+			Location.z,
+			Rotation.w,
+			Rotation.x,
+			Rotation.y,
+			Rotation.z,
+			Scale.x,
+			Scale.y,
+			Scale.z);
+		return nullptr;
+	}
+
+	FLoader Loader(Prefab.GetDocument(), EDocumentKind::Prefab, OutWarnings);
+	return Loader.SpawnPrefab(Scene, Transform, Parent);
 }

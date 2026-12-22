@@ -15,10 +15,11 @@
  * (D-135). The document is that of FSceneSerializer::SavePrefabToJson, which says what it holds: a prefab has no place
  * in a world, and its identifiers are numbered from 1.
  *
- * A prefab holds the assets that its document names, so that putting it into a scene reads no file: every string in
- * the value of a saved property that can hold strong references to objects, of each entity and of each component
- * whose class is found, is the path of an asset, which is loaded when the prefab is given its document. A weak
- * reference to an asset is not held, and neither is what the data of a component whose class is not found names.
+ * A prefab holds the assets that its document names, so that putting it into a scene reads no file for them: every
+ * string in the value of a saved property that can hold strong references to objects, of each entity and of each
+ * component whose class is found, is the path of an asset, which is loaded when the prefab is given its document. A
+ * weak reference to an asset is not held, and neither is what the data of a component whose class is not found names.
+ * Nor is an asset that could not be loaded then. A spawn asks for each of these again (FSceneSerializer::SpawnPrefab).
  *
  * A prefab made with NewObject has no document until SetDocument gives it one.
  */

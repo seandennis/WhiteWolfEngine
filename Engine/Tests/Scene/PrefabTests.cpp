@@ -2,12 +2,17 @@
 
 #include "Assets/AssetManager.h"
 #include "Assets/TestAssets.h"
+#include "Audio/AudioSourceComponent.h"
+#include "Audio/Sound.h"
 #include "Json/JsonReader.h"
 #include "Json/JsonValue.h"
 #include "Json/JsonWriter.h"
+#include "Logging/LogMessage.h"
+#include "Logging/LogVerbosity.h"
 #include "Math/Quat.h"
 #include "Math/Transform.h"
 #include "Math/Vector.h"
+#include "Math/WorldSector.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/ObjectPtr.h"
 #include "Reflection/PropertyValueTraits.h"
@@ -15,6 +20,7 @@
 #include "Rendering/StaticMesh.h"
 #include "Rendering/StaticMeshComponent.h"
 #include "Scene/Entity.h"
+#include "Scene/MissingComponent.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
 #include "Scene/TestSceneObjects.h"
@@ -22,7 +28,11 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <format>
+#include <limits>
 #include <ostream>
 #include <string>
 #include <string_view>
@@ -65,6 +75,32 @@ namespace
 		const float HalfAngle = Degrees * 3.14159265358979f / 360.0f;
 		const float Sine = std::sin(HalfAngle);
 		return FQuat(std::cos(HalfAngle), Axis.x * Sine, Axis.y * Sine, Axis.z * Sine);
+	}
+
+	/** Returns a prefab of the tree of an entity, as SavePrefabToJson writes it, which the test expects to be taken. */
+	WPrefab* MakePrefab(const WEntity& Root)
+	{
+		std::vector<std::string> Warnings;
+		const FJsonValue Json = WritePrefab(Root, Warnings);
+		WPrefab* const Made = NewObject<WPrefab>();
+		std::string Error;
+		const bool bTaken = Made->SetDocument(Json, Error);
+		INFO("Error: ", Error);
+		REQUIRE(bTaken);
+		return Made;
+	}
+
+	/** Returns the relative transform of a prefab's root as the prefab's document has it, read as a spawn reads it. */
+	FTransform ReadSavedRoot(const WPrefab& Prefab)
+	{
+		const FJsonValue& Root = Prefab.GetDocument().FindMember("Entities")->GetElements()[0];
+		FTransform Saved;
+		std::string Error;
+		const bool bRead = TPropertyValueTraits<FTransform>::FromJson(
+			*Root.FindMember("Properties")->FindMember("RelativeTransform"), Saved, Error);
+		INFO("Error: ", Error);
+		REQUIRE(bRead);
+		return Saved;
 	}
 
 	/** Returns the asset paths of what a prefab holds, in its order. */
@@ -515,5 +551,609 @@ TEST_SUITE("WPrefab")
 		CHECK(ListDependencyPaths(*Prefab) == std::vector<std::string>{"Materials/Red.wwmaterial"});
 		CHECK(Warnings.empty());
 		CHECK(CountLoggedProblems(Capture) == 0);
+	}
+}
+
+TEST_SUITE("SpawnPrefab")
+{
+	TEST_CASE("A spawn puts the root below the parent given with the transform combined with the saved root's, before "
+			  "any component hears that it is attached")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		const FScopedTestScene Source;
+		WEntity* const Crate = Source->CreateEntity("Crate");
+		FTransform CrateTransform;
+		CrateTransform.Location = FVector(3.0, 4.0, 5.0);
+		CrateTransform.Rotation = MakeTurn(40.0f, FVector3f(0.0f, 0.6f, 0.8f));
+		CrateTransform.Scale = FVector3f(1.5f);
+		Crate->SetRelativeTransform(CrateTransform);
+		Crate->AddComponent<WTestComponent>()->Label = "Root";
+		const WPrefab* const Prefab = MakePrefab(*Crate);
+		const FTransform SavedRoot = ReadSavedRoot(*Prefab);
+
+		const FScopedTestScene Scene;
+		WEntity* const Parent = Scene->CreateEntity("Parent");
+		FTransform ParentTransform;
+		ParentTransform.Location = FVector(-7.0, 2.0, 1.0);
+		ParentTransform.Rotation = MakeTurn(-25.0f, FVector3f(1.0f, 0.0f, 0.0f));
+		ParentTransform.Scale = FVector3f(2.0f);
+		Parent->SetRelativeTransform(ParentTransform);
+		FTransform Transform;
+		Transform.Location = FVector(10.0, -1.0, 0.5);
+		Transform.Rotation = MakeTurn(70.0f, FVector3f(0.0f, 0.0f, 1.0f));
+		Transform.Scale = FVector3f(0.5f);
+		std::vector<FTransform> AttachedAt;
+		FTestComponentStats::Get().OnAttached = [&AttachedAt](WTestComponent& Component)
+		{
+			AttachedAt.push_back(Component.GetOwner()->GetWorldTransform());
+		};
+		std::string Error;
+		std::vector<std::string> Warnings;
+
+		WEntity* const Root = FSceneSerializer::SpawnPrefab(*Prefab, *Scene.Get(), Transform, Parent, Error, &Warnings);
+
+		FTestComponentStats::Get().OnAttached = nullptr;
+		INFO("Error: ", Error);
+		REQUIRE(Root != nullptr);
+		CHECK(Error.empty());
+		CHECK(Root->GetParent() == Parent);
+		CHECK(Root->GetName() == "Crate");
+		CHECK(Root->GetRelativeTransform() == FTransform::Combine(Transform, SavedRoot));
+		REQUIRE(AttachedAt.size() == 1);
+		CHECK(AttachedAt[0] == Root->GetWorldTransform());
+		// Where the root would be had nothing moved it: the copy must not have been told it is attached there.
+		CHECK_FALSE(AttachedAt[0] == FTransform::Combine(ParentTransform, SavedRoot));
+		CHECK(Warnings.empty());
+		CHECK(CountLoggedProblems(Capture) == 0);
+	}
+
+	TEST_CASE("Two spawns give every object a new identifier of the scene, and the references of each go to its own "
+			  "copies")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		const FScopedTestScene Source;
+		WEntity* const Crate = Source->CreateEntity("Crate");
+		WEntity* const Lid = Source->CreateEntity("Lid", Crate);
+		WTestComponent* const Component = Crate->AddComponent<WTestComponent>();
+		Component->TargetEntity = Lid;
+		Component->Partner = Lid->AddComponent<WTestComponent>();
+		const WPrefab* const Prefab = MakePrefab(*Crate);
+		const FScopedTestScene Scene;
+		Scene->CreateEntity("Before");
+		std::string Error;
+
+		WEntity* const First = FSceneSerializer::SpawnPrefab(*Prefab, *Scene.Get(), FTransform(), nullptr, Error);
+		WEntity* const Second = FSceneSerializer::SpawnPrefab(*Prefab, *Scene.Get(), FTransform(), nullptr, Error);
+
+		REQUIRE(First != nullptr);
+		REQUIRE(Second != nullptr);
+		std::vector<int64> Ids;
+		for (WEntity* const Root : {First, Second})
+		{
+			REQUIRE(Root->GetChildren().size() == 1);
+			WEntity* const Child = Root->GetChildren()[0];
+			const WTestComponent* const RootComponent = Cast<WTestComponent>(Root->GetComponents()[0]);
+			const WTestComponent* const ChildComponent = Cast<WTestComponent>(Child->GetComponents()[0]);
+			REQUIRE(RootComponent != nullptr);
+			REQUIRE(ChildComponent != nullptr);
+			CHECK(RootComponent->TargetEntity == Child);
+			CHECK(RootComponent->Partner.Get() == ChildComponent);
+			CHECK(Scene->FindEntityById(Root->GetId()) == Root);
+			CHECK(Scene->FindEntityById(Child->GetId()) == Child);
+			CHECK(Scene->FindComponentById(RootComponent->GetId()) == RootComponent);
+			CHECK(Scene->FindComponentById(ChildComponent->GetId()) == ChildComponent);
+			for (const int64 Id : {Root->GetId(), RootComponent->GetId(), Child->GetId(), ChildComponent->GetId()})
+			{
+				CHECK(std::ranges::find(Ids, Id) == Ids.end());
+				Ids.push_back(Id);
+			}
+		}
+		CHECK(Ids.size() == 8);
+		CHECK(CountLoggedProblems(Capture) == 0);
+	}
+
+	TEST_CASE("A spawn leaves a reference to an identifier that the prefab does not hold empty, with a warning, though "
+			  "the scene has an object of that identifier")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		const FScopedTestScene Scene;
+		for (int32 Index = 0; Index < 8; ++Index)
+		{
+			Scene->CreateEntity("Filler");
+		}
+		REQUIRE(Scene->FindEntityById(7) != nullptr);
+		WPrefab* const Prefab = NewObject<WPrefab>();
+		std::string Error;
+		REQUIRE(Prefab->SetDocument(PrefabWithEntities(R"({"Id": 1, "Components": [
+			{"Id": 2, "Class": "WTestComponent", "Properties": {"TargetEntity": 7}}]})"),
+			Error));
+		std::vector<std::string> Warnings;
+
+		WEntity* const Root =
+			FSceneSerializer::SpawnPrefab(*Prefab, *Scene.Get(), FTransform(), nullptr, Error, &Warnings);
+
+		REQUIRE(Root != nullptr);
+		const WTestComponent* const Component = Cast<WTestComponent>(Root->GetComponents()[0]);
+		REQUIRE(Component != nullptr);
+		CHECK(Component->TargetEntity == nullptr);
+		REQUIRE(Warnings.size() == 1);
+		CHECK(Warnings[0] ==
+			std::format("component {} (WTestComponent) of entity {}: property \"TargetEntity\": 7 is the identifier of "
+						"nothing in the prefab",
+				Component->GetId(),
+				Root->GetId()));
+		CHECK(CountLoggedProblems(Capture) == 1);
+	}
+
+	TEST_CASE("A spawn keeps a component whose class is not found as a missing component with its data")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		const FScopedTestScene Scene;
+		WPrefab* const Prefab = NewObject<WPrefab>();
+		std::string Error;
+		REQUIRE(Prefab->SetDocument(PrefabWithEntities(R"({"Id": 1, "Components": [
+			{"Id": 2, "Class": "WNoSuchComponent", "Properties": {"Hinge": 3, "Speed": 2.5}}]})"),
+			Error));
+		std::vector<std::string> Warnings;
+
+		WEntity* const Root =
+			FSceneSerializer::SpawnPrefab(*Prefab, *Scene.Get(), FTransform(), nullptr, Error, &Warnings);
+
+		REQUIRE(Root != nullptr);
+		REQUIRE(Root->GetComponents().size() == 1);
+		const WMissingComponent* const Missing = Cast<WMissingComponent>(Root->GetComponents()[0]);
+		REQUIRE(Missing != nullptr);
+		CHECK(Missing->GetMissingClassName() == "WNoSuchComponent");
+		CHECK(FJsonWriter::Write(Missing->GetSavedProperties(), EJsonFormat::Compact) == R"({"Hinge":3,"Speed":2.5})");
+		REQUIRE(Warnings.size() == 1);
+		CHECK(Warnings[0] ==
+			std::format("component {} of entity {}: the class WNoSuchComponent is not available in this build; its "
+						"data is kept and will be saved again unchanged",
+				Missing->GetId(),
+				Root->GetId()));
+		CHECK(CountLoggedProblems(Capture) == 1);
+	}
+
+	TEST_CASE("Components spawned in a tick begin play in the next frame")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		const FScopedTestScene Source;
+		WEntity* const Spawned = Source->CreateEntity("Spawned");
+		Spawned->AddComponent<WTestComponent>()->Label = "Spawned";
+		const WPrefab* const Prefab = MakePrefab(*Spawned);
+		const FScopedTestScene Scene;
+		Scene->CreateEntity("Spawner")->AddComponent<WTestPlayComponent>()->Label = "Spawner";
+		WEntity* Root = nullptr;
+		int64 SpawnFrame = -1;
+		std::vector<int64> BeginFrames;
+		FTestComponentStats::Get().OnTick = [&](WTestComponent& Component)
+		{
+			if (Root == nullptr)
+			{
+				std::string Error;
+				Root = FSceneSerializer::SpawnPrefab(*Prefab, *Component.GetScene(), FTransform(), nullptr, Error);
+				SpawnFrame = Component.GetScene()->GetPlayedFrameCount();
+			}
+		};
+		FTestComponentStats::Get().OnBeginPlay = [&BeginFrames](WTestComponent& Component)
+		{
+			if (Component.Label == "Spawned")
+			{
+				BeginFrames.push_back(Component.GetScene()->GetPlayedFrameCount());
+			}
+		};
+
+		Scene->BeginPlay();
+		Scene->StepFrame();
+		const std::vector<int64> BeganInSpawnFrame = BeginFrames;
+		Scene->StepFrame();
+		Scene->EndPlay();
+
+		FTestComponentStats::Get().OnTick = nullptr;
+		FTestComponentStats::Get().OnBeginPlay = nullptr;
+		REQUIRE(Root != nullptr);
+		CHECK(BeganInSpawnFrame.empty());
+		REQUIRE(BeginFrames.size() == 1);
+		CHECK(BeginFrames[0] == SpawnFrame + 1);
+		CHECK(CountLoggedProblems(Capture) == 0);
+	}
+
+	TEST_CASE("A spawn far from the origin, and into a scene measured from another sector, puts the root exactly where "
+			  "the transform says, with no shift")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		const FScopedTestScene Source;
+		WEntity* const Crate = Source->CreateEntity("Crate");
+		FTransform CrateTransform;
+		CrateTransform.Rotation = MakeTurn(30.0f, FVector3f(0.0f, 1.0f, 0.0f));
+		Crate->SetRelativeTransform(CrateTransform);
+		const WPrefab* const Prefab = MakePrefab(*Crate);
+		const FTransform SavedRoot = ReadSavedRoot(*Prefab);
+		const FScopedTestScene Scene;
+		std::string Error;
+
+		FTransform Far;
+		Far.Location = FVector(1.0e13, 0.0, 0.0);
+		WEntity* const FarRoot = FSceneSerializer::SpawnPrefab(*Prefab, *Scene.Get(), Far, nullptr, Error);
+
+		REQUIRE(FarRoot != nullptr);
+		CHECK(FarRoot->GetRelativeTransform().Location == FVector(1.0e13, 0.0, 0.0));
+		CHECK(FarRoot->GetRelativeTransform() == FTransform::Combine(Far, SavedRoot));
+
+		FWorldSector Sector;
+		Sector.X = 5;
+		Sector.Y = -3;
+		Sector.Z = 2;
+		REQUIRE(Scene->SetWorldOrigin(Sector));
+		FTransform Near;
+		Near.Location = FVector(2.0, 3.0, -4.0);
+		WEntity* const NearRoot = FSceneSerializer::SpawnPrefab(*Prefab, *Scene.Get(), Near, nullptr, Error);
+
+		REQUIRE(NearRoot != nullptr);
+		CHECK(NearRoot->GetRelativeTransform() == FTransform::Combine(Near, SavedRoot));
+		CHECK(CountLoggedProblems(Capture) == 0);
+	}
+
+	TEST_CASE("A spawn reads no file: the assets that the prefab holds are those of its copies after their files are "
+			  "gone")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		const FScopedContentDirectory Content;
+		Content.WriteSquare("Models/Crate.gltf");
+		Content.WriteMaterial("Materials/Red.wwmaterial");
+		Content.WriteSound("Sounds/Beep.wav", 1, 48000, {0, 1000, -1000, 0});
+		WPrefab* const Prefab = NewObject<WPrefab>();
+		std::string Error;
+		REQUIRE(Prefab->SetDocument(PrefabWithEntities(R"({"Id": 1, "Components": [
+			{"Id": 2, "Class": "WStaticMeshComponent", "Properties": {
+				"Mesh": "Models/Crate.gltf#Meshes/0/Primitives/0", "Material": "Materials/Red.wwmaterial"}},
+			{"Id": 3, "Class": "WAudioSourceComponent", "Properties": {"Sound": "Sounds/Beep.wav"}}]})"),
+			Error));
+		Prefab->AddToRoot();
+		CollectGarbage();
+		std::filesystem::remove_all(Content.GetPath() / "Models");
+		std::filesystem::remove_all(Content.GetPath() / "Materials");
+		std::filesystem::remove_all(Content.GetPath() / "Sounds");
+		const FScopedTestScene Scene;
+		const int32 ProblemsBefore = CountLoggedProblems(Capture);
+
+		WEntity* const Root = FSceneSerializer::SpawnPrefab(*Prefab, *Scene.Get(), FTransform(), nullptr, Error);
+
+		Prefab->RemoveFromRoot();
+		REQUIRE(Root != nullptr);
+		const WStaticMeshComponent* const Mesh = Cast<WStaticMeshComponent>(Root->GetComponents()[0]);
+		const WAudioSourceComponent* const Audio = Cast<WAudioSourceComponent>(Root->GetComponents()[1]);
+		REQUIRE(Mesh != nullptr);
+		REQUIRE(Audio != nullptr);
+		REQUIRE(Mesh->Mesh != nullptr);
+		REQUIRE(Mesh->Material != nullptr);
+		REQUIRE(Audio->Sound != nullptr);
+		CHECK(Mesh->Mesh->GetAssetPath() == "Models/Crate.gltf#Meshes/0/Primitives/0");
+		CHECK(Mesh->Material->GetAssetPath() == "Materials/Red.wwmaterial");
+		CHECK(Audio->Sound->GetAssetPath() == "Sounds/Beep.wav");
+		CHECK(CountLoggedProblems(Capture) == ProblemsBefore);
+	}
+
+	TEST_CASE(
+		"A spawn asks the asset manager for a path that the prefab could not load, warns of it at each spawn, and "
+		"has the asset once its file is there")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		const FScopedContentDirectory Content;
+		Content.WriteMaterial("Materials/Red.wwmaterial");
+		WPrefab* const Prefab = NewObject<WPrefab>();
+		std::string Error;
+		REQUIRE(Prefab->SetDocument(PrefabWithEntities(R"({"Id": 1, "Components": [
+			{"Id": 2, "Class": "WStaticMeshComponent", "Properties": {
+				"Mesh": "Models/Gone.gltf#Meshes/0/Primitives/0", "Material": "Materials/Red.wwmaterial"}}]})"),
+			Error));
+		REQUIRE(ListDependencyPaths(*Prefab) == std::vector<std::string>{"Materials/Red.wwmaterial"});
+		const FScopedTestScene Scene;
+
+		for (int32 Spawn = 0; Spawn < 2; ++Spawn)
+		{
+			CAPTURE(Spawn);
+			std::vector<std::string> Warnings;
+			WEntity* const Root =
+				FSceneSerializer::SpawnPrefab(*Prefab, *Scene.Get(), FTransform(), nullptr, Error, &Warnings);
+			REQUIRE(Root != nullptr);
+			const WStaticMeshComponent* const Mesh = Cast<WStaticMeshComponent>(Root->GetComponents()[0]);
+			REQUIRE(Mesh != nullptr);
+			CHECK(Mesh->Mesh == nullptr);
+			CHECK(Mesh->Material != nullptr);
+			REQUIRE(Warnings.size() == 1);
+			CHECK(Warnings[0] ==
+				std::format("component {} (WStaticMeshComponent) of entity {}: property \"Mesh\": {}",
+					Mesh->GetId(),
+					Root->GetId(),
+					"the content directory has no file \"Models/Gone.gltf\""));
+		}
+
+		Content.WriteSquare("Models/Gone.gltf");
+		std::vector<std::string> Warnings;
+		WEntity* const Root =
+			FSceneSerializer::SpawnPrefab(*Prefab, *Scene.Get(), FTransform(), nullptr, Error, &Warnings);
+
+		REQUIRE(Root != nullptr);
+		const WStaticMeshComponent* const Mesh = Cast<WStaticMeshComponent>(Root->GetComponents()[0]);
+		REQUIRE(Mesh != nullptr);
+		REQUIRE(Mesh->Mesh != nullptr);
+		CHECK(Mesh->Mesh->GetAssetPath() == "Models/Gone.gltf#Meshes/0/Primitives/0");
+		CHECK(Warnings.empty());
+	}
+
+	TEST_CASE("A spawn does not warn again of what the prefab warned of in its text when it was given it")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		WPrefab* const Prefab = NewObject<WPrefab>();
+		std::string Error;
+		std::vector<std::string> GivenWarnings;
+		REQUIRE(Prefab->SetDocument(PrefabWithEntities(R"({"Id": 1, "Colour": "Red"})"), Error, &GivenWarnings));
+		CHECK(GivenWarnings.size() == 1);
+		const FScopedTestScene Scene;
+		const int32 ProblemsBefore = CountLoggedProblems(Capture);
+		std::vector<std::string> Warnings;
+
+		WEntity* const Root =
+			FSceneSerializer::SpawnPrefab(*Prefab, *Scene.Get(), FTransform(), nullptr, Error, &Warnings);
+
+		REQUIRE(Root != nullptr);
+		CHECK(Warnings.empty());
+		CHECK(CountLoggedProblems(Capture) == ProblemsBefore);
+	}
+
+	TEST_CASE("What a prefab warns of when it is given its document is logged after \"Reading prefab: \", and what a "
+			  "spawn warns of after \"Spawning prefab: \"")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		WPrefab* const Prefab = NewObject<WPrefab>();
+		std::string Error;
+		std::vector<std::string> GivenWarnings;
+		REQUIRE(Prefab->SetDocument(PrefabWithEntities(R"({"Id": 1, "Colour": "Red", "Components": [
+			{"Id": 2, "Class": "WTestComponent", "Properties": {"TargetEntity": 7}}]})"),
+			Error,
+			&GivenWarnings));
+		REQUIRE(GivenWarnings.size() == 1);
+		CHECK(GivenWarnings[0] == "entity 1 of the prefab has the unknown key \"Colour\", which was ignored");
+		REQUIRE_FALSE(Capture.GetMessages().empty());
+		CHECK(Capture.GetMessages().back().Text == "Reading prefab: " + GivenWarnings[0]);
+		const FScopedTestScene Scene;
+		std::vector<std::string> Warnings;
+
+		WEntity* const Root =
+			FSceneSerializer::SpawnPrefab(*Prefab, *Scene.Get(), FTransform(), nullptr, Error, &Warnings);
+
+		REQUIRE(Root != nullptr);
+		REQUIRE(Warnings.size() == 1);
+		CHECK(Warnings[0] ==
+			std::format("component {} (WTestComponent) of entity {}: property \"TargetEntity\": 7 is the identifier of "
+						"nothing in the prefab",
+				Root->GetComponents()[0]->GetId(),
+				Root->GetId()));
+		CHECK(Capture.GetMessages().back().Text == "Spawning prefab: " + Warnings[0]);
+		CHECK(Capture.GetMessages().back().Verbosity == ELogVerbosity::Warning);
+	}
+
+	TEST_CASE("A prefab holds the asset of every engine component that refers to one")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		const FScopedContentDirectory Content;
+		Content.WriteSquare("Models/Crate.gltf");
+		Content.WriteMaterial("Materials/Red.wwmaterial");
+		Content.WriteEnvironment("Sky.hdr");
+		Content.WriteSound("Sounds/Beep.wav", 1, 48000, {0, 1000, -1000, 0});
+		Content.WriteSquare("Models/Floor.gltf");
+		WPrefab* const Prefab = NewObject<WPrefab>();
+		std::string Error;
+
+		const bool bTaken = Prefab->SetDocument(PrefabWithEntities(R"({"Id": 1, "Components": [
+			{"Id": 2, "Class": "WStaticMeshComponent", "Properties": {
+				"Mesh": "Models/Crate.gltf#Meshes/0/Primitives/0", "Material": "Materials/Red.wwmaterial"}},
+			{"Id": 3, "Class": "WSkyLightComponent", "Properties": {"Environment": "Sky.hdr"}},
+			{"Id": 4, "Class": "WAudioSourceComponent", "Properties": {"Sound": "Sounds/Beep.wav"}},
+			{"Id": 5, "Class": "WMeshColliderComponent", "Properties": {
+				"Mesh": "Models/Floor.gltf#Meshes/0/Primitives/0"}}]})"),
+			Error);
+
+		INFO("Error: ", Error);
+		CHECK(bTaken);
+		CHECK(ListDependencyPaths(*Prefab) ==
+			std::vector<std::string>{"Models/Crate.gltf#Meshes/0/Primitives/0",
+				"Materials/Red.wwmaterial",
+				"Sky.hdr",
+				"Sounds/Beep.wav",
+				"Models/Floor.gltf#Meshes/0/Primitives/0"});
+		CHECK(CountLoggedProblems(Capture) == 0);
+	}
+
+	TEST_CASE("SpawnPrefab refuses, with a sentence and nothing logged or made, what it cannot spawn")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		const FScopedTestScene Source;
+		const WPrefab* const Prefab = MakePrefab(*Source->CreateEntity("Crate"));
+		const WPrefab* const Empty = NewObject<WPrefab>();
+		const FScopedTestScene Scene;
+		Scene->SetName("Level");
+		WEntity* const Destroyed = Scene->CreateEntity("Destroyed");
+		Destroyed->Destroy();
+		WEntity* const Elsewhere = Source->CreateEntity("Elsewhere");
+		WScene* const Gone = NewObject<WScene>();
+		Gone->SetName("Gone");
+		Gone->Destroy();
+		const std::string Before = FSceneSerializer::SaveToText(*Scene.Get());
+		// The scene of the parent that is of another scene is left as it was too.
+		const std::string SourceBefore = FSceneSerializer::SaveToText(*Source.Get());
+		const int32 ProblemsBefore = CountLoggedProblems(Capture);
+		FTransform Infinite;
+		Infinite.Location.x = std::numeric_limits<double>::infinity();
+		FTransform NotANumber;
+		NotANumber.Scale.y = std::numeric_limits<float>::quiet_NaN();
+		FTransform BadRotation;
+		BadRotation.Rotation.z = std::numeric_limits<float>::quiet_NaN();
+
+		struct FRefusal
+		{
+			const WPrefab* Spawned;
+			WScene* Into;
+			FTransform Transform;
+			WEntity* Parent;
+			std::string Error;
+		};
+		const std::vector<FRefusal> Refusals{
+			{Empty,
+				Scene.Get(),
+				FTransform(),
+				nullptr,
+				"the prefab has no document: one made with NewObject has none until SetDocument gives it one"},
+			{Prefab, Gone, FTransform(), nullptr, "scene 'Gone' has been destroyed"},
+			{Prefab, Scene.Get(), FTransform(), Destroyed, "the parent given for the prefab has been destroyed"},
+			{Prefab, Scene.Get(), FTransform(), Elsewhere, "the parent given for the prefab is not in scene 'Level'"},
+			{Prefab,
+				Scene.Get(),
+				Infinite,
+				nullptr,
+				"the transform to spawn the prefab with is not finite: location (inf, 0, 0), rotation (w 1, x 0, y 0, "
+				"z 0), scale (1, 1, 1)"},
+			{Prefab,
+				Scene.Get(),
+				NotANumber,
+				nullptr,
+				"the transform to spawn the prefab with is not finite: location (0, 0, 0), rotation (w 1, x 0, y 0, "
+				"z 0), scale (1, nan, 1)"},
+			{Prefab,
+				Scene.Get(),
+				BadRotation,
+				nullptr,
+				"the transform to spawn the prefab with is not finite: location (0, 0, 0), rotation (w 1, x 0, y 0, "
+				"z nan), scale (1, 1, 1)"},
+		};
+		for (const FRefusal& Refusal : Refusals)
+		{
+			CAPTURE(Refusal.Error);
+			std::string Error;
+			std::vector<std::string> Warnings;
+			CHECK(FSceneSerializer::SpawnPrefab(
+					  *Refusal.Spawned, *Refusal.Into, Refusal.Transform, Refusal.Parent, Error, &Warnings) == nullptr);
+			CHECK(Error == Refusal.Error);
+			CHECK(Warnings.empty());
+		}
+		CHECK(FSceneSerializer::SaveToText(*Scene.Get()) == Before);
+		CHECK(FSceneSerializer::SaveToText(*Source.Get()) == SourceBefore);
+		CHECK(CountLoggedProblems(Capture) == ProblemsBefore);
+	}
+
+	TEST_CASE("WScene::SpawnPrefab refuses with one warning each what the serializer refuses, no prefab and a "
+			  "destroyed prefab")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		const FScopedTestScene Source;
+		WPrefab* const Prefab = MakePrefab(*Source->CreateEntity("Crate"));
+		WPrefab* const Empty = NewObject<WPrefab>();
+		WPrefab* const DestroyedPrefab = MakePrefab(*Source->CreateEntity("Lid"));
+		DestroyedPrefab->Destroy();
+		const FScopedTestScene Scene;
+		Scene->SetName("Level");
+		WEntity* const Destroyed = Scene->CreateEntity("Destroyed");
+		Destroyed->Destroy();
+		WEntity* const Elsewhere = Source->CreateEntity("Elsewhere");
+		const std::string Before = FSceneSerializer::SaveToText(*Scene.Get());
+		FTransform Infinite;
+		Infinite.Location.y = -std::numeric_limits<double>::infinity();
+		FTransform NotANumber;
+		NotANumber.Scale.x = std::numeric_limits<float>::quiet_NaN();
+		FTransform BadRotation;
+		BadRotation.Rotation.w = std::numeric_limits<float>::quiet_NaN();
+
+		struct FRefusal
+		{
+			WPrefab* Spawned;
+			FTransform Transform;
+			WEntity* Parent;
+			std::string Warning;
+		};
+		const std::vector<FRefusal> Refusals{
+			{nullptr, FTransform(), nullptr, "SpawnPrefab: scene 'Level' was given no prefab to spawn"},
+			{DestroyedPrefab,
+				FTransform(),
+				nullptr,
+				"SpawnPrefab: the prefab given has been destroyed, and scene 'Level' spawns nothing"},
+			{Empty,
+				FTransform(),
+				nullptr,
+				"SpawnPrefab: the prefab has no document: one made with NewObject has none until SetDocument gives it "
+				"one"},
+			{Prefab, FTransform(), Destroyed, "SpawnPrefab: the parent given for the prefab has been destroyed"},
+			{Prefab, FTransform(), Elsewhere, "SpawnPrefab: the parent given for the prefab is not in scene 'Level'"},
+			{Prefab,
+				Infinite,
+				nullptr,
+				"SpawnPrefab: the transform to spawn the prefab with is not finite: location (0, -inf, 0), rotation "
+				"(w 1, x 0, y 0, z 0), scale (1, 1, 1)"},
+			{Prefab,
+				NotANumber,
+				nullptr,
+				"SpawnPrefab: the transform to spawn the prefab with is not finite: location (0, 0, 0), rotation (w 1, "
+				"x 0, y 0, z 0), scale (nan, 1, 1)"},
+			{Prefab,
+				BadRotation,
+				nullptr,
+				"SpawnPrefab: the transform to spawn the prefab with is not finite: location (0, 0, 0), rotation "
+				"(w nan, x 0, y 0, z 0), scale (1, 1, 1)"},
+		};
+		for (const FRefusal& Refusal : Refusals)
+		{
+			CAPTURE(Refusal.Warning);
+			const std::size_t MessagesBefore = Capture.GetMessages().size();
+			CHECK(Scene->SpawnPrefab(Refusal.Spawned, Refusal.Transform, Refusal.Parent) == nullptr);
+			REQUIRE(Capture.GetMessages().size() == MessagesBefore + 1);
+			const FLogMessage Message = Capture.GetMessages().back();
+			CHECK(Message.Category == "LogScene");
+			CHECK(Message.Verbosity == ELogVerbosity::Warning);
+			CHECK(Message.Text == Refusal.Warning);
+		}
+		CHECK(FSceneSerializer::SaveToText(*Scene.Get()) == Before);
+	}
+
+	TEST_CASE("A spawn of a destroyed scene is refused through WScene::SpawnPrefab with the serializer's sentence, and "
+			  "a rotation of length 2 is taken as it is")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		const FScopedTestScene Source;
+		WPrefab* const Prefab = MakePrefab(*Source->CreateEntity("Crate"));
+		WScene* const Gone = NewObject<WScene>();
+		Gone->SetName("Gone");
+		Gone->Destroy();
+
+		CHECK(Gone->SpawnPrefab(Prefab, FTransform(), nullptr) == nullptr);
+
+		REQUIRE(CountLoggedProblems(Capture) == 1);
+		CHECK(Capture.GetMessages().back().Text == "SpawnPrefab: scene 'Gone' has been destroyed");
+
+		const FTransform SavedRoot = ReadSavedRoot(*Prefab);
+		FTransform Long;
+		Long.Rotation = FQuat(2.0f, 0.0f, 0.0f, 0.0f);
+		std::string Error;
+		WEntity* const Serialized = FSceneSerializer::SpawnPrefab(*Prefab, *Source.Get(), Long, nullptr, Error);
+		WEntity* const Reflected = Source->SpawnPrefab(Prefab, Long, nullptr);
+
+		REQUIRE(Serialized != nullptr);
+		REQUIRE(Reflected != nullptr);
+		CHECK(Serialized->GetRelativeTransform() == FTransform::Combine(Long, SavedRoot));
+		CHECK(Reflected->GetRelativeTransform() == FTransform::Combine(Long, SavedRoot));
+		CHECK(CountLoggedProblems(Capture) == 1);
 	}
 }

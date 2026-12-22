@@ -14,6 +14,8 @@
 #include "Physics/RigidBodyComponent.h"
 #include "Rendering/CameraComponent.h"
 #include "Rendering/CameraView.h"
+#include "Scene/Prefab.h"
+#include "Scene/SceneSerializer.h"
 
 #include <glm/geometric.hpp>
 
@@ -289,6 +291,29 @@ void WScene::DestroyEntity(WEntity* Entity)
 		return;
 	}
 	Entity->Destroy();
+}
+
+WEntity* WScene::SpawnPrefab(WPrefab* Prefab, const FTransform& Transform, WEntity* Parent)
+{
+	if (Prefab == nullptr)
+	{
+		WW_LOG(LogScene, Warning, "SpawnPrefab: scene '{}' was given no prefab to spawn", Name);
+		return nullptr;
+	}
+	if (!IsValid(Prefab))
+	{
+		WW_LOG(
+			LogScene, Warning, "SpawnPrefab: the prefab given has been destroyed, and scene '{}' spawns nothing", Name);
+		return nullptr;
+	}
+
+	std::string Error;
+	WEntity* const Root = FSceneSerializer::SpawnPrefab(*Prefab, *this, Transform, Parent, Error);
+	if (Root == nullptr)
+	{
+		WW_LOG(LogScene, Warning, "SpawnPrefab: {}", Error);
+	}
+	return Root;
 }
 
 WEntity* WScene::FindEntityByName(const std::string& EntityName) const
