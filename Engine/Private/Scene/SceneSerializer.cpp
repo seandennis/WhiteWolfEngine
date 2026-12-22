@@ -34,6 +34,7 @@ namespace
 {
 	constexpr std::string_view SceneFormatName = "WhiteWolfScene";
 	constexpr std::string_view EntitiesFormatName = "WhiteWolfEntities";
+	constexpr std::string_view PrefabFormatName = "WhiteWolfPrefab";
 
 	/** The first format version of scene files that has a world origin. */
 	constexpr int64 WorldOriginVersion = 2;
@@ -41,10 +42,13 @@ namespace
 	/** The first format version of documents of entities that says which sector their places are measured from. */
 	constexpr int64 EntitiesWorldOriginVersion = 2;
 
+	/** The first format version of scene files in which prefabs were written: no prefab is of an older one. */
+	constexpr int64 FirstPrefabVersion = 2;
+
 	/** What a scene's objects are saved with, as the sentence about a property that is not saved says it. */
 	constexpr std::string_view SavedWith = "a scene";
 
-	/** The two documents that hold entities. */
+	/** The three documents that hold entities. */
 	enum class EDocumentKind
 	{
 		/** A whole scene, whose objects have the identifiers that the document gives them. */
@@ -52,7 +56,39 @@ namespace
 
 		/** Some entities for a scene that exists, whose copies there get identifiers of their own. */
 		Entities,
+
+		/**
+		 * The tree of a prefab, of one root and what is below it, numbered from 1 and with no place in a world, whose
+		 * copies in a scene get identifiers of their own (D-135).
+		 */
+		Prefab,
 	};
+
+	/** Puts every string that a JSON value holds, at any depth, into OutStrings, each once. */
+	void GatherStrings(const FJsonValue& Json, std::vector<std::string>& OutStrings)
+	{
+		if (Json.IsString())
+		{
+			if (std::ranges::find(OutStrings, Json.GetString()) == OutStrings.end())
+			{
+				OutStrings.push_back(Json.GetString());
+			}
+		}
+		else if (Json.IsArray())
+		{
+			for (const FJsonValue& Element : Json.GetElements())
+			{
+				GatherStrings(Element, OutStrings);
+			}
+		}
+		else if (Json.IsObject())
+		{
+			for (const FJsonValue::FMember& Member : Json.GetMembers())
+			{
+				GatherStrings(Member.second, OutStrings);
+			}
+		}
+	}
 
 	/** Whether the parent of an entity that is written is written into the same document. */
 	enum class EParentPlace
@@ -63,17 +99,80 @@ namespace
 }
 
 /**
- * Writes one scene, or some of its entities. It is also the context through which the scene's properties write their
- * object references.
+ * Writes one scene, some of its entities, or one entity with everything below it as a prefab. It is also the context
+ * through which the scene's properties write their object references.
  */
 class FSceneSerializer::FSaver final : private IPropertyJsonContext
 {
 public:
-	/** @param InKind The document to write: Scene for SaveScene, Entities for SaveEntities. */
-	FSaver(const WScene& InScene, EDocumentKind InKind)
+	/**
+	 * @param InKind The document to write: Scene for SaveScene, Entities for SaveEntities, Prefab for SavePrefab.
+	 * @param InWarnings If not null, receives the warnings that are logged, besides the log.
+	 */
+	FSaver(const WScene& InScene, EDocumentKind InKind, std::vector<std::string>* InWarnings = nullptr)
 		: Scene(InScene)
 		, Kind(InKind)
+		, Warnings(InWarnings)
 	{
+	}
+
+	bool SavePrefab(const WEntity& InRoot, FJsonValue& OutJson, std::string& OutError)
+	{
+		std::vector<const WEntity*> TreeEntities;
+		GatherTree(InRoot, TreeEntities);
+
+		// A component whose class is not available is written back exactly as it came, and an identifier in its data
+		// cannot be told from a number: it could be neither numbered again nor made null, and would name something
+		// else, or nothing, in every scene that the prefab is put into.
+		for (const WEntity* const Entity : TreeEntities)
+		{
+			for (const TObjectPtr<WComponent>& Component : Entity->GetComponents())
+			{
+				const WMissingComponent* const Missing = Cast<WMissingComponent>(Component.Get());
+				if (Missing == nullptr)
+				{
+					continue;
+				}
+				const std::string& MissingClass =
+					Missing->MissingClassName.empty() ? Missing->GetClass()->GetName() : Missing->MissingClassName;
+				OutError = std::format("entity {} '{}' has a component of the class {}, which is not available, and a "
+									   "prefab cannot hold it: its data may name objects by identifiers that the "
+									   "prefab does not keep",
+					Entity->GetId(),
+					Entity->GetName(),
+					MissingClass);
+				return false;
+			}
+		}
+
+		// Each entity and then each of its components, in the order they are written, so that the same tree is the
+		// same document from whatever scene it is written.
+		int64 NextNumber = 1;
+		for (const WEntity* const Entity : TreeEntities)
+		{
+			PrefabNumbers.emplace(Entity, NextNumber++);
+			for (const TObjectPtr<WComponent>& Component : Entity->GetComponents())
+			{
+				if (Component != nullptr)
+				{
+					PrefabNumbers.emplace(Component.Get(), NextNumber++);
+				}
+			}
+		}
+
+		PrefabRoot = &InRoot;
+		FJsonValue EntityList = FJsonValue::MakeArray();
+		for (const WEntity* const Entity : TreeEntities)
+		{
+			EntityList.AddElement(SaveEntity(*Entity, EParentPlace::InDocument));
+		}
+
+		FJsonValue Document = FJsonValue::MakeObject();
+		Document.SetMember("Format", PrefabFormatName);
+		Document.SetMember("Version", FormatVersion);
+		Document.SetMember("Entities", std::move(EntityList));
+		OutJson = std::move(Document);
+		return true;
 	}
 
 	FJsonValue SaveScene()
@@ -135,6 +234,40 @@ public:
 	}
 
 private:
+	/** Puts an entity and everything below it into OutEntities, in the order of the scene: parents before children. */
+	static void GatherTree(const WEntity& Entity, std::vector<const WEntity*>& OutEntities)
+	{
+		OutEntities.push_back(&Entity);
+		for (const TObjectPtr<WEntity>& Child : Entity.GetChildren())
+		{
+			if (Child != nullptr)
+			{
+				GatherTree(*Child, OutEntities);
+			}
+		}
+	}
+
+	/** Returns the identifier that the document gives an entity or component: its own, or its number in a prefab. */
+	int64 GetDocumentId(const WObject& Object, int64 OwnId) const
+	{
+		if (Kind != EDocumentKind::Prefab)
+		{
+			return OwnId;
+		}
+		const auto Found = PrefabNumbers.find(&Object);
+		WW_CHECKF(Found != PrefabNumbers.end(), "An object of a prefab's tree was not numbered");
+		return Found->second;
+	}
+
+	void AddWarning(std::string Message)
+	{
+		WW_LOG(LogScene, Warning, "{}", Message);
+		if (Warnings != nullptr)
+		{
+			Warnings->push_back(std::move(Message));
+		}
+	}
+
 	/** Writes every saved property of Object. OwnerDescription names the object in warnings. */
 	FJsonValue SaveProperties(const WObject& Object, std::string OwnerDescription)
 	{
@@ -152,12 +285,14 @@ private:
 	FJsonValue SaveEntity(const WEntity& Entity, EParentPlace ParentPlace)
 	{
 		FJsonValue Json = FJsonValue::MakeObject();
-		Json.SetMember("Id", Entity.GetId());
+		Json.SetMember("Id", GetDocumentId(Entity, Entity.GetId()));
 
-		const WEntity* const ParentEntity = Entity.GetParent();
+		// The root of a prefab has no parent to be relative to.
+		const bool bIsPrefabRoot = &Entity == PrefabRoot;
+		const WEntity* const ParentEntity = bIsPrefabRoot ? nullptr : Entity.GetParent();
 		if (ParentEntity != nullptr)
 		{
-			Json.SetMember("Parent", ParentEntity->GetId());
+			Json.SetMember("Parent", GetDocumentId(*ParentEntity, ParentEntity->GetId()));
 
 			// Where the document is read, there may be no such parent to be put under: the entity is then put where
 			// it was in the world, which its relative transform does not say.
@@ -167,8 +302,15 @@ private:
 			}
 		}
 
-		Json.SetMember(
-			"Properties", SaveProperties(Entity, std::format("entity {} '{}'", Entity.GetId(), Entity.GetName())));
+		FJsonValue Properties = SaveProperties(Entity, std::format("entity {} '{}'", Entity.GetId(), Entity.GetName()));
+		if (bIsPrefabRoot)
+		{
+			// A prefab has no place in a world: its root is where it is spawned, turned and sized as it was.
+			FTransform RootTransform = Entity.GetWorldTransform();
+			RootTransform.Location = FVector(0.0);
+			Properties.SetMember("RelativeTransform", TPropertyValueTraits<FTransform>::ToJson(RootTransform));
+		}
+		Json.SetMember("Properties", std::move(Properties));
 
 		FJsonValue ComponentList = FJsonValue::MakeArray();
 		for (const TObjectPtr<WComponent>& Component : Entity.GetComponents())
@@ -185,7 +327,7 @@ private:
 	FJsonValue SaveComponent(const WComponent& Component, const WEntity& Entity)
 	{
 		FJsonValue Json = FJsonValue::MakeObject();
-		Json.SetMember("Id", Component.GetId());
+		Json.SetMember("Id", GetDocumentId(Component, Component.GetId()));
 
 		// A component whose class was not available when the scene was loaded goes back exactly as it came.
 		const WMissingComponent* const Missing = Cast<WMissingComponent>(&Component);
@@ -223,15 +365,39 @@ private:
 	FJsonValue ExportObjectReference(const WObject& Object) override
 	{
 		const WEntity* const Entity = Cast<WEntity>(&Object);
-		if (Entity != nullptr && Entity->GetScene() == &Scene)
-		{
-			return FJsonValue(Entity->GetId());
-		}
-
 		const WComponent* const Component = Cast<WComponent>(&Object);
-		if (Component != nullptr && Component->GetScene() == &Scene)
+		if (Kind == EDocumentKind::Prefab)
 		{
-			return FJsonValue(Component->GetId());
+			// What the tree holds is named by its number. Nothing outside it is where the prefab is put.
+			const auto Numbered = PrefabNumbers.find(&Object);
+			if (Numbered != PrefabNumbers.end())
+			{
+				return FJsonValue(Numbered->second);
+			}
+			if (Entity != nullptr || Component != nullptr)
+			{
+				const std::string Target = Entity != nullptr
+					? std::format("entity {} '{}'", Entity->GetId(), Entity->GetName())
+					: std::format("component {} ({})", Component->GetId(), Component->GetClass()->GetName());
+				AddWarning(std::format("Writing a prefab of scene '{}': property {} of {} refers to {}, which is not "
+									   "part of the prefab; the reference is written as null",
+					Scene.GetName(),
+					CurrentProperty,
+					CurrentOwner,
+					Target));
+				return FJsonValue();
+			}
+		}
+		else
+		{
+			if (Entity != nullptr && Entity->GetScene() == &Scene)
+			{
+				return FJsonValue(Entity->GetId());
+			}
+			if (Component != nullptr && Component->GetScene() == &Scene)
+			{
+				return FJsonValue(Component->GetId());
+			}
 		}
 
 		// An asset that was loaded from the content directory is written as the path it can be loaded by again.
@@ -242,16 +408,16 @@ private:
 		}
 
 		const bool bIsScene = Kind == EDocumentKind::Scene;
-		WW_LOG(LogScene,
-			Warning,
-			"{} '{}': property {} of {} refers to a {} that is not part of the scene and has no asset path; the "
-			"reference is {} as null",
-			bIsScene ? "Saving scene" : "Writing entities of scene",
+		const bool bIsPrefab = Kind == EDocumentKind::Prefab;
+		AddWarning(std::format("{} '{}': property {} of {} refers to a {} that is not part of the {} and has no asset "
+							   "path; the reference is {} as null",
+			bIsScene ? "Saving scene" : (bIsPrefab ? "Writing a prefab of scene" : "Writing entities of scene"),
 			Scene.GetName(),
 			CurrentProperty,
 			CurrentOwner,
 			Object.GetClass()->GetName(),
-			bIsScene ? "saved" : "written");
+			bIsPrefab ? "prefab" : "scene",
+			bIsScene ? "saved" : "written"));
 		return FJsonValue();
 	}
 
@@ -263,26 +429,64 @@ private:
 
 	const WScene& Scene;
 	const EDocumentKind Kind;
+	std::vector<std::string>* const Warnings;
 
 	/** The object and property being written, for the warning about a reference that cannot be saved. */
 	std::string CurrentOwner;
 	std::string CurrentProperty;
+
+	/** The root of the prefab being written, which is written without its parent; null for the other documents. */
+	const WEntity* PrefabRoot = nullptr;
+
+	/** The number that each entity and component of a prefab's tree is written with. */
+	std::unordered_map<const WObject*, int64> PrefabNumbers;
 };
 
 /**
- * Reads one scene, or a document of entities into a scene that exists. The document is checked completely before
- * anything is created, so one with a structural error leaves nothing behind. It is also the context through which
- * properties resolve their object references.
+ * Reads one scene, a document of entities into a scene that exists, or the document of a prefab, which it checks for
+ * a WPrefab. The document is checked completely before anything is created, so one with a structural error leaves
+ * nothing behind. It is also the context through which properties resolve their object references.
  */
 class FSceneSerializer::FLoader final : private IPropertyJsonContext
 {
 public:
-	/** @param InKind The document that is read: Scene for LoadScene, Entities for LoadEntities. */
+	/**
+	 * @param InKind The document that is read: Scene for LoadScene, Entities for LoadEntities, Prefab for ReadPrefab.
+	 */
 	FLoader(const FJsonValue& InDocument, EDocumentKind InKind, std::vector<std::string>* InWarnings)
 		: Document(InDocument)
 		, Kind(InKind)
 		, Warnings(InWarnings)
 	{
+	}
+
+	/** Checks the document of a prefab, and gives the asset paths that its saved properties may name. */
+	bool ReadPrefab(std::vector<std::string>& OutAssetPaths, std::string& OutError)
+	{
+		if (!ReadDocument(OutError))
+		{
+			return false;
+		}
+
+		std::vector<std::string> AssetPaths;
+		for (const FEntityRecord& Record : Entities)
+		{
+			GatherAssetPaths(*WEntity::StaticClass(), Record.Properties, AssetPaths);
+			for (const FComponentRecord& ComponentRecord : Record.Components)
+			{
+				// A class that is not found has no properties to look at: its data is kept as it is, and what it
+				// names is not held.
+				const WClass* const Class = WClass::FindByName(ComponentRecord.ClassName);
+				const bool bIsComponentClass =
+					Class != nullptr && Class->IsChildOf(WComponent::StaticClass()) && !Class->IsAbstract();
+				if (bIsComponentClass)
+				{
+					GatherAssetPaths(*Class, ComponentRecord.Properties, AssetPaths);
+				}
+			}
+		}
+		OutAssetPaths = std::move(AssetPaths);
+		return true;
 	}
 
 	WScene* LoadScene(std::string& OutError)
@@ -399,7 +603,16 @@ private:
 
 	void AddWarning(std::string Message)
 	{
-		WW_LOG(LogScene, Warning, "Loading {}: {}", Kind == EDocumentKind::Scene ? "scene" : "entities", Message);
+		std::string_view Reading = "Loading scene";
+		if (Kind == EDocumentKind::Entities)
+		{
+			Reading = "Loading entities";
+		}
+		else if (Kind == EDocumentKind::Prefab)
+		{
+			Reading = "Reading prefab";
+		}
+		WW_LOG(LogScene, Warning, "{}: {}", Reading, Message);
 		if (Warnings != nullptr)
 		{
 			Warnings->push_back(std::move(Message));
@@ -413,7 +626,16 @@ private:
 	 */
 	std::string DescribeInDocument(std::string_view Description) const
 	{
-		return Kind == EDocumentKind::Scene ? std::string(Description) : std::format("{} of the document", Description);
+		switch (Kind)
+		{
+			case EDocumentKind::Scene:
+				return std::string(Description);
+			case EDocumentKind::Prefab:
+				return std::format("{} of the prefab", Description);
+			case EDocumentKind::Entities:
+			default:
+				return std::format("{} of the document", Description);
+		}
 	}
 
 	/** Warns about every member of Json whose key is not one of KnownKeys; such a key is usually a typing mistake. */
@@ -425,6 +647,29 @@ private:
 			if (std::ranges::find(KnownKeys, std::string_view(Member.first)) == KnownKeys.end())
 			{
 				AddWarning(std::format("{} has the unknown key \"{}\", which was ignored", Description, Member.first));
+			}
+		}
+	}
+
+	/**
+	 * Puts into OutAssetPaths every string in the value of each saved property of Class that can hold strong
+	 * references to objects, in a "Properties" object of the document, which may be null: what those hold is an asset
+	 * path, as a reference to an entity or component is a number.
+	 */
+	static void GatherAssetPaths(
+		const WClass& Class, const FJsonValue* Properties, std::vector<std::string>& OutAssetPaths)
+	{
+		if (Properties == nullptr)
+		{
+			return;
+		}
+		for (const FProperty* const Property : FObjectProperties::GetSaved(Class))
+		{
+			const FJsonValue* const Value =
+				Property->ContainsObjectReferences() ? Properties->FindMember(Property->GetName()) : nullptr;
+			if (Value != nullptr)
+			{
+				GatherStrings(*Value, OutAssetPaths);
 			}
 		}
 	}
@@ -499,14 +744,33 @@ private:
 	bool ReadDocument(std::string& OutError)
 	{
 		const bool bIsScene = Kind == EDocumentKind::Scene;
-		const std::string_view KindDescription = bIsScene ? "a scene" : "a document of entities";
+		const bool bIsPrefab = Kind == EDocumentKind::Prefab;
+		std::string_view KindDescription = "a document of entities";
+		std::string_view FormatName = EntitiesFormatName;
+		// The grammar of entities is one: a prefab is of the versions of scene files.
+		int32 NewestVersion = EntitiesFormatVersion;
+		std::string_view Written = "the entities were written";
+		if (bIsScene)
+		{
+			KindDescription = "a scene";
+			FormatName = SceneFormatName;
+			NewestVersion = FormatVersion;
+			Written = "the scene was saved";
+		}
+		else if (bIsPrefab)
+		{
+			KindDescription = "a prefab";
+			FormatName = PrefabFormatName;
+			NewestVersion = FormatVersion;
+			Written = "the prefab was written";
+		}
+
 		if (!Document.IsObject())
 		{
 			OutError = std::format("{} must be a JSON object, not {}", KindDescription, Document.GetTypeDescription());
 			return false;
 		}
 
-		const std::string_view FormatName = bIsScene ? SceneFormatName : EntitiesFormatName;
 		const FJsonValue* const FormatValue = Document.FindMember("Format");
 		if (FormatValue == nullptr || !FormatValue->IsString() || FormatValue->GetString() != FormatName)
 		{
@@ -520,14 +784,19 @@ private:
 			OutError = "\"Version\" must be a positive whole number";
 			return false;
 		}
-		const int32 NewestVersion = bIsScene ? FormatVersion : EntitiesFormatVersion;
 		const int64 Version = VersionValue->GetInteger();
 		if (Version > NewestVersion)
 		{
-			OutError = std::format("{} in format version {}, but this build reads only up to version {}",
-				bIsScene ? "the scene was saved" : "the entities were written",
+			OutError = std::format(
+				"{} in format version {}, but this build reads only up to version {}", Written, Version, NewestVersion);
+			return false;
+		}
+		if (bIsPrefab && Version < FirstPrefabVersion)
+		{
+			OutError = std::format("the prefab says that it is in format version {}, but prefabs were first written in "
+								   "version {}, and none is older",
 				Version,
-				NewestVersion);
+				FirstPrefabVersion);
 			return false;
 		}
 
@@ -553,6 +822,15 @@ private:
 
 			if (!ReadProperties(Document, "the scene", SceneProperties, OutError))
 			{
+				return false;
+			}
+		}
+		else if (bIsPrefab)
+		{
+			if (Document.FindMember("WorldOrigin") != nullptr)
+			{
+				OutError =
+					"a prefab has no \"WorldOrigin\": it has no place in a world, and is put where it is spawned";
 				return false;
 			}
 		}
@@ -584,6 +862,12 @@ private:
 			}
 		}
 
+		if (bIsPrefab && Entities.empty())
+		{
+			OutError = "the prefab has no entities: it needs one without a \"Parent\", its root";
+			return false;
+		}
+
 		std::unordered_set<int64> EntityIds;
 		for (const FEntityRecord& Record : Entities)
 		{
@@ -593,16 +877,23 @@ private:
 		{
 			Record.bIsParentInDocument = Record.bHasParent && EntityIds.contains(Record.ParentId);
 
-			// A scene is whole. A document of entities holds some of one, and the parent of an entity of it may be
-			// an entity that was not written with it.
-			if (bIsScene && Record.bHasParent && !Record.bIsParentInDocument)
+			// A scene and a prefab are whole. A document of entities holds some of a scene, and the parent of an
+			// entity of it may be an entity that was not written with it.
+			if (!Record.bIsParentInDocument && Record.bHasParent && Kind != EDocumentKind::Entities)
 			{
-				OutError = std::format(
-					"entity {} has the parent {}, which is not an entity of this scene", Record.Id, Record.ParentId);
+				OutError = std::format("entity {} has the parent {}, which is not an entity of this {}",
+					Record.Id,
+					Record.ParentId,
+					bIsScene ? "scene" : "prefab");
 				return false;
 			}
 		}
 
+		if (bIsPrefab)
+		{
+			WarnAboutUnknownKeys(Document, {"Format", "Version", "Entities"}, "the prefab");
+			return CheckAncestors(OutError) && CheckPrefabRoot(OutError);
+		}
 		if (bIsScene)
 		{
 			if (Version >= WorldOriginVersion)
@@ -665,6 +956,33 @@ private:
 		return true;
 	}
 
+	/**
+	 * Makes sure that a prefab has one root, which a spawn returns. After CheckAncestors: an entity of the prefab that
+	 * is not its own ancestor goes up to one without a parent, so there is at least one.
+	 */
+	bool CheckPrefabRoot(std::string& OutError) const
+	{
+		const FEntityRecord* Root = nullptr;
+		for (const FEntityRecord& Record : Entities)
+		{
+			if (Record.bHasParent)
+			{
+				continue;
+			}
+			if (Root != nullptr)
+			{
+				OutError =
+					std::format("the prefab has more than one entity without a \"Parent\", {} and {}: it has one "
+								"root, which everything else is below",
+						Root->Id,
+						Record.Id);
+				return false;
+			}
+			Root = &Record;
+		}
+		return true;
+	}
+
 	bool ReadEntity(const FJsonValue& Json, std::size_t Position, FEntityRecord& OutRecord, std::string& OutError)
 	{
 		if (!Json.IsObject())
@@ -723,6 +1041,19 @@ private:
 		if (Kind == EDocumentKind::Scene)
 		{
 			WarnAboutUnknownKeys(Json, {"Id", "Parent", "Properties", "Components"}, Description);
+			return true;
+		}
+		if (Kind == EDocumentKind::Prefab)
+		{
+			// Every entity of a prefab is placed by its parent, and the root where it is spawned.
+			if (Json.FindMember("WorldTransform") != nullptr)
+			{
+				OutError = std::format("{} has a \"WorldTransform\", which no entity of a prefab has: a prefab has no "
+									   "place in a world",
+					Description);
+				return false;
+			}
+			WarnAboutUnknownKeys(Json, {"Id", "Parent", "Properties", "Components"}, DescribeInDocument(Description));
 			return true;
 		}
 
@@ -1356,4 +1687,27 @@ bool FSceneSerializer::IsEntitiesDocument(const FJsonValue& Json)
 
 	const FJsonValue* const FormatValue = Json.FindMember("Format");
 	return FormatValue != nullptr && FormatValue->IsString() && FormatValue->GetString() == EntitiesFormatName;
+}
+
+bool FSceneSerializer::SavePrefabToJson(
+	const WEntity& Root, FJsonValue& OutJson, std::string& OutError, std::vector<std::string>* OutWarnings)
+{
+	const WScene* const Scene = IsValid(&Root) ? Root.GetScene() : nullptr;
+	if (Scene == nullptr)
+	{
+		OutError = "the entity to write as a prefab has been destroyed";
+		return false;
+	}
+
+	FSaver Saver(*Scene, EDocumentKind::Prefab, OutWarnings);
+	return Saver.SavePrefab(Root, OutJson, OutError);
+}
+
+bool FSceneSerializer::ReadPrefabDocument(const FJsonValue& Json,
+	std::vector<std::string>& OutAssetPaths,
+	std::string& OutError,
+	std::vector<std::string>* OutWarnings)
+{
+	FLoader Loader(Json, EDocumentKind::Prefab, OutWarnings);
+	return Loader.ReadPrefab(OutAssetPaths, OutError);
 }

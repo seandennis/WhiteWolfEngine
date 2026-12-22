@@ -85,6 +85,29 @@ class WScene;
  * their places of the world are moved by the shift between the two, so that they are where they were. A document
  * without it, as one of version 1 or one written by hand, is taken to be in the places of the scene that it is loaded
  * into, whatever sector that scene is measured from, and nothing of it is moved.
+ *
+ * An entity with everything below it is written as a prefab, a tree of entities that is put into scenes again as
+ * often as it is wanted (SavePrefabToJson, WPrefab, D-135):
+ *
+ *     {
+ *       "Format": "WhiteWolfPrefab",
+ *       "Version": 2,
+ *       "Entities": [
+ *         {
+ *           "Id": 1,
+ *           "Properties": { "Name": "Crate", "RelativeTransform": { "Location": [0.0, 0.0, 0.0], ... } },
+ *           "Components": [ { "Id": 2, "Class": "WHealthComponent", "Properties": { "Health": 100 } } ]
+ *         },
+ *         { "Id": 3, "Parent": 1, "Properties": { "Name": "Lid", ... }, "Components": [] }
+ *       ]
+ *     }
+ *
+ * Its entities are written as a scene file has them, with three differences: a prefab has no place in a world, so
+ * its root, the one entity without a "Parent", is written at location zero with the rotation and the scale that it
+ * has in the world, and nothing has a "WorldTransform" or the document a "WorldOrigin"; its identifiers are numbered
+ * from 1 in the order of the document, each entity and then each of its components, so that the same tree written
+ * from any scene is the same text; and a reference to an entity or component outside the tree is written as null.
+ * The version of a prefab is the version of scene files, from 2 on.
  */
 class FSceneSerializer
 {
@@ -224,8 +247,46 @@ public:
 	 */
 	ENGINE_API static bool IsEntitiesDocument(const FJsonValue& Json);
 
+	/**
+	 * Writes an entity with everything below it, in the order of its scene, as the document of a prefab: the root at
+	 * location zero with the rotation and the scale that it has in the world, the identifiers numbered from 1 in the
+	 * order of the document, and a reference to an asset as its asset path, as in a scene file. A reference to an
+	 * entity or component outside the tree, and one to an asset without a path, is written as null, with a warning.
+	 *
+	 * @param Root The entity that becomes the prefab's root.
+	 * @param OutJson Receives the document. It is not written where the tree is refused.
+	 * @param OutError Receives the reason where the tree cannot be written: Root has been destroyed, or the tree holds
+	 * a component whose class is not available (a WMissingComponent), whose data may name objects by identifiers that
+	 * the prefab does not keep.
+	 * @param OutWarnings If not null, receives one message for each reference that was written as null. The same
+	 * messages are written to the log.
+	 * @return True if the document was written.
+	 */
+	ENGINE_API static bool SavePrefabToJson(const WEntity& Root,
+		FJsonValue& OutJson,
+		std::string& OutError,
+		std::vector<std::string>* OutWarnings = nullptr);
+
 private:
+	friend class WPrefab;
+
 	class FDuplicator;
 	class FLoader;
 	class FSaver;
+
+	/**
+	 * Checks the document of a prefab as a whole, and gives the asset paths that its saved properties name: every
+	 * string inside the value of a property that can hold strong references to objects, of each entity and of each
+	 * component whose class is found. Creates no objects and loads nothing. For WPrefab.
+	 *
+	 * @param OutAssetPaths Receives the asset paths, each once, in the order of the document. Not written where the
+	 * document is refused.
+	 * @param OutWarnings If not null, receives one message for each problem of the document's text that does not
+	 * refuse it, as a key that it does not know. The same messages are written to the log.
+	 * @return True if the document can be a prefab's.
+	 */
+	static bool ReadPrefabDocument(const FJsonValue& Json,
+		std::vector<std::string>& OutAssetPaths,
+		std::string& OutError,
+		std::vector<std::string>* OutWarnings);
 };
