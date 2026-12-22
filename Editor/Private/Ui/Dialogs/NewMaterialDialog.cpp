@@ -1,12 +1,12 @@
 #include "Ui/Dialogs/NewMaterialDialog.h"
 
-#include "Assets/AssetManager.h"
 #include "Commands/CommandResult.h"
 #include "Core/FileHelper.h"
 #include "Editor.h"
 #include "Json/JsonValue.h"
 #include "Rendering/MaterialSerializer.h"
 #include "Ui/Dialogs/UiDialog.h"
+#include "Ui/Dialogs/UiSuggestedFile.h"
 #include "Ui/ImGuiLibrary.h"
 #include "Ui/UiCommands.h"
 #include "Ui/UiFrame.h"
@@ -14,11 +14,9 @@
 #include "Ui/UiKeyboardFocus.h"
 #include "Ui/UiRequests.h"
 
-#include <filesystem>
 #include <format>
 #include <string>
 #include <string_view>
-#include <system_error>
 
 namespace
 {
@@ -47,53 +45,13 @@ namespace
 		return Folder.empty() ? FileName : std::format("{}/{}", Folder, FileName);
 	}
 
-	/**
-	 * Returns the suggested folder as the content directory spells it: where the file system does not tell capitals
-	 * apart, a folder of the same name in other capitals is that folder, and a material is loaded only under the name
-	 * that its directory gives it. A folder of another name is never suggested, though it be a link to that one.
-	 */
-	std::string FindSuggestedFolder(const FEditor& Editor)
-	{
-		const std::filesystem::path Suggested = Editor.ResolveFilePath(FFileHelper::PathFromUtf8(SuggestedFolder));
-		std::string OtherSpelling;
-		std::error_code ErrorCode;
-		for (std::filesystem::directory_iterator Entry(Suggested.parent_path(), ErrorCode);
-			 !ErrorCode && Entry != std::filesystem::directory_iterator();
-			 Entry.increment(ErrorCode))
-		{
-			const std::string Name = FFileHelper::PathToUtf8(Entry->path().filename());
-			if (Name == SuggestedFolder)
-			{
-				return Name;
-			}
-			std::error_code EntryError;
-			const bool bIsOtherSpelling = OtherSpelling.empty() &&
-				FFileHelper::IsSameNameIgnoringCase(Name, SuggestedFolder) &&
-				std::filesystem::equivalent(Entry->path(), Suggested, EntryError);
-			if (bIsOtherSpelling)
-			{
-				OtherSpelling = Name;
-			}
-		}
-		return OtherSpelling.empty() ? std::string(SuggestedFolder) : OtherSpelling;
-	}
-
-	/**
-	 * Returns true if a material can be made under a name: no file has it, and no material that is loaded has it or
-	 * the same name in other capitals, as one that is in use although its file is gone.
-	 */
-	bool IsFree(const FEditor& Editor, const std::string& File)
-	{
-		std::error_code ErrorCode;
-		const bool bHasFile =
-			std::filesystem::exists(Editor.ResolveFilePath(FFileHelper::PathFromUtf8(File)), ErrorCode);
-		return !bHasFile && FAssetManager::FindLoadedIgnoringCase(File).empty();
-	}
 }
 
 void FNewMaterialDialog::Open(const FEditor& Editor)
 {
-	OpenInFolder(Editor, Editor.GetProject() == nullptr ? std::string(SuggestedFolder) : FindSuggestedFolder(Editor));
+	OpenInFolder(Editor,
+		Editor.GetProject() == nullptr ? std::string(SuggestedFolder)
+									   : FUiSuggestedFile::FindFolder(Editor, SuggestedFolder));
 }
 
 void FNewMaterialDialog::OpenInFolder(const FEditor& Editor, const std::string& Folder)
@@ -108,7 +66,7 @@ void FNewMaterialDialog::OpenInFolder(const FEditor& Editor, const std::string& 
 	{
 		return;
 	}
-	for (int32 Number = 2; !IsFree(Editor, PathText); ++Number)
+	for (int32 Number = 2; !FUiSuggestedFile::IsFree(Editor, PathText); ++Number)
 	{
 		PathText = MakeSuggestion(Folder, Number);
 	}

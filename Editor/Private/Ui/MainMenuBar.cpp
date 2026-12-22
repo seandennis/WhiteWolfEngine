@@ -427,6 +427,12 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 			{
 				NewMaterialDialog.OpenInFolder(Frame.Editor, *Frame.Requests.NewMaterialFolder);
 			}
+			// What the outliner asked to make a prefab of, but not while a game exists: a prefab is made of the scene
+			// being edited, which waits unchanged until the game stops, and the game may have begun in this frame.
+			if (Frame.Requests.EntityToMakePrefabOf.has_value() && !bIsPlaying)
+			{
+				CreatePrefabDialog.Open(Frame.Editor, *Frame.Requests.EntityToMakePrefabOf);
+			}
 		}
 
 		DrawFileMenu(Frame);
@@ -445,6 +451,7 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 	Frame.Requests.ImportFolder.reset();
 	Frame.Requests.NewFolderParent.reset();
 	Frame.Requests.NewMaterialFolder.reset();
+	Frame.Requests.EntityToMakePrefabOf.reset();
 
 	DrawAboutWindow(Frame);
 	OpenProjectDialog.Draw(Frame);
@@ -459,6 +466,7 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 	SaveSceneDialog.Draw(Frame);
 	OpenSceneDialog.Draw(Frame);
 	NewMaterialDialog.Draw(Frame);
+	CreatePrefabDialog.Draw(Frame);
 	NewFolderDialog.Draw(Frame);
 	ImportDialog.Draw(Frame);
 	PluginsDialog.Draw(Frame);

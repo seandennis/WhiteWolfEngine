@@ -191,6 +191,16 @@ FCommandResult FUiCommands::CreateMaterial(FEditor& Editor, const std::string& P
 	return Editor.ExecuteCommand("Asset.CreateMaterial", Arguments);
 }
 
+FCommandResult FUiCommands::CreatePrefab(
+	FEditor& Editor, int64 EntityId, const std::string& Path, EUiExistingFile ExistingFile)
+{
+	FJsonValue Arguments = FJsonValue::MakeObject();
+	Arguments.SetMember("Entity", EntityId);
+	Arguments.SetMember("Path", Path);
+	Arguments.SetMember("Overwrite", ExistingFile == EUiExistingFile::Replace);
+	return Editor.ExecuteCommand("Asset.CreatePrefab", Arguments);
+}
+
 FCommandResult FUiCommands::ImportFile(FEditor& Editor, const std::string& Source, const std::string& Folder)
 {
 	FJsonValue Arguments = FJsonValue::MakeObject();

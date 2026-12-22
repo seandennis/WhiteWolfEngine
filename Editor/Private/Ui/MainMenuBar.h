@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Ui/Dialogs/CreatePrefabDialog.h"
 #include "Ui/Dialogs/ImportDialog.h"
 #include "Ui/Dialogs/NewFolderDialog.h"
 #include "Ui/Dialogs/NewMaterialDialog.h"
@@ -76,6 +77,7 @@ private:
 	FSaveSceneDialog SaveSceneDialog;
 	FOpenSceneDialog OpenSceneDialog;
 	FNewMaterialDialog NewMaterialDialog;
+	FCreatePrefabDialog CreatePrefabDialog;
 	FNewFolderDialog NewFolderDialog;
 	FImportDialog ImportDialog;
 	FNotSavedDialog NotSavedDialog;

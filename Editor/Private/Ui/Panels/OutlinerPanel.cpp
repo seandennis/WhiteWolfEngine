@@ -44,10 +44,15 @@ namespace
 		return {DraggedEntityId};
 	}
 
-	/** Lays out an entry of a menu of the outliner, and gives it the name "Outliner/Menu/<Label>". */
-	bool MenuEntry(FUiFrame& Frame, const char* Label, const char* Shortcut = nullptr)
+	/**
+	 * Lays out an entry of a menu of the outliner, and gives it the name "Outliner/Menu/<Label>".
+	 *
+	 * @param bIsEnabled False for an entry that is laid out as one that cannot be chosen, which it then is not.
+	 * @return True if the entry was chosen.
+	 */
+	bool MenuEntry(FUiFrame& Frame, const char* Label, const char* Shortcut = nullptr, bool bIsEnabled = true)
 	{
-		const bool bWasChosen = ImGui::MenuItem(Label, Shortcut);
+		const bool bWasChosen = ImGui::MenuItem(Label, Shortcut, false, bIsEnabled);
 		Frame.Items.NameLastItem(std::format("Outliner/Menu/{}", Label));
 		return bWasChosen;
 	}
@@ -379,6 +384,14 @@ void FOutlinerPanel::DrawRowMenu(FUiFrame& Frame, const WEntity& Entity)
 		if (MenuEntry(Frame, "Delete", "Del"))
 		{
 			Pending.bDeleteSelection = true;
+		}
+		// A prefab is a file of the project, made of the scene being edited, which waits unchanged while a game plays.
+		// It is of the row's entity, which is not the one selected last where the row is one of several selected.
+		ImGui::Separator();
+		const bool bCanMakePrefab = Frame.Editor.GetProject() != nullptr && !Frame.Editor.IsPlaying();
+		if (MenuEntry(Frame, "Create Prefab...", nullptr, bCanMakePrefab))
+		{
+			Frame.Requests.EntityToMakePrefabOf = EntityId;
 		}
 		ImGui::EndPopup();
 	}

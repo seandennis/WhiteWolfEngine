@@ -85,6 +85,14 @@ struct FUiRequests
 	std::optional<std::string> NewMaterialFolder;
 
 	/**
+	 * The entity that the user asked to make a prefab of, as Create Prefab... in the menu of its row in the outliner
+	 * asks. The menu bar opens the window for it at the start of the next frame, unless a game exists then: a prefab is
+	 * made of the scene being edited, which waits unchanged while a game plays, and a request of the frame before a
+	 * game began is dropped.
+	 */
+	std::optional<int64> EntityToMakePrefabOf;
+
+	/**
 	 * What one of those windows made in the project's content, a file or a folder, relative to the content directory.
 	 * One view of the content, laid out after the windows, goes to it and selects it in the same frame: the Content
 	 * Drawer while it is open, and otherwise the Content Browser panel, also while it is not shown, which then shows it

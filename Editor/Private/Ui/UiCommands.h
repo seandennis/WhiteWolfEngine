@@ -4,6 +4,7 @@
 
 #include "Commands/CommandResult.h"
 #include "Math/Vector.h"
+#include "Ui/UiExistingFile.h"
 
 #include <optional>
 #include <string>
@@ -57,6 +58,17 @@ public:
 	 * result says why if it was not made, which the user has to be told and not only the log.
 	 */
 	static FCommandResult CreateMaterial(FEditor& Editor, const std::string& Path);
+
+	/**
+	 * Asset.CreatePrefab: makes a prefab file in the project's content of an entity with everything below it. The
+	 * result names the file, or says why it was not made, which the user has to be told and not only the log.
+	 *
+	 * @param EntityId The entity that becomes the prefab's root.
+	 * @param Path The file, relative to the content directory.
+	 * @param ExistingFile Whether a file that is there is written over (the command's Overwrite).
+	 */
+	static FCommandResult CreatePrefab(
+		FEditor& Editor, int64 EntityId, const std::string& Path, EUiExistingFile ExistingFile);
 
 	/**
 	 * Asset.Import: copies a file into a folder of the project's content, with the files that a .gltf model keeps its

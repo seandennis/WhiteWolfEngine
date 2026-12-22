@@ -1,3 +1,4 @@
+#include "Assets/AssetManager.h"
 #include "Assets/TestAssets.h"
 #include "Core/FileHelper.h"
 #include "Editor.h"
@@ -11,6 +12,7 @@
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
 #include "Ui/Panels/TestContentBrowser.h"
+#include "Ui/Panels/TestViewport.h"
 #include "Ui/TestEditorUi.h"
 #include "Ui/UiRectangle.h"
 #include "Viewport/GizmoMode.h"
@@ -192,6 +194,21 @@ namespace
 			[](FContentBrowserTest& Test)
 			{
 				Test.Type("Brick");
+			}},
+		{"Create Prefab",
+			"CreatePrefab/Path",
+			[](FContentBrowserTest& Test)
+			{
+				// The entity shows a cube, a way from where the viewport looks, so that the picture of its prefab is
+		        // drawn without a word once the Content Browser selects its file.
+				const int64 Crate = AddShape(Test, "Crate", FAssetManager::CubeShape, FVector(0.0, -50.0, 0.0));
+				Test.DrawFrames(3);
+				Test.Click(Row(Crate), EMouseButton::Right);
+				Test.Click("Outliner/Menu/Create Prefab...");
+			},
+			[](FContentBrowserTest& Test)
+			{
+				Test.Type("Barrel");
 			}},
 		{"New Folder",
 			"NewFolder/Path",
