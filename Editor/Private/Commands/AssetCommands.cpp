@@ -20,6 +20,7 @@
 #include "Core/FileHelper.h"
 #include "Editor.h"
 #include "Json/JsonValue.h"
+#include "Json/JsonWriter.h"
 #include "Math/Box.h"
 #include "Math/Transform.h"
 #include "Math/Vector.h"
@@ -123,14 +124,14 @@ namespace
 	}
 
 	/**
-	 * Returns why the file of a material cannot be put at a path, if a material of that path is still in use although
-	 * its file is gone: loading the path gives that material, not the new file. A path that differs from that one
-	 * only in the case of its letters is refused too, being the same file where the file system does not tell
+	 * Returns why the file of a material or a prefab cannot be put at a path, if an asset of that path is still in use
+	 * although its file is gone: loading the path gives that asset, not the new file. A path that differs from that
+	 * one only in the case of its letters is refused too, being the same file where the file system does not tell
 	 * capitals apart.
 	 *
-	 * @return The reason, or nothing if no such material is in use.
+	 * @return The reason, or nothing if no such asset is in use.
 	 */
-	std::optional<std::string> FindMaterialInUseWithoutFile(const std::string& File)
+	std::optional<std::string> FindAssetInUseWithoutFile(const std::string& File)
 	{
 		// The path itself first, and the other spellings in the order of their paths.
 		std::vector<WAsset*> InUse = FAssetManager::FindLoadedIgnoringCase(File);
@@ -352,7 +353,7 @@ namespace
 		// nothing uses any more is let go of at the next collection, which is brought forward, as below.
 		if (FMaterialSerializer::IsMaterialFile(Source))
 		{
-			if (const std::optional<std::string> InUse = FindMaterialInUseWithoutFile(Destination->File))
+			if (const std::optional<std::string> InUse = FindAssetInUseWithoutFile(Destination->File))
 			{
 				FGarbageCollector::RequestCollection();
 				return FCommandResult::Failure(std::format("The file was not imported: {}.", *InUse));
@@ -530,7 +531,7 @@ namespace
 		{
 			return Refuse(std::format("the project already has a file \"{}\"", Path->File));
 		}
-		if (const std::optional<std::string> InUse = FindMaterialInUseWithoutFile(Path->File))
+		if (const std::optional<std::string> InUse = FindAssetInUseWithoutFile(Path->File))
 		{
 			// What nothing uses any more is let go of at the next collection, which is brought forward, so that the
 			// path is free soon after.
@@ -559,6 +560,104 @@ namespace
 			return Refuse(Error);
 		}
 		Editor.NoteContentChange();
+		return FCommandResult::Success(std::move(Value));
+	}
+
+	FCommandResult CreatePrefab(FEditor& Editor, const FCommandArguments& Arguments)
+	{
+		if (Editor.GetProject() == nullptr)
+		{
+			return FCommandResult::Failure(std::string(NoProjectError));
+		}
+		std::string Error;
+		const WEntity* const Root = FCommandTargets::FindEntity(Editor, Arguments.GetInteger("Entity"), Error);
+		if (Root == nullptr)
+		{
+			return FCommandResult::Failure(std::move(Error));
+		}
+
+		// Everything is checked before anything is written, and a file of the project is replaced only where Overwrite
+		// says so.
+		const auto Refuse = [](std::string_view Reason)
+		{
+			return FCommandResult::Failure(std::format("The prefab was not created: {}.", Reason));
+		};
+		const std::string& Text = Arguments.GetString("Path");
+		const std::optional<FAssetPath> Path = FAssetPath::Parse(Text, Error);
+		if (!Path.has_value())
+		{
+			return Refuse(Error);
+		}
+		if (!Path->Key.empty())
+		{
+			return Refuse(std::format("\"{}\" names an asset inside a file, and a prefab is a file of its own", Text));
+		}
+		if (!FSceneSerializer::IsPrefabFile(FFileHelper::PathFromUtf8(Path->File)))
+		{
+			return Refuse(std::format("the name of a prefab file ends in \"{}\", as in \"Prefabs/Crate{}\", "
+									  "and \"{}\" does not",
+				FSceneSerializer::PrefabFileExtension,
+				FSceneSerializer::PrefabFileExtension,
+				Text));
+		}
+		// Nothing is made under a name that Windows takes for a device, of which it would say that it is there (D-098).
+		const std::filesystem::path FilePath = FAssetManager::GetPathOfAssetFile(Path->File);
+		if (!FFileHelper::IsFreeOfDeviceNames(FilePath, Error))
+		{
+			return Refuse(Error);
+		}
+		// A folder that the project spells otherwise is the same folder where capitals are not told apart, and a
+		// prefab file is loaded only under the name that its directory gives it: the path would not load.
+		if (!FAssetManager::HasFileSystemSpelling(Path->File, Error))
+		{
+			return Refuse(Error);
+		}
+		const bool bOverwrite = Arguments.Has("Overwrite") && Arguments.GetBoolean("Overwrite");
+		std::error_code ErrorCode;
+		if (!bOverwrite && std::filesystem::exists(FilePath, ErrorCode))
+		{
+			return Refuse(
+				std::format("the project already has a file \"{}\", and Overwrite was not given", Path->File));
+		}
+		// A prefab that is still in use although its file is gone would be what loading the path gives, and the new
+		// file would not be read, whether or not it is written over a file.
+		if (const std::optional<std::string> InUse = FindAssetInUseWithoutFile(Path->File))
+		{
+			// What nothing uses any more is let go of at the next collection, which is brought forward, so that the
+			// path is free soon after.
+			FGarbageCollector::RequestCollection();
+			return Refuse(*InUse);
+		}
+		FJsonValue Document;
+		std::vector<std::string> Warnings;
+		if (!FSceneSerializer::SavePrefabToJson(*Root, Document, Error, &Warnings))
+		{
+			return Refuse(Error);
+		}
+
+		// Written as a scene file is. The save makes the folders that are not there and takes them away again if it
+		// fails, and a file that was there is replaced in one step or left as it was.
+		if (!FFileHelper::SaveStringToFile(FJsonWriter::Write(Document, EJsonFormat::Pretty) + "\n", FilePath, Error))
+		{
+			return Refuse(Error);
+		}
+
+		// A prefab that is loaded from the file is the file as it is now: what spawns it next spawns the new tree, with
+		// the assets that the new tree names.
+		if (WAssetPackage* const Package = FAssetManager::FindLoadedPackage(Path->File))
+		{
+			WPrefab* const LoadedPrefab = Cast<WPrefab>(Package->FindAsset(""));
+			WW_CHECKF(LoadedPrefab != nullptr, "A prefab file held another asset: '{}'", Path->File);
+			std::string DocumentError;
+			const bool bIsTaken = LoadedPrefab->SetDocument(Document, DocumentError);
+			WW_CHECKF(bIsTaken, "A prefab refused what the prefab writer wrote: '{}': {}", Path->File, DocumentError);
+			FAssetManager::NoteFileWritten(*Package);
+		}
+
+		Editor.NoteContentChange();
+		FJsonValue Value = FJsonValue::MakeObject();
+		Value.SetMember("File", Path->File);
+		Value.SetMember("Warnings", MakeStringList(Warnings));
 		return FCommandResult::Success(std::move(Value));
 	}
 
@@ -1122,6 +1221,31 @@ void FAssetCommands::Register(FCommandRegistry& Registry)
 				"for example \"Materials/Brick.wwmaterial\". Folders that are not there are made.")},
 			ECommandEffect::LeavesScene},
 		CreateMaterial);
+
+	Registry.Register(
+		{"Asset.CreatePrefab",
+			"Makes a prefab in the project: a file of its own in the content directory that holds an entity with "
+			"everything below it, which Asset.Place puts into a scene as often as it is wanted. The entity is the "
+			"prefab's root, kept with the rotation and the scale that it has in the world and at no place. A reference "
+			"to an entity or component outside the tree is kept as null, with a warning. A tree with a component whose "
+			"class is missing is refused. Returns the file's name, which is the prefab's asset path, and the warnings "
+			"(\"Warnings\"). Replaces a file of the project only with Overwrite, which gives a prefab that is loaded "
+			"from the file what the file now holds; neither the making nor the writing over is undone by Edit.Undo, "
+			"and what was placed from a prefab before stays as it is.",
+			{FCommandParameter::Required("Entity",
+				 ECommandArgumentType::Integer,
+				 "The identifier of the entity that becomes the prefab's root."),
+				FCommandParameter::Required("Path",
+					ECommandArgumentType::String,
+					"Where in the content directory the prefab's file is to be: a name that ends in \".wwprefab\", for "
+					"example \"Prefabs/Crate.wwprefab\", spelt as the project spells the folders that are there. "
+					"Folders that are not there are made."),
+				FCommandParameter::Optional("Overwrite",
+					ECommandArgumentType::Boolean,
+					"True to write over a file that is there. False if left out: a file that is there is refused.")},
+			ECommandEffect::LeavesScene,
+			ECommandWhilePlaying::Refused},
+		CreatePrefab);
 
 	Registry.Register(
 		{"Asset.CreateFolder",

@@ -52,6 +52,8 @@ TEST_SUITE("FEditor")
 		CHECK(HasChanged());
 		REQUIRE(Test.Execute("Asset.CreateMaterial", R"({"Path": "Red.wwmaterial"})").HasSucceeded());
 		CHECK(HasChanged());
+		REQUIRE(Test.Execute("Asset.CreatePrefab", R"({"Entity": 1, "Path": "Player.wwprefab"})").HasSucceeded());
+		CHECK(HasChanged());
 		// A change of a material is kept in memory until it is saved.
 		REQUIRE(
 			Test.Execute("Asset.SetProperty", R"({"Asset": "Red.wwmaterial", "Property": "Roughness", "Value": 0.25})")
@@ -149,6 +151,7 @@ TEST_SUITE("FEditor")
 			"Asset.Capture",
 			"Asset.CreateFolder",
 			"Asset.CreateMaterial",
+			"Asset.CreatePrefab",
 			"Asset.Describe",
 			"Asset.GetProperties",
 			"Asset.Import",
@@ -231,6 +234,7 @@ TEST_SUITE("FEditor")
 			"Asset.Capture",
 			"Asset.CreateFolder",
 			"Asset.CreateMaterial",
+			"Asset.CreatePrefab",
 			"Asset.Describe",
 			"Asset.GetProperties",
 			"Asset.Import",
@@ -309,6 +313,7 @@ TEST_SUITE("FEditor")
 		}
 
 		const std::vector<std::string> ExpectedNames = {
+			"Asset.CreatePrefab",
 			"Asset.SetProperty",
 			"Edit.Redo",
 			"Edit.Undo",

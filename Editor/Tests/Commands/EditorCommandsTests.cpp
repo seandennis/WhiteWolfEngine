@@ -108,6 +108,7 @@ TEST_SUITE("Editor commands")
 		}
 
 		const std::vector<std::string> ExpectedRefused = {
+			"Asset.CreatePrefab",
 			"Asset.SetProperty",
 			"Edit.Redo",
 			"Edit.Undo",

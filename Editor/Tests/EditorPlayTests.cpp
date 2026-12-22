@@ -106,9 +106,10 @@ namespace
 	/** What the editor says when it refuses a command during a game. */
 	std::string RefusedDuringGame(std::string_view CommandName)
 	{
-		return std::format("{} cannot be given while a game plays, because it would act on what waits unchanged until "
-						   "the game stops: the scene being edited, its file, its history, the project or a material. "
-						   "Play.Stop stops the game.",
+		return std::format(
+			"{} cannot be given while a game plays, because it would act on what waits unchanged until "
+			"the game stops: the scene being edited, its file, its history, the project, a material or a prefab. "
+			"Play.Stop stops the game.",
 			CommandName);
 	}
 

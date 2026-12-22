@@ -675,12 +675,12 @@ TEST_SUITE("Plugin commands")
 		}
 		CHECK(Enabled.GetError() ==
 			"Plugin.Enable cannot be given while a game plays, because it would act on what waits unchanged until the "
-			"game stops: the scene being edited, its file, its history, the project or a material. Play.Stop stops the "
-			"game.");
+			"game stops: the scene being edited, its file, its history, the project, a material or a prefab. Play.Stop "
+			"stops the game.");
 		CHECK(Disabled.GetError() ==
 			"Plugin.Disable cannot be given while a game plays, because it would act on what waits unchanged until the "
-			"game stops: the scene being edited, its file, its history, the project or a material. Play.Stop stops the "
-			"game.");
+			"game stops: the scene being edited, its file, its history, the project, a material or a prefab. Play.Stop "
+			"stops the game.");
 		CHECK(Listed.HasSucceeded());
 		CHECK(ReadFile(Test.Editor.GetProject()->GetFile()) == Text);
 		CHECK(FPluginManager::GetActive() == std::vector<std::string>{"TestPluginBase"});

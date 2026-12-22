@@ -234,6 +234,7 @@ TEST_SUITE("FAgentServer")
 		}
 
 		const std::vector<std::string> ExpectedRefused = {
+			"Asset.CreatePrefab",
 			"Asset.SetProperty",
 			"Edit.Redo",
 			"Edit.Undo",
@@ -259,8 +260,8 @@ TEST_SUITE("FAgentServer")
 		CHECK(*Result.FindMember("isError") == FJsonValue(true));
 		CHECK(WriteTestJson(*Result.FindMember("content")) ==
 			R"([{"type":"text","text":"Edit.Undo cannot be given while a game plays, because it would act on what )"
-			R"(waits unchanged until the game stops: the scene being edited, its file, its history, the project or a )"
-			R"(material. Play.Stop stops the game."}])");
+			R"(waits unchanged until the game stops: the scene being edited, its file, its history, the project, a )"
+			R"(material or a prefab. Play.Stop stops the game."}])");
 		CHECK(Test.Editor.IsPlaying());
 	}
 
