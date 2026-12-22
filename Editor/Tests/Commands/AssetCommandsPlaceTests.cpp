@@ -4,7 +4,6 @@
 #include "Editor.h"
 #include "History/UndoHistory.h"
 #include "Json/JsonValue.h"
-#include "Logging/LogMessage.h"
 #include "Math/Quat.h"
 #include "Math/Transform.h"
 #include "Math/Vector.h"
@@ -20,13 +19,11 @@
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
 #include "TestEditorObjects.h"
-#include "TestSupport/ScopedLogCapture.h"
 
 #include <doctest/doctest.h>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/trigonometric.hpp>
 
-#include <algorithm>
 #include <filesystem>
 #include <format>
 #include <optional>
@@ -422,25 +419,151 @@ TEST_SUITE("Asset commands for placing")
 		CHECK(Test.Editor.GetScene().GetAllEntities().empty());
 	}
 
-	TEST_CASE("Asset.Place refuses a prefab by the name of its file, without loading it, and places nothing")
+	TEST_CASE("Asset.Place puts a copy of a prefab into the scene, its root as the prefab saved it, resting on a floor")
 	{
 		FAssetCommandTest Test;
-		const FScopedLogCapture Capture;
-		WriteTestGltfFile(Test.GetContentDirectory() / "Prefabs" / "Crate.wwprefab",
-			R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [{"Id": 1, "Components": []}]})");
-		const std::string SceneBefore = FSceneSerializer::SaveToText(Test.Editor.GetScene());
+		REQUIRE(Test.Import(Test.WriteText("Crate.wwprefab", CratePrefabText), "Prefabs").HasSucceeded());
+
+		const FCommandResult Result = Test.Execute(
+			"Asset.Place", R"({"Asset": "Prefabs/Crate.wwprefab", "Location": [3, 0, 4], "Normal": [0, 1, 0]})");
+
+		INFO("Error: ", Result.GetError());
+		REQUIRE(Result.HasSucceeded());
+		CHECK(WriteTestJson(Result.GetValue()) == R"({"Id":1,"Warnings":[]})");
+		const WEntity* const Root = Test.Editor.GetScene().FindEntityById(1);
+		REQUIRE(Root != nullptr);
+		// The root keeps its own name, not the file's, and its rotation and scale.
+		CHECK(Root->GetName() == "Crate Root");
+		CHECK(Root->GetParent() == nullptr);
+		const FTransform& Transform = Root->GetRelativeTransform();
+		CHECK(Transform.Rotation == FQuat(0.0f, 0.0f, 1.0f, 0.0f));
+		CHECK(Transform.Scale == FVector3f(2.0f));
+		// The lid's box, two metres along each side with its middle at (0, 0.5, -1) from the root, stands on the floor
+		// with its middle over Location.
+		CheckNear(Transform.Location, FVector(3.0, 0.5, 5.0));
+		REQUIRE(Root->GetChildren().size() == 1);
+		const WEntity& Lid = *Root->GetChildren()[0];
+		CHECK(Lid.GetName() == "Lid");
+		const WStaticMeshComponent& Component = GetMeshComponent(Lid);
+		REQUIRE(Component.Mesh != nullptr);
+		CHECK(Component.Mesh->GetAssetPath() == "Engine/Shapes#Cube");
+		CheckNear(Component.GetWorldBounds().Min, FVector(2.0, 0.0, 3.0));
+	}
+
+	TEST_CASE("Asset.Place puts a prefab at Location without Normal, below a parent, as one step that undo takes back")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteText("Crate.wwprefab", CratePrefabText), "Prefabs").HasSucceeded());
+		REQUIRE(Test.Execute("Entity.Create", R"({"Name": "Room"})").HasSucceeded());
+		REQUIRE(
+			Test.Execute("Object.SetProperty",
+					R"({"Object": 1, "Property": "RelativeTransform", "Value": {"Location": [10, 0, 0], "Rotation": [1, 0, 0, 0], "Scale": [1, 1, 1]}})")
+				.HasSucceeded());
+
+		const WEntity& Root = Place(Test, R"({"Asset": "Prefabs/Crate.wwprefab", "Parent": 1, "Location": [1, 2, 3]})");
+
+		REQUIRE(Root.GetParent() != nullptr);
+		CHECK(Root.GetParent()->GetId() == 1);
+		CHECK(Root.GetName() == "Crate Root");
+		CheckNear(Root.GetRelativeTransform().Location, FVector(1.0, 2.0, 3.0));
+		CheckNear(Root.GetWorldLocation(), FVector(11.0, 2.0, 3.0));
+		CHECK(Root.GetRelativeTransform().Scale == FVector3f(2.0f));
+
+		const std::optional<std::string> Undone = Test.Editor.Undo();
+		REQUIRE(Undone.has_value());
+		CHECK(*Undone == "Asset.Place");
+		CHECK(Test.Editor.GetScene().GetAllEntities().size() == 1);
+		CHECK(Test.Editor.GetScene().GetComponents<WStaticMeshComponent>().empty());
+	}
+
+	TEST_CASE("Asset.Place returns what the copy of a prefab warned of, and keeps a component whose class is not found")
+	{
+		FAssetCommandTest Test;
+		const std::string_view Text = R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [
+			{"Id": 1, "Properties": {"Name": "Odd"}, "Components": [
+				{"Id": 2, "Class": "WNoSuchComponent", "Properties": {"Speed": 2.5}}]}]})";
+		REQUIRE(Test.Import(Test.WriteText("Odd.wwprefab", Text)).HasSucceeded());
+
+		const FCommandResult Result = Test.Execute("Asset.Place", R"({"Asset": "Odd.wwprefab"})");
+
+		INFO("Error: ", Result.GetError());
+		REQUIRE(Result.HasSucceeded());
+		CHECK(WriteTestJson(Result.GetValue()) ==
+			R"({"Id":1,"Warnings":["component 2 of entity 1: the class WNoSuchComponent is not available in this )"
+			R"(build; its data is kept and will be saved again unchanged"]})");
+		const WEntity* const Root = Test.Editor.GetScene().FindEntityById(1);
+		REQUIRE(Root != nullptr);
+		CHECK(Root->GetName() == "Odd");
+		CHECK(Root->GetComponents().size() == 1);
+	}
+
+	TEST_CASE("During a game, Asset.Place puts a copy of a prefab into the game's copy, and is no step")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteText("Crate.wwprefab", CratePrefabText), "Prefabs").HasSucceeded());
+		REQUIRE(Test.Execute("Entity.Create", R"({"Name": "Room"})").HasSucceeded());
+		const std::string EditedBefore = FSceneSerializer::SaveToText(Test.Editor.GetScene());
+		const std::vector<std::string> StepsBefore = Test.Editor.GetHistory().GetUndoStepNames();
+		Test.Editor.StartPlay();
+		REQUIRE(Test.Editor.IsPlaying());
+
+		const WEntity& Root = Place(Test, R"({"Asset": "Prefabs/Crate.wwprefab", "Location": [0, 2, 0]})");
+
+		CHECK(Root.GetName() == "Crate Root");
+		CHECK(Root.GetScene() == &Test.Editor.GetScene());
+		CHECK(Test.Editor.GetScene().GetAllEntities().size() == 3);
+		CHECK(Test.Editor.GetHistory().GetUndoStepNames() == StepsBefore);
+		Test.Editor.StopPlay();
+		CHECK(FSceneSerializer::SaveToText(Test.Editor.GetScene()) == EditedBefore);
+		CHECK(Test.Editor.GetHistory().GetUndoStepNames() == StepsBefore);
+	}
+
+	TEST_CASE("Asset.Place gives a reference inside a prefab's tree the copy of what it names")
+	{
+		FAssetCommandTest Test;
+		// The prefab's root refers to its child, the prefab's 3, which is another identifier in a scene that has
+		// entities already.
+		const std::string_view Text = R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [
+			{"Id": 1, "Properties": {"Name": "Crate"}, "Components": [
+				{"Id": 2, "Class": "WEditorTestComponent", "Properties": {"TargetEntity": 3}}]},
+			{"Id": 3, "Parent": 1, "Properties": {"Name": "Lid"}, "Components": []}]})";
+		REQUIRE(Test.Import(Test.WriteText("Crate.wwprefab", Text), "Prefabs").HasSucceeded());
+		for (const std::string_view Name : {"First", "Second", "Third"})
+		{
+			REQUIRE(Test.Execute("Entity.Create", std::format(R"({{"Name": "{}"}})", Name)).HasSucceeded());
+		}
+
+		const WEntity& Root = Place(Test, R"({"Asset": "Prefabs/Crate.wwprefab"})");
+
+		REQUIRE(Root.GetChildren().size() == 1);
+		const WEntity* const Lid = Root.GetChildren()[0];
+		CHECK(Lid->GetId() != 3);
+		const WEditorTestComponent* const Component = Root.FindComponent<WEditorTestComponent>();
+		REQUIRE(Component != nullptr);
+		CHECK(Component->TargetEntity.Get() == Lid);
+	}
+
+	TEST_CASE("Asset.Place with Normal leaves a prefab that shows nothing with its root at Location")
+	{
+		FAssetCommandTest Test;
+		const std::string_view Text = R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [
+			{"Id": 1, "Properties": {"Name": "Lamp"}, "Components": [
+				{"Id": 2, "Class": "WPointLightComponent", "Properties": {}}]}]})";
+		REQUIRE(Test.Import(Test.WriteText("Lamp.wwprefab", Text), "Prefabs").HasSucceeded());
 		const std::vector<std::string> StepsBefore = Test.Editor.GetHistory().GetUndoStepNames();
 
-		const FCommandResult Result = Test.Execute("Asset.Place", R"({"Asset": "Prefabs/Crate.wwprefab"})");
+		const FCommandResult Result = Test.Execute(
+			"Asset.Place", R"({"Asset": "Prefabs/Lamp.wwprefab", "Location": [1, 2, 3], "Normal": [0, 1, 0]})");
 
-		CHECK_FALSE(Result.HasSucceeded());
-		CHECK(Result.GetError() == "\"Prefabs/Crate.wwprefab\" is a prefab, which Asset.Place does not place yet.");
-		CHECK(FAssetManager::FindLoadedPackage("Prefabs/Crate.wwprefab") == nullptr);
-		const std::vector<FLogMessage> Messages = Capture.GetMessages();
-		CHECK(std::ranges::none_of(Messages,
-			[](const FLogMessage& Message) { return Message.Text.starts_with("Loaded 'Prefabs/Crate.wwprefab'"); }));
-		CHECK(FSceneSerializer::SaveToText(Test.Editor.GetScene()) == SceneBefore);
-		CHECK(Test.Editor.GetHistory().GetUndoStepNames() == StepsBefore);
+		INFO("Error: ", Result.GetError());
+		REQUIRE(Result.HasSucceeded());
+		CHECK(WriteTestJson(Result.GetValue()) == R"({"Id":1,"Warnings":[]})");
+		const WEntity* const Root = Test.Editor.GetScene().FindEntityById(1);
+		REQUIRE(Root != nullptr);
+		CHECK(Root->GetWorldLocation() == FVector(1.0, 2.0, 3.0));
+		std::vector<std::string> Steps = StepsBefore;
+		Steps.push_back("Asset.Place");
+		CHECK(Test.Editor.GetHistory().GetUndoStepNames() == Steps);
 	}
 
 	TEST_CASE("Asset.Place says why it cannot place an asset, and places nothing")

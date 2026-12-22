@@ -195,10 +195,6 @@ FViewportDrop FViewportDrop::Find(const FEditor& Editor,
 	{
 		return MakeRefusal(InPath, "A sound is not placed by itself: it is heard, and there is nothing of it to see.");
 	}
-	if (Kind == EContentKind::Prefab)
-	{
-		return MakeRefusal(InPath, "A prefab is not placed in the viewport yet.");
-	}
 
 	const FRay Ray = Editor.GetViewportCamera().GetPixelRay(Pixel, PictureSize);
 	const FDropPoint Point = FindDropPoint(Editor, Ray);
@@ -247,7 +243,8 @@ FViewportDrop FViewportDrop::Find(const FEditor& Editor,
 		return Drop;
 	}
 
-	// A model, a mesh of a model or a shape of the engine's.
+	// A model, a mesh of a model, a shape of the engine's or a prefab, which is named after its file as the step of the
+	// drop is, and whose root keeps the name that the prefab saved.
 	Drop.Action = EViewportDropAction::Place;
 	Drop.EntityName = FAssetPlacement::GetEntityName(*AssetPath, Kind);
 	Drop.Location = RoundToCentimetre(Point.Location);

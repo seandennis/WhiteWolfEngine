@@ -38,6 +38,7 @@
 #include "Rendering/StaticMeshComponent.h"
 #include "Rendering/Texture.h"
 #include "Scene/Entity.h"
+#include "Scene/Prefab.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
 #include "Scene/TransformRule.h"
@@ -783,10 +784,10 @@ namespace
 	/** What Asset.Place puts into a scene for an asset. */
 	struct FPlaceable
 	{
-		/** A whole model, a mesh or an environment. */
+		/** A whole model, a mesh, an environment or a prefab. */
 		EContentKind Kind = EContentKind::Model;
 
-		/** The mesh or the environment, loaded; null for a model, which is imported. */
+		/** The mesh, the environment or the prefab, loaded; null for a model, which is imported. */
 		WAsset* Asset = nullptr;
 	};
 
@@ -824,8 +825,13 @@ namespace
 		}
 		if (FileKind == EContentKind::Prefab)
 		{
-			OutError = std::format("\"{}\" is a prefab, which Asset.Place does not place yet.", AssetPath);
-			return std::nullopt;
+			// A prefab file holds one prefab and nothing else.
+			WAsset* const Prefab = FindAsset(Editor, AssetPath, OutError);
+			if (Prefab == nullptr)
+			{
+				return std::nullopt;
+			}
+			return FPlaceable{EContentKind::Prefab, Prefab};
 		}
 		if (Path.Key.empty() && FileKind == EContentKind::Model)
 		{
@@ -868,7 +874,8 @@ namespace
 			// The asset manager loads no other class of asset today; one that it learns to load is refused here until
 			// Asset.Place knows what to make of it.
 			OutError = std::format(
-				"\"{}\" cannot be placed: a model, a mesh or an environment is what is placed in a scene.", AssetPath);
+				"\"{}\" cannot be placed: a model, a mesh, an environment or a prefab is what is placed in a scene.",
+				AssetPath);
 		}
 		return std::nullopt;
 	}
@@ -924,8 +931,9 @@ namespace
 			return FCommandResult::Failure(std::move(Error));
 		}
 
-		// What is placed is made at the root of the scene, unturned and at its own size, where the room that its meshes
-		// take up in the world is their box in its own space, and the box of a mesh is its own.
+		// What is placed is made at the root of the scene at the origin, unturned and at its own size, or for a prefab
+		// turned and sized as its root was saved, where the room that its meshes take up in the world is the box of
+		// what it shows, and the box of a mesh is its own.
 		WScene& Scene = Editor.GetScene();
 		std::vector<std::string> Warnings;
 		WEntity* Placed = nullptr;
@@ -937,6 +945,15 @@ namespace
 			{
 				return FCommandResult::Failure(std::format("The file was not placed: {}.", Error));
 			}
+			FEntityMeshBounds::Add(*Placed, Bounds);
+		}
+		else if (Placeable->Kind == EContentKind::Prefab)
+		{
+			const WPrefab* const Prefab = Cast<WPrefab>(Placeable->Asset);
+			WW_CHECKF(Prefab != nullptr, "A prefab file held another asset: '{}'", AssetPath);
+			// A prefab that was loaded has a document, and the scene and the identity are ones that a spawn takes.
+			Placed = FSceneSerializer::SpawnPrefab(*Prefab, Scene, FTransform(), nullptr, Error, &Warnings);
+			WW_CHECKF(Placed != nullptr, "A loaded prefab was refused a spawn: '{}': {}", AssetPath, Error);
 			FEntityMeshBounds::Add(*Placed, Bounds);
 		}
 		else
@@ -1150,24 +1167,27 @@ void FAssetCommands::Register(FCommandRegistry& Registry)
 
 	Registry.Register(
 		{"Asset.Place",
-			"Puts an asset into the scene, or during a game into the game's copy, as one new entity, unturned and at "
-			"its own size, and returns the entity's identifier and what was left out. A model, a .gltf or .glb file, "
-			"is an entity named after the file, with the model's nodes as its descendants and its meshes and "
-			"materials on their components; a mesh, of a model or one that the engine has built in, is an entity with "
-			"a WStaticMeshComponent that shows it, named after the model's file or after the shape; an environment, "
-			"an .hdr file, is an entity called \"Sky Light\" with a WSkyLightComponent whose Environment it is. "
-			"A scene is lit by the first of its sky lights that is visible, brighter than nothing and has an "
-			"environment: placed after one that lights the scene already, the new one changes nothing, and "
-			"Object.SetProperty gives that one the environment instead. The entity's origin goes to Location. With "
-			"Normal as well, the entity rests on the surface there instead: it is moved along Normal until the box of "
-			"what it shows touches the surface at Location, with the middle of the box over Location, as a thing put "
-			"down on a floor, against a wall or below a ceiling is. Pictures, materials, sounds, prefabs and scenes "
-			"are not placed.",
+			"Puts an asset into the scene, or during a game into the game's copy, as a new entity, unturned and at its "
+			"own size, or for a prefab turned and sized as its root was saved, and returns the entity's identifier and "
+			"what was left out. A model, a .gltf or .glb file, is an entity named after the file, with the model's "
+			"nodes as its descendants and its meshes and materials on their components; a mesh, of a model or one that "
+			"the engine has built in, is an entity with a WStaticMeshComponent that shows it, named after the model's "
+			"file or after the shape; an environment, an .hdr file, is an entity called \"Sky Light\" with a "
+			"WSkyLightComponent whose Environment it is; a prefab, a .wwprefab file, is a copy of its tree of "
+			"entities, whose root keeps the name, the rotation and the scale that the prefab saved it with, and its "
+			"warnings are those of the copy. A scene is lit by the first of its sky lights that is visible, brighter "
+			"than nothing and has an environment: placed after one that lights the scene already, the new one changes "
+			"nothing, and Object.SetProperty gives that one the environment instead. The entity's origin goes to "
+			"Location. With Normal as well, the entity rests on the surface there instead: it is moved along Normal "
+			"until the box of what it shows touches the surface at Location, with the middle of the box over Location, "
+			"as a thing put down on a floor, against a wall or below a ceiling is. Pictures, materials, sounds and "
+			"scenes are not placed.",
 			{FCommandParameter::Required("Asset",
 				 ECommandArgumentType::String,
 				 "The asset's path, as Asset.List and Asset.Describe give it: \"Models/Crate.glb\" for a whole model, "
 				 "\"Models/Crate.glb#Meshes/0/Primitives/0\" or \"Engine/Shapes#Cube\" for a mesh, "
-				 "\"Skies/Evening.hdr\" for an environment. Without a project, only what the engine has built in."),
+				 "\"Skies/Evening.hdr\" for an environment, \"Prefabs/Crate.wwprefab\" for a prefab. Without a "
+				 "project, only what the engine has built in."),
 				FCommandParameter::Optional("Parent",
 					ECommandArgumentType::Integer,
 					"The identifier of the entity to attach the new entity to; Location and Normal are then in that "

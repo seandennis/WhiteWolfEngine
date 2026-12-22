@@ -622,17 +622,28 @@ TEST_SUITE("FViewportDrop")
 		}
 	}
 
-	TEST_CASE("A prefab goes nowhere and says why, without loading it")
+	TEST_CASE("A prefab is placed where a shape would be, named after its file, without loading it")
 	{
 		FAssetCommandTest Test;
+		// The file is in the project, so that working the drop out could load it, and must not. The import loaded it to
+		// check it, and nothing holds it after.
+		REQUIRE(Test.Import(Test.WriteText("Crate.wwprefab", CratePrefabText), "Prefabs").HasSucceeded());
+		CollectGarbage();
+		REQUIRE(FAssetManager::FindLoadedPackage("Prefabs/Crate.wwprefab") == nullptr);
 		LookFromFront(Test.Editor);
 		AddCube(Test.Editor, "Box", FVector(0.0));
 
 		const FViewportDrop Drop =
 			FViewportDrop::Find(Test.Editor, EContentKind::Prefab, "Prefabs/Crate.wwprefab", Middle, PictureSize);
+		const FViewportDrop Cube =
+			FViewportDrop::Find(Test.Editor, EContentKind::Mesh, "Engine/Shapes#Cube", Middle, PictureSize);
 
-		CHECK(Drop.Action == EViewportDropAction::None);
-		CHECK(Drop.Sentence == "A prefab is not placed in the viewport yet.");
+		CHECK(Drop.Action == EViewportDropAction::Place);
+		CHECK(Drop.Path == "Prefabs/Crate.wwprefab");
+		CHECK(Drop.EntityName == "Crate");
+		CHECK(Drop.Location == Cube.Location);
+		CHECK(Drop.Normal == Cube.Normal);
+		CHECK(Drop.Sentence == "Place Crate on \"Box\"");
 		CHECK(FAssetManager::FindLoadedPackage("Prefabs/Crate.wwprefab") == nullptr);
 	}
 

@@ -25,6 +25,19 @@
 #include <vector>
 
 /**
+ * The text of a prefab whose root, "Crate Root", is turned half a turn about Y and twice as large, and shows nothing,
+ * with a child "Lid" a quarter of a metre up and half a metre along Z from it, in its space, that shows the engine's
+ * cube. Placed at the origin, the lid's box, two metres along each side, has its middle at (0, 0.5, -1), and resting
+ * on a floor the root is half a metre above it and a metre along Z from where the box touches.
+ */
+inline constexpr std::string_view CratePrefabText = R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [
+	{"Id": 1, "Properties": {"Name": "Crate Root", "RelativeTransform": {"Location": [0.0, 0.0, 0.0],
+		"Rotation": [0.0, 0.0, 1.0, 0.0], "Scale": [2.0, 2.0, 2.0]}}, "Components": []},
+	{"Id": 2, "Parent": 1, "Properties": {"Name": "Lid", "RelativeTransform": {"Location": [0.0, 0.25, 0.5],
+		"Rotation": [1.0, 0.0, 0.0, 0.0], "Scale": [1.0, 1.0, 1.0]}},
+		"Components": [{"Id": 3, "Class": "WStaticMeshComponent", "Properties": {"Mesh": "Engine/Shapes#Cube"}}]}]})";
+
+/**
  * An editor with a project in a temporary directory, and beside the project a directory of files that are not in
  * it yet, to import: what the tests of the asset commands share.
  */

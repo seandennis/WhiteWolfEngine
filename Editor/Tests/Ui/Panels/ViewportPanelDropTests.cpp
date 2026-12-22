@@ -1,5 +1,6 @@
 #include "Assets/AssetManager.h"
 #include "Assets/TestAssets.h"
+#include "Commands/TestAssetCommands.h"
 #include "Editor.h"
 #include "Input/InputEvent.h"
 #include "Input/Key.h"
@@ -256,6 +257,32 @@ TEST_SUITE("FViewportPanel drops")
 		REQUIRE(Component.Material != nullptr);
 		CHECK(Component.Material->GetAssetPath() == "Models/Crate.gltf#Materials/0");
 		CHECK(GetLastStepName(Test) == "Place Crate");
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A prefab let go of over the ground is placed in one step called after its file, with its root selected")
+	{
+		FContentBrowserTest Test;
+		Test.WriteText("Prefabs/Crate.wwprefab", std::string(CratePrefabText));
+		Test.Refresh();
+		Test.DoubleClick("ContentBrowser/Folder/Prefabs");
+		LookDownAtOrigin(Test.Editor);
+		Test.DrawFrame();
+
+		DropTileOnViewport(Test, "ContentBrowser/Tile/Prefabs/Crate.wwprefab");
+
+		// The lid's box has its middle half a metre above the root and a metre behind it along Z, and stands on the
+		// ground with its middle where the mouse let go, at the origin.
+		const WEntity& Root = GetSelectedEntity(Test);
+		CHECK(Root.GetName() == "Crate Root");
+		CHECK(Root.GetParent() == nullptr);
+		CHECK(Root.GetRelativeTransform().Scale == FVector3f(2.0f));
+		CheckNear(Root.GetRelativeTransform().Location, FVector(0.0, 0.5, 1.0));
+		REQUIRE(Root.GetChildren().size() == 1);
+		const WStaticMeshComponent& Component = GetMeshComponent(*Root.GetChildren()[0]);
+		REQUIRE(Component.Mesh != nullptr);
+		CHECK(Component.Mesh->GetAssetPath() == "Engine/Shapes#Cube");
+		CHECK(Test.Editor.GetHistory().GetUndoStepNames() == std::vector<std::string>{"Place Crate"});
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
