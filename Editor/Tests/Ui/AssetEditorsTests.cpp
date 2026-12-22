@@ -3,6 +3,7 @@
 #include "Assets/EditedAssets.h"
 #include "Assets/TestAssets.h"
 #include "Assets/TestEditedAssets.h"
+#include "Commands/TestAssetCommands.h"
 #include "Core/FileHelper.h"
 #include "Editor.h"
 #include "Input/InputEvent.h"
@@ -24,6 +25,7 @@
 #include "Ui/TestEditorUi.h"
 #include "Ui/UiRectangle.h"
 #include "Ui/UiStatistics.h"
+#include "Ui/UiText.h"
 
 #include <doctest/doctest.h>
 
@@ -384,21 +386,44 @@ TEST_SUITE("FAssetEditors")
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
-	TEST_CASE("A double click on the tile of a prefab opens no tab and no scene")
+	TEST_CASE("A double click on the tile of a prefab opens its editor, with its picture and nothing to change or save")
 	{
 		FBrickTest Test;
-		Test.WriteText("Crate.wwprefab", "A prefab is not read to be shown");
+		Test.WriteText("Prefabs/Crate.wwprefab", CratePrefabText);
+		// A folder called as the class's label is, whose name the tooltip of its tile shows in the same letters.
+		std::filesystem::create_directories(Test.Content / "Prefab");
 		Test.Refresh();
 		const std::filesystem::path ScenePath = Test.Editor.GetScenePath();
+		const std::string CratePath = "Prefabs/Crate.wwprefab";
+		Test.DoubleClick("ContentBrowser/Folder/Prefabs");
 
-		Test.DoubleClick("ContentBrowser/Tile/Crate.wwprefab");
-		Test.DrawFrames(NewTabFrameCount + 3);
+		OpenEditor(Test, CratePath);
+		DrawUntilPictureIsDrawn(Test, CratePath);
 
-		CHECK_FALSE(Test.HasItem(TabOf("Crate.wwprefab")));
-		CHECK_FALSE(Test.HasItem(EditorOf("Crate.wwprefab")));
+		// It says what the asset is, a Prefab, and its path, and shows the copy of its tree, which is not the colour of
+		// the tab around it; a prefab has no values, and nothing to save.
+		const FUiRectangle Kind = Test.RequireItem(PartOf(CratePath, "Class"));
+		CHECK(Test.HasItem(PartOf(CratePath, "Path")));
+		const FUiRectangle Square = Test.RequireItem(PartOf(CratePath, "Picture"));
+		CHECK(Square.Top > Kind.Bottom);
+		CHECK(Square.GetWidth() == doctest::Approx(LargestPictureSide));
+		const FImage Picture = Test.ReadPicture();
+		CHECK(Picture.GetPixel(static_cast<int32>(Square.GetCenter().x), static_cast<int32>(Square.GetCenter().y)) !=
+			Picture.GetPixel(static_cast<int32>(Square.Left) - 3, static_cast<int32>(Square.GetCenter().y)));
+		CHECK_FALSE(Test.HasItem(RowOf(CratePath, "Dependencies")));
+		CHECK_FALSE(Test.HasItem(PartOf(CratePath, "Save")));
+		CHECK_FALSE(Test.HasItem(PartOf(CratePath, "ReadOnly")));
+		CHECK_FALSE(Test.HasItem(PartOf(CratePath, "Error")));
+		// Opening it opens no scene.
 		CHECK(Test.Editor.GetScenePath() == ScenePath);
-		CHECK(Test.HasItem("Viewport"));
-		// Nothing is read for it, and so nothing is warned of the file that is no prefab.
+
+		// The kind is the label of WPrefab, as wide as the name of the folder that is called that.
+		Test.Click("ContentBrowser/Tree/Content");
+		const std::string FolderTile = "ContentBrowser/Folder/Prefab";
+		Test.MoveMouse(Test.RequireItem(FolderTile).GetCenter());
+		Test.DrawFrames(TileRestingFrameCount);
+		CHECK(FUiText::MakeClassLabel("WPrefab") == "Prefab");
+		CHECK(Kind.GetWidth() == doctest::Approx(Test.RequireItem(FolderTile + "/Tooltip").GetWidth()));
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 

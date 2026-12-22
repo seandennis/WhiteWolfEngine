@@ -1,4 +1,5 @@
 #include "Assets/TestAssets.h"
+#include "Commands/TestAssetCommands.h"
 #include "Core/FileHelper.h"
 #include "Input/Key.h"
 #include "Json/JsonValue.h"
@@ -193,7 +194,7 @@ TEST_SUITE("FContentBrowserPanel filters")
 		FContentBrowserTest Test;
 		Test.WriteOneOfEach();
 		Test.WriteSound("Sounds/Click.wav", 1, 48000, {100, -100});
-		Test.WriteText("Prefabs/Crate.wwprefab", "A prefab is not read to be shown");
+		Test.WriteText("Prefabs/Crate.wwprefab", CratePrefabText);
 		Test.Refresh();
 		const std::vector<FKindLine> Lines = {
 			{"Models", "ContentBrowser/Tile/Models/Crate.gltf"},

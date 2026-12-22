@@ -36,6 +36,7 @@
 #include <ostream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The pictures on the tiles of the Content Browser, as a person sees them: drawn one in each frame for the tiles in
@@ -556,6 +557,62 @@ TEST_SUITE("FContentBrowserPanel pictures")
 		DrawUntilPicturesAreDrawn(Test);
 		CHECK(IsReddish(ReadPictureMiddle(Test, Tile)));
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A prefab is shown as a copy of its tree, drawn again when it is written over")
+	{
+		FContentBrowserTest Test;
+		for (const auto& [File, Colour] :
+			{std::pair{"Red.wwmaterial", "[1, 0, 0, 1]"}, std::pair{"Blue.wwmaterial", "[0, 0, 1, 1]"}})
+		{
+			RunCommand(Test, "Asset.CreateMaterial", std::format(R"({{"Path": "{}"}})", File));
+			RunCommand(Test,
+				"Asset.SetProperty",
+				std::format(R"({{"Asset": "{}", "Property": "BaseColor", "Value": {}}})", File, Colour));
+			RunCommand(Test, "Asset.Save", std::format(R"({{"Asset": "{}"}})", File));
+		}
+		const int64 Crate = RunCommand(Test, "Entity.Create", R"({"Name": "Crate"})").FindMember("Id")->GetInteger();
+		const int64 Shown = RunCommand(
+			Test, "Component.Add", std::format(R"({{"Entity": {}, "Class": "WStaticMeshComponent"}})", Crate))
+								.FindMember("Id")
+								->GetInteger();
+		const auto SetShown = [&Test, Shown](std::string_view Property, std::string_view Value)
+		{
+			RunCommand(Test,
+				"Object.SetProperty",
+				std::format(R"({{"Object": {}, "Property": "{}", "Value": "{}"}})", Shown, Property, Value));
+		};
+		SetShown("Mesh", "Engine/Shapes#Cube");
+		SetShown("Material", "Red.wwmaterial");
+		RunCommand(Test, "Asset.CreatePrefab", std::format(R"({{"Entity": {}, "Path": "Crate.wwprefab"}})", Crate));
+		DrawUntilPicturesAreDrawn(Test);
+		const std::string Tile = "ContentBrowser/Tile/Crate.wwprefab";
+		CHECK(IsReddish(ReadPictureMiddle(Test, Tile)));
+
+		SetShown("Material", "Blue.wwmaterial");
+		RunCommand(Test,
+			"Asset.CreatePrefab",
+			std::format(R"({{"Entity": {}, "Path": "Crate.wwprefab", "Overwrite": true}})", Crate));
+		DrawUntilPicturesAreDrawn(Test);
+		CHECK(IsBluish(ReadPictureMiddle(Test, Tile)));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("The picture of a prefab whose copy warns logs the warning once, and not in the frames after")
+	{
+		FContentBrowserTest Test;
+		Test.WriteText("Odd.wwprefab", R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [
+			{"Id": 1, "Properties": {"Name": "Odd"}, "Components": [
+				{"Id": 2, "Class": "WStaticMeshComponent", "Properties": {"Mesh": "Engine/Shapes#Cube"}},
+				{"Id": 3, "Class": "WNoSuchComponent", "Properties": {"Speed": 2.5}}]}]})");
+		Test.ReturnFromAnotherProgram();
+
+		DrawUntilPicturesAreDrawn(Test);
+
+		CHECK(Test.HasItem("ContentBrowser/Tile/Odd.wwprefab/Picture"));
+		CHECK(CountMessagesBeginningWith(Test.Capture, "LogScene", "Spawning prefab: ") == 1);
+		Test.DrawFrames(30);
+		CHECK(CountMessagesBeginningWith(Test.Capture, "LogScene", "Spawning prefab: ") == 1);
 	}
 
 	TEST_CASE("Materials that are changed over many frames are drawn again once, when the change is done")

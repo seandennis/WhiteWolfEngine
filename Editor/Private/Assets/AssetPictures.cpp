@@ -36,7 +36,9 @@
 #include "Rendering/TextureColorSpace.h"
 #include "Scene/Component.h"
 #include "Scene/Entity.h"
+#include "Scene/Prefab.h"
 #include "Scene/Scene.h"
+#include "Scene/SceneSerializer.h"
 #include "Viewport/EntityMeshBounds.h"
 #include "Viewport/ViewportCamera.h"
 
@@ -501,6 +503,10 @@ bool FAssetPictures::Draw(
 		Grey->BaseColor = FLinearColor(MeshGrey, MeshGrey, MeshGrey);
 		bIsDrawn = DrawOnStage(Graphics, AssetPath, *Mesh, Grey, Size, OutPicture, OutError);
 	}
+	else if (const WPrefab* const LoadedPrefab = Cast<WPrefab>(Asset))
+	{
+		bIsDrawn = DrawPrefab(Graphics, AssetPath, *LoadedPrefab, Size, OutPicture, OutError);
+	}
 	else
 	{
 		OutError = std::format("\"{}\" is a {}, which has no picture.", AssetPath, Asset->GetClass()->GetName());
@@ -593,6 +599,25 @@ bool FAssetPictures::DrawModel(
 		return false;
 	}
 	return DrawSubject(Graphics, File, *Model, Size, OutPicture, OutError);
+}
+
+bool FAssetPictures::DrawPrefab(FEditorGraphics& Graphics,
+	std::string_view AssetPath,
+	const WPrefab& ShownPrefab,
+	int32 Size,
+	FImage& OutPicture,
+	std::string& OutError)
+{
+	// At the identity the root has the rotation and the scale that the prefab saved, as Asset.Place puts it before it
+	// moves it; where it is does not matter, as the stage is seen from where what is shown fills the picture.
+	std::string Error;
+	WEntity* const Root = FSceneSerializer::SpawnPrefab(ShownPrefab, GetStage(), FTransform(), nullptr, Error);
+	if (Root == nullptr)
+	{
+		OutError = std::format("The prefab was not shown: {}.", Error);
+		return false;
+	}
+	return DrawSubject(Graphics, AssetPath, *Root, Size, OutPicture, OutError);
 }
 
 bool FAssetPictures::DrawSubject(FEditorGraphics& Graphics,

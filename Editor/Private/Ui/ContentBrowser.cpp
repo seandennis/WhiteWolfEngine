@@ -129,14 +129,14 @@ namespace
 
 	/**
 	 * Returns true if a tile of a kind shows the picture of its asset (FAssetPictures): a picture, an environment, a
-	 * material, a mesh or a sound, whose picture is its waveform (D-128). A model file is not looked into for a picture
-	 * (D-075), and a scene and a folder have none. A double click on a tile of such a kind opens the asset's editor in
-	 * a tab of its own (FAssetEditors).
+	 * material, a mesh, a sound, whose picture is its waveform (D-128), or a prefab, a copy of its tree (D-135). A
+	 * model file is not looked into for a picture (D-075), and a scene and a folder have none. A double click on a tile
+	 * of such a kind opens the asset's editor in a tab of its own (FAssetEditors).
 	 */
 	bool HasPicture(const std::optional<EContentKind>& Kind)
 	{
 		return Kind == EContentKind::Picture || Kind == EContentKind::Environment || Kind == EContentKind::Material ||
-			Kind == EContentKind::Mesh || Kind == EContentKind::Sound;
+			Kind == EContentKind::Mesh || Kind == EContentKind::Sound || Kind == EContentKind::Prefab;
 	}
 
 	/** The kinds that the list of kinds to show offers, in their order. */
@@ -884,11 +884,6 @@ FContentBrowser::FTile FContentBrowser::MakeFileTile(const FContentIndex::FFile&
 	else if (File.Kind == EContentKind::Scene)
 	{
 		Opening = ETileOpening::Scene;
-	}
-	else if (File.Kind == EContentKind::Prefab)
-	{
-		// A prefab has no editor of its own yet: a double click on its tile opens nothing.
-		Opening = ETileOpening::Nothing;
 	}
 	return {File.Path,
 		GetStem(File.Path),

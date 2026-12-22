@@ -6,6 +6,7 @@
 #include "Editor.h"
 #include "EditorGraphics.h"
 #include "Json/JsonValue.h"
+#include "Logging/LogMessage.h"
 #include "Math/Color.h"
 #include "Math/LinearColor.h"
 #include "Math/Srgb.h"
@@ -622,6 +623,146 @@ TEST_SUITE("Asset commands capture")
 		CHECK(GetLightness(GetMiddle(Mesh)) > GetLightness(Sky.GetPixel(0, StagePictureSize / 2)) + 30);
 		CHECK(HasSameEdges(Model, Sky));
 		CHECK(HasSameEdges(Mesh, Sky));
+		CHECK(CountLoggedErrors(Test.LogCapture) == 0);
+	}
+
+	TEST_CASE("A prefab is shown as a copy of its tree, which leaves the stage as it was")
+	{
+		FStageCaptureTest Test;
+		MakeMaterial(Test, "Red.wwmaterial", "[1, 0, 0, 1]");
+		MakeMaterial(Test, "Green.wwmaterial", "[0, 1, 0, 1]");
+		REQUIRE(Test.Execute("Asset.Save", R"({"Asset": "Red.wwmaterial"})").HasSucceeded());
+		REQUIRE(Test.Execute("Asset.Save", R"({"Asset": "Green.wwmaterial"})").HasSucceeded());
+		for (const std::string_view Colour : {"Red", "Green"})
+		{
+			const std::filesystem::path Source = Test.WriteText(std::format("{}.wwprefab", Colour),
+				std::format(R"({{"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [
+				{{"Id": 1, "Properties": {{"Name": "Crate"}}, "Components": [{{"Id": 2, "Class": "WStaticMeshComponent",
+				"Properties": {{"Mesh": "Engine/Shapes#Cube", "Material": "{}.wwmaterial"}}}}]}}]}})",
+					Colour));
+			REQUIRE(Test.Import(Source, "Prefabs").HasSucceeded());
+		}
+		const FImage Sky = CapturePicture(Test, "Engine/Shapes#Sphere");
+		RunRequestedCollection();
+		const int32 ObjectCount = FGarbageCollector::GetObjectCount();
+
+		const FImage Red = CapturePicture(Test, "Prefabs/Red.wwprefab");
+		RunRequestedCollection();
+		CHECK(FGarbageCollector::GetObjectCount() == ObjectCount);
+		const FImage Green = CapturePicture(Test, "Prefabs/Green.wwprefab");
+		RunRequestedCollection();
+
+		// The cube of each fills the middle, in front of the stage's sky.
+		const FColor RedMiddle = GetMiddle(Red);
+		CHECK(RedMiddle.R > 2 * RedMiddle.G);
+		CHECK(RedMiddle.R > 2 * RedMiddle.B);
+		CHECK(HasSameEdges(Red, Sky));
+		CHECK(HasSameEdges(Green, Sky));
+		// The copy of the first is gone before the second is drawn: nothing of the second is red.
+		for (const FColor& Pixel : Green.GetPixels())
+		{
+			CHECK_FALSE(Pixel.R > 2 * Pixel.G);
+		}
+		// What showed each is taken away by the collection that the picture asks for, and the stage holds what it held.
+		CHECK(FGarbageCollector::GetObjectCount() == ObjectCount);
+		CHECK(CountLoggedErrors(Test.LogCapture) == 0);
+	}
+
+	TEST_CASE("A prefab is shown upright, what is above in it above in its picture")
+	{
+		FStageCaptureTest Test;
+		MakeMaterial(Test, "Red.wwmaterial", "[1, 0, 0, 1]");
+		MakeMaterial(Test, "Green.wwmaterial", "[0, 1, 0, 1]");
+		REQUIRE(Test.Execute("Asset.Save", R"({"Asset": "Red.wwmaterial"})").HasSucceeded());
+		REQUIRE(Test.Execute("Asset.Save", R"({"Asset": "Green.wwmaterial"})").HasSucceeded());
+		// A red cube a metre above the root and a green one a metre below it.
+		const std::filesystem::path Source =
+			Test.WriteText("Tower.wwprefab", R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [
+			{"Id": 1, "Properties": {"Name": "Tower"}, "Components": []},
+			{"Id": 2, "Parent": 1, "Properties": {"Name": "Top", "RelativeTransform": {"Location": [0.0, 1.0, 0.0],
+				"Rotation": [1.0, 0.0, 0.0, 0.0], "Scale": [1.0, 1.0, 1.0]}}, "Components": [{"Id": 3,
+				"Class": "WStaticMeshComponent", "Properties": {"Mesh": "Engine/Shapes#Cube", "Material": "Red.wwmaterial"}}]},
+			{"Id": 4, "Parent": 1, "Properties": {"Name": "Bottom", "RelativeTransform": {"Location": [0.0, -1.0, 0.0],
+				"Rotation": [1.0, 0.0, 0.0, 0.0], "Scale": [1.0, 1.0, 1.0]}}, "Components": [{"Id": 5,
+				"Class": "WStaticMeshComponent",
+				"Properties": {"Mesh": "Engine/Shapes#Cube", "Material": "Green.wwmaterial"}}]}]})");
+		REQUIRE(Test.Import(Source, "Prefabs").HasSucceeded());
+
+		const FImage Picture = CapturePicture(Test, "Prefabs/Tower.wwprefab");
+
+		// Red is seen in the upper half of the picture only, and green in the lower half only.
+		int32 RedAbove = 0;
+		int32 RedBelow = 0;
+		int32 GreenAbove = 0;
+		int32 GreenBelow = 0;
+		for (int32 Y = 0; Y < Picture.GetHeight(); ++Y)
+		{
+			for (int32 X = 0; X < Picture.GetWidth(); ++X)
+			{
+				const FColor Pixel = Picture.GetPixel(X, Y);
+				const bool bIsAbove = Y < Picture.GetHeight() / 2;
+				if (Pixel.R > 2 * Pixel.G && Pixel.R > 2 * Pixel.B)
+				{
+					++(bIsAbove ? RedAbove : RedBelow);
+				}
+				if (Pixel.G > 2 * Pixel.R && Pixel.G > 2 * Pixel.B)
+				{
+					++(bIsAbove ? GreenAbove : GreenBelow);
+				}
+			}
+		}
+		CHECK(RedAbove > 0);
+		CHECK(GreenBelow > 0);
+		CHECK(RedBelow == 0);
+		CHECK(GreenAbove == 0);
+		RunRequestedCollection();
+		CHECK(CountLoggedErrors(Test.LogCapture) == 0);
+	}
+
+	TEST_CASE("The picture of a prefab logs what its copy warns of once")
+	{
+		FStageCaptureTest Test;
+		const std::filesystem::path Source =
+			Test.WriteText("Odd.wwprefab", R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [
+			{"Id": 1, "Properties": {"Name": "Odd"}, "Components": [
+				{"Id": 2, "Class": "WStaticMeshComponent", "Properties": {"Mesh": "Engine/Shapes#Cube"}},
+				{"Id": 3, "Class": "WNoSuchComponent", "Properties": {"Speed": 2.5}}]}]})");
+		REQUIRE(Test.Import(Source, "Prefabs").HasSucceeded());
+		const std::size_t MessagesBefore = Test.LogCapture.GetMessages().size();
+
+		const FImage Picture = CapturePicture(Test, "Prefabs/Odd.wwprefab");
+
+		CHECK(Picture.GetWidth() == StagePictureSize);
+		std::vector<std::string> Spawned;
+		const std::vector<FLogMessage> Messages = Test.LogCapture.GetMessages();
+		for (std::size_t Index = MessagesBefore; Index < Messages.size(); ++Index)
+		{
+			if (Messages[Index].Text.starts_with("Spawning prefab: "))
+			{
+				Spawned.push_back(Messages[Index].Text);
+			}
+		}
+		// The copy is made in the stage, whose identifiers go on from what the stage held before it.
+		CHECK(Spawned ==
+			std::vector<std::string>{"Spawning prefab: component 7 of entity 5: the class WNoSuchComponent is not "
+									 "available in this build; its data is kept and will be saved again unchanged"});
+		RunRequestedCollection();
+		CHECK(CountLoggedErrors(Test.LogCapture) == 0);
+	}
+
+	TEST_CASE("A prefab that shows nothing is refused as the stage refuses what has no triangles")
+	{
+		FStageCaptureTest Test;
+		const std::filesystem::path Source =
+			Test.WriteText("Lamp.wwprefab", R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [
+			{"Id": 1, "Properties": {"Name": "Lamp"}, "Components": [{"Id": 2, "Class": "WPointLightComponent"}]}]})");
+		REQUIRE(Test.Import(Source).HasSucceeded());
+
+		const FCommandResult Result = Test.Execute("Asset.Capture", R"({"Asset": "Lamp.wwprefab"})");
+
+		CHECK_FALSE(Result.HasSucceeded());
+		CHECK(Result.GetError() == "\"Lamp.wwprefab\" shows nothing: it has no triangles.");
+		CHECK(Result.GetPicture().empty());
 		CHECK(CountLoggedErrors(Test.LogCapture) == 0);
 	}
 

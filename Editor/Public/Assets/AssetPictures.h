@@ -12,6 +12,7 @@ class FImage;
 class WAssetPackage;
 class WEntity;
 class WMaterial;
+class WPrefab;
 class WScene;
 class WStaticMesh;
 
@@ -23,7 +24,8 @@ class WStaticMesh;
  * picture as it is stored if it fits, and otherwise shrunk to fit with its proportions, each pixel the average of the
  * pixels that it covers, colours as amounts of light and data textures as they are stored; an environment the same way,
  * averaged as light and fitted to what a display shows. Neither is enlarged. A material is shown on a ball, a mesh in a
- * grey of the picture's own and a whole model as it would be placed, each on a stage of their own, lit by a light from
+ * grey of the picture's own, a whole model as it would be placed and a copy of a prefab at the identity, its root with
+ * the rotation and the scale that the prefab saved (D-135), each on a stage of their own, lit by a light from
  * above and a grey sky, which is also behind them. The stage is seen from in front, to the side and above, as the
  * viewport first sees a scene, from where what is shown fills the picture, and drawn square with the editor's render
  * device (FEditorGraphics). A sound is drawn as its waveform, on the processor too (D-128): as wide as the picture's
@@ -54,12 +56,13 @@ public:
 	/**
 	 * Draws the picture of an asset.
 	 *
-	 * @param Graphics The render device that a material, a mesh or a model is drawn with; opened if it is not.
+	 * @param Graphics The render device that a material, a mesh, a model or a copy of a prefab is drawn with; opened if
+	 * it is not.
 	 * @param AssetPath The asset, as Asset.List and Asset.Import name the assets of a file, or the file of a whole
 	 * model.
 	 * @param Size How large the picture is at most either way, from 1 to MaxSize pixels; another size is a fatal
-	 * error. A material, a mesh and a model are drawn this size, square; a picture and an environment keep their
-	 * proportions; a sound is this wide and half as high, a pixel at least.
+	 * error. A material, a mesh, a model and a copy of a prefab are drawn this size, square; a picture and an
+	 * environment keep their proportions; a sound is this wide and half as high, a pixel at least.
 	 * @param OutPicture Receives the picture, its pixels sRGB-encoded. Unchanged on failure.
 	 * @param OutError Receives the reason on failure, a whole sentence: the asset cannot be loaded, it is a file of
 	 * several assets that is no model, it is of a class that has no picture, it shows nothing, or it could not be
@@ -95,6 +98,14 @@ private:
 	/** Draws a whole model on the stage, placed as Asset.Place places it. */
 	bool DrawModel(
 		FEditorGraphics& Graphics, const std::string& File, int32 Size, FImage& OutPicture, std::string& OutError);
+
+	/** Draws a copy of a prefab on the stage, spawned at the identity, which is destroyed after the picture. */
+	bool DrawPrefab(FEditorGraphics& Graphics,
+		std::string_view AssetPath,
+		const WPrefab& ShownPrefab,
+		int32 Size,
+		FImage& OutPicture,
+		std::string& OutError);
 
 	/** Draws what an entity of the stage shows, with what is below it, and destroys the entity. */
 	bool DrawSubject(FEditorGraphics& Graphics,

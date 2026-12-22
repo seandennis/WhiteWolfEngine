@@ -178,17 +178,6 @@ TEST_SUITE("Asset commands")
 		CHECK(Described.GetValue() == Result.GetValue());
 	}
 
-	TEST_CASE("Asset.Capture refuses a prefab, which has no picture")
-	{
-		FAssetCommandTest Test;
-		REQUIRE(Test.Import(Test.WriteText("Crate.wwprefab", EmptyPrefab), "Prefabs").HasSucceeded());
-
-		const FCommandResult Result = Test.Execute("Asset.Capture", R"({"Asset": "Prefabs/Crate.wwprefab"})");
-
-		CHECK_FALSE(Result.HasSucceeded());
-		CHECK(Result.GetError() == "\"Prefabs/Crate.wwprefab\" is a WPrefab, which has no picture.");
-	}
-
 	TEST_CASE("Asset.Import with an empty folder puts the file at the top of the content directory")
 	{
 		FAssetCommandTest Test;

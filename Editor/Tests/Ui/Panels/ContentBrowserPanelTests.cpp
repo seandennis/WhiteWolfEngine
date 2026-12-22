@@ -1,4 +1,5 @@
 #include "Assets/TestAssets.h"
+#include "Commands/TestAssetCommands.h"
 #include "Core/FileHelper.h"
 #include "Editor.h"
 #include "Input/Key.h"
@@ -647,10 +648,10 @@ TEST_SUITE("FContentBrowserPanel")
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
-	TEST_CASE("The tile of a prefab says that it is a prefab, in a band of a colour of its own, and is not read")
+	TEST_CASE("The tile of a prefab says that it is a prefab, in a band of a colour of its own")
 	{
 		FContentBrowserTest Test;
-		Test.WriteText("Crate.wwprefab", "A prefab is not read to be shown");
+		Test.WriteText("Crate.wwprefab", CratePrefabText);
 		std::filesystem::create_directories(Test.Content / "Prefab");
 		Test.Refresh();
 		const std::string PrefabTile = "ContentBrowser/Tile/Crate.wwprefab";

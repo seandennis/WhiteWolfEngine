@@ -1333,25 +1333,26 @@ void FAssetCommands::Register(FCommandRegistry& Registry)
 			"Draws a picture of an asset and returns it as a PNG image, or writes it to Path instead. A picture or an "
 			"environment is shown from its own pixels, flat and with its proportions, made smaller if it is larger "
 			"than Size, and an environment with as much of its light as a display shows. A material is shown on a "
-			"ball, a mesh in grey and a whole model as Asset.Place would place it, each lit on a stage of its own and "
+			"ball, a mesh in grey, a whole model as Asset.Place would place it and a prefab as a copy of its tree, its "
+			"root with the rotation and the scale that the prefab saved, each lit on a stage of its own and "
 			"seen from in front, to the side and above. A sound is shown as its waveform, Size wide and half as "
 			"high: in each column a line from the lowest to the highest of the samples of the time that the column "
 			"stands for, of all its channels, with 1 at the top edge and -1 at the bottom, so that silence is a "
-			"line across the middle. A prefab has no picture. It shows an asset without putting it into the scene, "
-			"changes nothing, "
-			"and works while a game plays. Returns the asset and the size of the picture. A material, a mesh or a "
-			"model needs Vulkan 1.3, on a graphics card or in software; the first such picture opens it, which takes a "
-			"moment.",
+			"line across the middle. It shows an asset without putting it into the scene, changes nothing, and works "
+			"while a game plays. Returns the asset and the size of the picture. A material, a mesh, a model or a "
+			"prefab needs Vulkan 1.3, on a graphics card or in software; the first such picture opens it, which takes "
+			"a moment.",
 			{FCommandParameter::Required("Asset",
 				 ECommandArgumentType::String,
 				 "The asset's path, as Asset.Describe returns it, or the file of a whole model: \"Models/Crate.glb\", "
 				 "\"Models/Crate.glb#Materials/0\", \"Materials/Brick.wwmaterial\", \"Textures/Wood.png\", "
-				 "\"Sounds/Click.wav\" or \"Engine/Shapes#Cube\"."),
+				 "\"Sounds/Click.wav\", \"Prefabs/Crate.wwprefab\" or \"Engine/Shapes#Cube\"."),
 				FCommandParameter::Optional("Size",
 					ECommandArgumentType::Integer,
 					"How large the picture is at most either way, in pixels, from 1 to 1024. 256 if left out. A "
-					"material, a mesh and a model are drawn this size, square; a picture and an environment keep their "
-					"proportions and are never enlarged; a sound is this wide and half as high."),
+					"material, a mesh, a model and a copy of a prefab are drawn this size, square; a picture and an "
+					"environment keep their proportions and are never enlarged; a sound is this wide and half as "
+					"high."),
 				FCommandParameter::Optional(
 					"Path", ECommandArgumentType::String, std::string(FCommandPicture::PathDescription))},
 			ECommandEffect::LeavesScene},
