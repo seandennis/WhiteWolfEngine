@@ -146,6 +146,7 @@ namespace
 		EContentKind::Environment,
 		EContentKind::Material,
 		EContentKind::Sound,
+		EContentKind::Prefab,
 		EContentKind::Scene};
 
 	/** Returns the word for the things of a kind, as the list of kinds to show says it. */
@@ -165,6 +166,8 @@ namespace
 				return "Materials";
 			case EContentKind::Sound:
 				return "Sounds";
+			case EContentKind::Prefab:
+				return "Prefabs";
 			case EContentKind::Scene:
 				return "Scenes";
 			default:
@@ -200,6 +203,8 @@ namespace
 				return "Material";
 			case EContentKind::Sound:
 				return "Sound";
+			case EContentKind::Prefab:
+				return "Prefab";
 			case EContentKind::Scene:
 				return "Scene";
 			default:
@@ -879,6 +884,11 @@ FContentBrowser::FTile FContentBrowser::MakeFileTile(const FContentIndex::FFile&
 	else if (File.Kind == EContentKind::Scene)
 	{
 		Opening = ETileOpening::Scene;
+	}
+	else if (File.Kind == EContentKind::Prefab)
+	{
+		// A prefab has no editor of its own yet: a double click on its tile opens nothing.
+		Opening = ETileOpening::Nothing;
 	}
 	return {File.Path,
 		GetStem(File.Path),

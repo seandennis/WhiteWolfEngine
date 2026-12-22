@@ -35,13 +35,17 @@ extern ENGINE_API FLogCategory LogAssets;
  *     .wwmaterial         a material, as the editor writes it (FMaterialSerializer); what the file could not give
  *                         the material is the warnings of its package, and is logged
  *     .wav, .flac         a sound, decoded whole; a file that is not whole, or longer than a sound can be, is refused
+ *     .wwprefab           a prefab (WPrefab), as FSceneSerializer::SavePrefabToJson writes it, with the assets that it
+ *                         names, which it cannot load being the warnings of its package; a document that is no prefab's
+ *                         is refused
  *
- * A file whose assets refer to other files, as a material file refers to its textures, has those loaded with it.
- * One that refers to itself, directly or through other files, is read without that reference, which is a warning.
+ * A file whose assets refer to other files, as a material file refers to its textures and a prefab to what its entities
+ * show, has those loaded with it. One that refers to itself, directly or through other files, is read without that
+ * reference, which is a warning.
  *
- * A material file is loaded only under the name that its directory gives it, letter for letter
- * (HasFileSystemSpelling), so that one file is one material also where the file system does not tell capitals
- * apart. The other kinds of file are loaded under whatever name the file system takes for them.
+ * A material file and a prefab file are loaded only under the name that their directory gives them, letter for
+ * letter (HasFileSystemSpelling), so that one file is one material or one prefab also where the file system does not
+ * tell capitals apart. The other kinds of file are loaded under whatever name the file system takes for them.
  *
  * Besides those, the engine has assets built in, which are no files and need no content directory. They are
  * named, loaded and kept like the assets of a file, the file being ShapesFile:
@@ -86,8 +90,8 @@ public:
 	 * @param OutError Receives the reason on failure.
 	 * @return The asset, or null if the text is not an asset path, there is no content directory, the file does
 	 * not exist, is of a kind that cannot be loaded or cannot be read, or has no asset with the path's key; also for
-	 * a material file asked for under another spelling than its directory gives it (HasFileSystemSpelling), and for a
-	 * file asked for while it is itself being read, as by a material that names itself.
+	 * a material or prefab file asked for under another spelling than its directory gives it (HasFileSystemSpelling),
+	 * and for a file asked for while it is itself being read, as by a material that names itself.
 	 */
 	ENGINE_API static WAsset* Load(std::string_view AssetPath, std::string& OutError);
 
@@ -161,9 +165,9 @@ public:
 	/**
 	 * Returns true if a file with this name can hold an asset that something which asks for a class can be given:
 	 * an asset of that class or of one that derives from it. The file is not looked into. A picture is a texture,
-	 * an environment an environment map, a material file a material, a sound file a sound, a model has meshes,
-	 * materials and textures, and the built-in shapes are meshes; a file that is of no kind that can be loaded holds
-	 * nothing.
+	 * an environment an environment map, a material file a material, a sound file a sound, a prefab file a prefab, a
+	 * model has meshes, materials and textures, and the built-in shapes are meshes; a file that is of no kind that can
+	 * be loaded holds nothing.
 	 *
 	 * This is what to ask before a file is loaded only to see whether it has anything of use: a model may be
 	 * large, and may have no material at all.
@@ -172,8 +176,8 @@ public:
 
 	/**
 	 * Returns true if a file with this name is one asset by itself, whose asset path is the name of the file: a
-	 * picture, an environment, a material file or a sound. A model, and a file that the engine has built in, hold
-	 * several, each under a key.
+	 * picture, an environment, a material file, a sound or a prefab. A model, and a file that the engine has built in,
+	 * hold several, each under a key.
 	 */
 	ENGINE_API static bool IsOneAsset(std::string_view File);
 

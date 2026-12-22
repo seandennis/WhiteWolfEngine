@@ -646,4 +646,46 @@ TEST_SUITE("FContentBrowserPanel")
 		CHECK(Mesh > 1.5f * Material);
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
+
+	TEST_CASE("The tile of a prefab says that it is a prefab, in a band of a colour of its own, and is not read")
+	{
+		FContentBrowserTest Test;
+		Test.WriteText("Crate.wwprefab", "A prefab is not read to be shown");
+		std::filesystem::create_directories(Test.Content / "Prefab");
+		Test.Refresh();
+		const std::string PrefabTile = "ContentBrowser/Tile/Crate.wwprefab";
+		const std::string FolderTile = "ContentBrowser/Folder/Prefab";
+		const auto MeasureTooltip = [&Test](const std::string& Tile, const char* Part)
+		{
+			Test.MoveMouse(Test.RequireItem(Tile).GetCenter());
+			Test.DrawFrames(TileRestingFrameCount);
+			return Test.RequireItem(Tile + Part).GetWidth();
+		};
+
+		// Its kind is the word "Prefab", as wide as the name of the folder that is called that.
+		const float KindWidth = MeasureTooltip(PrefabTile, "/Tooltip/Kind");
+		const float FolderNameWidth = MeasureTooltip(FolderTile, "/Tooltip");
+		CHECK(KindWidth == doctest::Approx(FolderNameWidth));
+
+		// The band along the bottom of the square of each tile, a quarter of the way across, beside the word in its
+		// middle, where the mouse is not: the eight rows of pixels above the line a square's height below the top of
+		// the tile's item, which reaches a little above its square. Of a tile in the folder's colour they would be the
+		// same.
+		Test.MoveMouseAway();
+		const FImage Picture = Test.ReadPicture();
+		const auto ReadBandRows = [&Test, &Picture](const std::string& Tile)
+		{
+			const FUiRectangle Rectangle = Test.RequireItem(Tile);
+			const int32 Column = static_cast<int32>(Rectangle.Left + 0.25f * Rectangle.GetWidth());
+			const int32 Bottom = static_cast<int32>(Rectangle.Top + Rectangle.GetWidth());
+			std::vector<FColor> Rows;
+			for (int32 Row = Bottom - 8; Row < Bottom; ++Row)
+			{
+				Rows.push_back(Picture.GetPixel(Column, Row));
+			}
+			return Rows;
+		};
+		CHECK_FALSE(ReadBandRows(PrefabTile) == ReadBandRows(FolderTile));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
 }

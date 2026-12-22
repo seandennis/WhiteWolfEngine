@@ -32,6 +32,18 @@
 #include <system_error>
 #include <vector>
 
+namespace
+{
+	/** A prefab of one entity that shows nothing. */
+	constexpr std::string_view EmptyPrefab =
+		R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [{"Id": 1, "Components": []}]})";
+
+	/** A prefab of one entity whose mesh has the material Materials/Red.wwmaterial. */
+	constexpr std::string_view CratePrefabNamingRed = R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [
+		{"Id": 1, "Components": [{"Id": 2, "Class": "WStaticMeshComponent", "Properties": {
+			"Mesh": "Engine/Shapes#Cube", "Material": "Materials/Red.wwmaterial"}}]}]})";
+}
+
 TEST_SUITE("Asset commands")
 {
 	TEST_CASE("The commands for the assets of a project fail while no project is open")
@@ -142,6 +154,41 @@ TEST_SUITE("Asset commands")
 		CHECK(Described.HasSucceeded());
 	}
 
+	TEST_CASE("Asset.Import copies a prefab into a folder of the project alone, without the assets that it names")
+	{
+		FAssetCommandTest Test;
+		Test.WriteMaterial("Red.wwmaterial");
+		const std::filesystem::path Source = Test.WriteText("Crate.wwprefab", CratePrefabNamingRed);
+
+		const FCommandResult Result = Test.Import(Source, "Prefabs");
+
+		INFO("Error: ", Result.GetError());
+		REQUIRE(Result.HasSucceeded());
+		CHECK(WriteTestJson(Result.GetValue()) ==
+			R"({"File":"Prefabs/Crate.wwprefab","Assets":[{"Path":"Prefabs/Crate.wwprefab","Class":"WPrefab"}],)"
+			R"("Warnings":["the prefab names the asset Materials/Red.wwmaterial, which cannot be loaded: the content )"
+			R"(directory has no file \"Materials/Red.wwmaterial\""]})");
+		CHECK(ListTestDirectory(Test.GetContentDirectory()) ==
+			std::vector<std::string>{"Prefabs", "Prefabs/Crate.wwprefab"});
+
+		// Asset.Describe says the same of it.
+		const FCommandResult Described = Test.Execute("Asset.Describe", R"({"File": "Prefabs/Crate.wwprefab"})");
+		INFO("Error: ", Described.GetError());
+		REQUIRE(Described.HasSucceeded());
+		CHECK(Described.GetValue() == Result.GetValue());
+	}
+
+	TEST_CASE("Asset.Capture refuses a prefab, which has no picture")
+	{
+		FAssetCommandTest Test;
+		REQUIRE(Test.Import(Test.WriteText("Crate.wwprefab", EmptyPrefab), "Prefabs").HasSucceeded());
+
+		const FCommandResult Result = Test.Execute("Asset.Capture", R"({"Asset": "Prefabs/Crate.wwprefab"})");
+
+		CHECK_FALSE(Result.HasSucceeded());
+		CHECK(Result.GetError() == "\"Prefabs/Crate.wwprefab\" is a WPrefab, which has no picture.");
+	}
+
 	TEST_CASE("Asset.Import with an empty folder puts the file at the top of the content directory")
 	{
 		FAssetCommandTest Test;
@@ -209,8 +256,8 @@ TEST_SUITE("Asset commands")
 			Source = Test.WriteText("Notes.txt", "Some notes");
 			ExpectedStart = "'" + FFileHelper::PathToUtf8(Source) +
 				"' is not a kind of file that can be imported: a model is a .gltf or .glb file, a picture a .png, .jpg "
-				"or .jpeg file, an environment a .hdr file, a material a .wwmaterial file, and a sound a .wav or .flac "
-				"file.";
+				"or .jpeg file, an environment a .hdr file, a material a .wwmaterial file, a sound a .wav or .flac "
+				"file, and a prefab a .wwprefab file.";
 			NotLeftBehind = Test.GetContentDirectory() / "Notes.txt";
 		}
 		SUBCASE("A sound file that is no sound")
@@ -606,6 +653,7 @@ TEST_SUITE("Asset commands")
 		REQUIRE(Test.Import(Test.WriteEnvironment("Evening.hdr")).HasSucceeded());
 		REQUIRE(Test.Import(Test.WriteMaterial("Red.wwmaterial"), "Materials").HasSucceeded());
 		REQUIRE(Test.Import(Test.WriteSound("Click.wav", 2, 44100, {1, 2}), "Sounds").HasSucceeded());
+		REQUIRE(Test.Import(Test.WriteText("Crate.wwprefab", EmptyPrefab), "Prefabs").HasSucceeded());
 		// A scene is a file of the content directory, but not an asset.
 		REQUIRE(Test.Execute("Scene.Save", R"({"Path": "Scenes/Level.json"})").HasSucceeded());
 
@@ -613,8 +661,8 @@ TEST_SUITE("Asset commands")
 
 		REQUIRE(Result.HasSucceeded());
 		CHECK(WriteTestJson(Result.GetValue()) ==
-			R"(["Engine/Shapes","Evening.hdr","Materials/Red.wwmaterial","Models/Square.gltf","Sounds/Click.wav",)"
-			R"("Textures/Wood.png"])");
+			R"(["Engine/Shapes","Evening.hdr","Materials/Red.wwmaterial","Models/Square.gltf","Prefabs/Crate.wwprefab",)"
+			R"("Sounds/Click.wav","Textures/Wood.png"])");
 	}
 
 	TEST_CASE("Asset.Import of a material file says what it could not give the material, as a model does")

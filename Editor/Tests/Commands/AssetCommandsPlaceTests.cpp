@@ -4,6 +4,7 @@
 #include "Editor.h"
 #include "History/UndoHistory.h"
 #include "Json/JsonValue.h"
+#include "Logging/LogMessage.h"
 #include "Math/Quat.h"
 #include "Math/Transform.h"
 #include "Math/Vector.h"
@@ -17,12 +18,15 @@
 #include "Rendering/Texture.h"
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
+#include "Scene/SceneSerializer.h"
 #include "TestEditorObjects.h"
+#include "TestSupport/ScopedLogCapture.h"
 
 #include <doctest/doctest.h>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/trigonometric.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <format>
 #include <optional>
@@ -416,6 +420,27 @@ TEST_SUITE("Asset commands for placing")
 		CHECK_FALSE(Test.Editor.GetHistory().CanUndo());
 		Test.Editor.StopPlay();
 		CHECK(Test.Editor.GetScene().GetAllEntities().empty());
+	}
+
+	TEST_CASE("Asset.Place refuses a prefab by the name of its file, without loading it, and places nothing")
+	{
+		FAssetCommandTest Test;
+		const FScopedLogCapture Capture;
+		WriteTestGltfFile(Test.GetContentDirectory() / "Prefabs" / "Crate.wwprefab",
+			R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [{"Id": 1, "Components": []}]})");
+		const std::string SceneBefore = FSceneSerializer::SaveToText(Test.Editor.GetScene());
+		const std::vector<std::string> StepsBefore = Test.Editor.GetHistory().GetUndoStepNames();
+
+		const FCommandResult Result = Test.Execute("Asset.Place", R"({"Asset": "Prefabs/Crate.wwprefab"})");
+
+		CHECK_FALSE(Result.HasSucceeded());
+		CHECK(Result.GetError() == "\"Prefabs/Crate.wwprefab\" is a prefab, which Asset.Place does not place yet.");
+		CHECK(FAssetManager::FindLoadedPackage("Prefabs/Crate.wwprefab") == nullptr);
+		const std::vector<FLogMessage> Messages = Capture.GetMessages();
+		CHECK(std::ranges::none_of(Messages,
+			[](const FLogMessage& Message) { return Message.Text.starts_with("Loaded 'Prefabs/Crate.wwprefab'"); }));
+		CHECK(FSceneSerializer::SaveToText(Test.Editor.GetScene()) == SceneBefore);
+		CHECK(Test.Editor.GetHistory().GetUndoStepNames() == StepsBefore);
 	}
 
 	TEST_CASE("Asset.Place says why it cannot place an asset, and places nothing")

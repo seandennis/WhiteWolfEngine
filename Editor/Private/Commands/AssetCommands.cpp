@@ -247,8 +247,8 @@ namespace
 		{
 			return FCommandResult::Failure(std::format(
 				"'{}' is not a kind of file that can be imported: a model is a .gltf or .glb file, a picture "
-				"a .png, .jpg or .jpeg file, an environment a .hdr file, a material a .wwmaterial file, and a sound "
-				"a .wav or .flac file.",
+				"a .png, .jpg or .jpeg file, an environment a .hdr file, a material a .wwmaterial file, a sound a "
+				".wav or .flac file, and a prefab a .wwprefab file.",
 				SourceText));
 		}
 
@@ -822,6 +822,11 @@ namespace
 				"\"{}\" is a sound, which is not placed: it is heard, and there is nothing of it to see.", AssetPath);
 			return std::nullopt;
 		}
+		if (FileKind == EContentKind::Prefab)
+		{
+			OutError = std::format("\"{}\" is a prefab, which Asset.Place does not place yet.", AssetPath);
+			return std::nullopt;
+		}
 		if (Path.Key.empty() && FileKind == EContentKind::Model)
 		{
 			return FPlaceable{EContentKind::Model, nullptr};
@@ -1027,8 +1032,9 @@ void FAssetCommands::Register(FCommandRegistry& Registry)
 	Registry.Register(
 		{"Asset.Import",
 			"Copies a model (.gltf, .glb), a picture (.png, .jpg, .jpeg), an environment (.hdr), a material "
-			"(.wwmaterial) or a sound (.wav, .flac) into the content directory of the project, with the files a "
-			".gltf file keeps its data in, and loads it. Replaces no file of the project: a file that a .gltf file "
+			"(.wwmaterial), a sound (.wav, .flac) or a prefab (.wwprefab) into the content directory of the project, "
+			"with the files a .gltf file keeps its data in, and loads it. A prefab is copied alone: the assets that "
+			"it names are not copied with it. Replaces no file of the project: a file that a .gltf file "
 			"keeps its data in and that the project has already, byte for byte, is shared with it. Returns the file's "
 			"name in the project, the path and class of every asset in it, and what was left out, such as a texture "
 			"of a material that the project does not have.",
@@ -1043,10 +1049,10 @@ void FAssetCommands::Register(FCommandRegistry& Registry)
 
 	Registry.Register(
 		{"Asset.List",
-			"Returns the asset files of the project, every model, picture, environment, material and sound in its "
-			"content directory, and the files of assets that the engine has built in, such as \"Engine/Shapes\" with a "
-			"cube, a sphere and a plane. By name, in the order of the names. A file whose name no text can hold is "
-			"left out, and a warning in the log says where it is. Without a project, the built-in ones alone.",
+			"Returns the asset files of the project, every model, picture, environment, material, sound and prefab in "
+			"its content directory, and the files of assets that the engine has built in, such as \"Engine/Shapes\" "
+			"with a cube, a sphere and a plane. By name, in the order of the names. A file whose name no text can hold "
+			"is left out, and a warning in the log says where it is. Without a project, the built-in ones alone.",
 			{},
 			ECommandEffect::LeavesScene},
 		ListAssets);
@@ -1155,8 +1161,8 @@ void FAssetCommands::Register(FCommandRegistry& Registry)
 			"Object.SetProperty gives that one the environment instead. The entity's origin goes to Location. With "
 			"Normal as well, the entity rests on the surface there instead: it is moved along Normal until the box of "
 			"what it shows touches the surface at Location, with the middle of the box over Location, as a thing put "
-			"down on a floor, against a wall or below a ceiling is. Pictures, materials, sounds and scenes are not "
-			"placed.",
+			"down on a floor, against a wall or below a ceiling is. Pictures, materials, sounds, prefabs and scenes "
+			"are not placed.",
 			{FCommandParameter::Required("Asset",
 				 ECommandArgumentType::String,
 				 "The asset's path, as Asset.List and Asset.Describe give it: \"Models/Crate.glb\" for a whole model, "
@@ -1187,7 +1193,8 @@ void FAssetCommands::Register(FCommandRegistry& Registry)
 			"seen from in front, to the side and above. A sound is shown as its waveform, Size wide and half as "
 			"high: in each column a line from the lowest to the highest of the samples of the time that the column "
 			"stands for, of all its channels, with 1 at the top edge and -1 at the bottom, so that silence is a "
-			"line across the middle. It shows an asset without putting it into the scene, changes nothing, "
+			"line across the middle. A prefab has no picture. It shows an asset without putting it into the scene, "
+			"changes nothing, "
 			"and works while a game plays. Returns the asset and the size of the picture. A material, a mesh or a "
 			"model needs Vulkan 1.3, on a graphics card or in software; the first such picture opens it, which takes a "
 			"moment.",

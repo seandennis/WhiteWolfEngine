@@ -16,6 +16,7 @@
 #include "Rendering/StaticMesh.h"
 #include "Rendering/Texture.h"
 #include "Rendering/TextureColorSpace.h"
+#include "Scene/Prefab.h"
 #include "TestSupport/ScopedLogCapture.h"
 
 #include <doctest/doctest.h>
@@ -700,6 +701,8 @@ TEST_SUITE("FAssetManager")
 		CHECK(FAssetManager::IsAssetFile("Click.WAV"));
 		CHECK(FAssetManager::IsAssetFile("Music/Theme.flac"));
 		CHECK(FAssetManager::IsAssetFile("Theme.Flac"));
+		CHECK(FAssetManager::IsAssetFile("Prefabs/A.wwprefab"));
+		CHECK(FAssetManager::IsAssetFile("A.WWPREFAB"));
 		CHECK_FALSE(FAssetManager::IsAssetFile("Theme.mp3"));
 		CHECK_FALSE(FAssetManager::IsAssetFile("Theme.ogg"));
 		CHECK_FALSE(FAssetManager::IsAssetFile("Notes.txt"));
@@ -716,6 +719,7 @@ TEST_SUITE("FAssetManager")
 		const WClass& Texture = *WTexture::StaticClass();
 		const WClass& Environment = *WEnvironmentMap::StaticClass();
 		const WClass& Sound = *WSound::StaticClass();
+		const WClass& Prefab = *WPrefab::StaticClass();
 
 		// A model has meshes, materials and textures.
 		CHECK(FAssetManager::CanHoldAssetsOfClass("Models/Crate.glb", Mesh));
@@ -755,6 +759,23 @@ TEST_SUITE("FAssetManager")
 			CHECK_FALSE(FAssetManager::CanHoldAssetsOfClass(File, Sound));
 		}
 
+		// A prefab file is a prefab, and nothing else is.
+		CHECK(FAssetManager::CanHoldAssetsOfClass("Prefabs/Crate.wwprefab", Prefab));
+		CHECK(FAssetManager::CanHoldAssetsOfClass("Crate.WwPrefab", Prefab));
+		for (const WClass* const Other : {&Mesh, &Material, &Texture, &Environment, &Sound})
+		{
+			CHECK_FALSE(FAssetManager::CanHoldAssetsOfClass("Prefabs/Crate.wwprefab", *Other));
+		}
+		for (const std::string_view File : std::initializer_list<std::string_view>{"Models/Crate.glb",
+				 "Textures/Wood.png",
+				 "Skies/Noon.hdr",
+				 "Materials/Brick.wwmaterial",
+				 "Sounds/Click.wav",
+				 FAssetManager::ShapesFile})
+		{
+			CHECK_FALSE(FAssetManager::CanHoldAssetsOfClass(File, Prefab));
+		}
+
 		// The built-in shapes are meshes.
 		CHECK(FAssetManager::CanHoldAssetsOfClass(FAssetManager::ShapesFile, Mesh));
 		CHECK_FALSE(FAssetManager::CanHoldAssetsOfClass(FAssetManager::ShapesFile, Material));
@@ -774,6 +795,7 @@ TEST_SUITE("FAssetManager")
 			CHECK(FAssetManager::CanHoldAssetsOfClass("Materials/Brick.wwmaterial", *Class));
 			CHECK(FAssetManager::CanHoldAssetsOfClass("Sounds/Click.wav", *Class));
 			CHECK(FAssetManager::CanHoldAssetsOfClass("Music/Theme.flac", *Class));
+			CHECK(FAssetManager::CanHoldAssetsOfClass("Prefabs/Crate.wwprefab", *Class));
 			CHECK(FAssetManager::CanHoldAssetsOfClass(FAssetManager::ShapesFile, *Class));
 			CHECK_FALSE(FAssetManager::CanHoldAssetsOfClass("Notes.txt", *Class));
 		}
@@ -782,7 +804,8 @@ TEST_SUITE("FAssetManager")
 		CHECK_FALSE(FAssetManager::CanHoldAssetsOfClass("Models/Crate.glb", *WAssetPackage::StaticClass()));
 	}
 
-	TEST_CASE("A picture, an environment, a material file and a sound are one asset each, and a model is several")
+	TEST_CASE("A picture, an environment, a material file, a sound and a prefab are one asset each, and a model is "
+			  "several")
 	{
 		CHECK(FAssetManager::IsOneAsset("Textures/Wood.png"));
 		CHECK(FAssetManager::IsOneAsset("Wood.JPEG"));
@@ -790,6 +813,8 @@ TEST_SUITE("FAssetManager")
 		CHECK(FAssetManager::IsOneAsset("Materials/Brick.wwmaterial"));
 		CHECK(FAssetManager::IsOneAsset("Sounds/Click.wav"));
 		CHECK(FAssetManager::IsOneAsset("Music/Theme.FLAC"));
+		CHECK(FAssetManager::IsOneAsset("Prefabs/Crate.wwprefab"));
+		CHECK(FAssetManager::IsOneAsset("Crate.WWPREFAB"));
 		CHECK_FALSE(FAssetManager::IsOneAsset("Models/Crate.glb"));
 		CHECK_FALSE(FAssetManager::IsOneAsset("Models/Crate.gltf"));
 		CHECK_FALSE(FAssetManager::IsOneAsset(FAssetManager::ShapesFile));

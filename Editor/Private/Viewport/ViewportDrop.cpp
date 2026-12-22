@@ -195,6 +195,10 @@ FViewportDrop FViewportDrop::Find(const FEditor& Editor,
 	{
 		return MakeRefusal(InPath, "A sound is not placed by itself: it is heard, and there is nothing of it to see.");
 	}
+	if (Kind == EContentKind::Prefab)
+	{
+		return MakeRefusal(InPath, "A prefab is not placed in the viewport yet.");
+	}
 
 	const FRay Ray = Editor.GetViewportCamera().GetPixelRay(Pixel, PictureSize);
 	const FDropPoint Point = FindDropPoint(Editor, Ray);

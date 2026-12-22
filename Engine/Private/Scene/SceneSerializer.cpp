@@ -22,6 +22,7 @@
 #include "Scene/Scene.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <format>
@@ -1698,6 +1699,15 @@ std::string FSceneSerializer::SaveToText(const WScene& Scene)
 bool FSceneSerializer::SaveToFile(const WScene& Scene, const std::filesystem::path& Path, std::string& OutError)
 {
 	return FFileHelper::SaveStringToFile(SaveToText(Scene), Path, OutError);
+}
+
+bool FSceneSerializer::IsPrefabFile(const std::filesystem::path& Path)
+{
+	std::string Extension = FFileHelper::PathToUtf8(Path.extension());
+	std::ranges::transform(Extension,
+		Extension.begin(),
+		[](unsigned char Character) { return static_cast<char>(std::tolower(Character)); });
+	return Extension == PrefabFileExtension;
 }
 
 WScene* FSceneSerializer::LoadFromJson(

@@ -384,6 +384,24 @@ TEST_SUITE("FAssetEditors")
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
 
+	TEST_CASE("A double click on the tile of a prefab opens no tab and no scene")
+	{
+		FBrickTest Test;
+		Test.WriteText("Crate.wwprefab", "A prefab is not read to be shown");
+		Test.Refresh();
+		const std::filesystem::path ScenePath = Test.Editor.GetScenePath();
+
+		Test.DoubleClick("ContentBrowser/Tile/Crate.wwprefab");
+		Test.DrawFrames(NewTabFrameCount + 3);
+
+		CHECK_FALSE(Test.HasItem(TabOf("Crate.wwprefab")));
+		CHECK_FALSE(Test.HasItem(EditorOf("Crate.wwprefab")));
+		CHECK(Test.Editor.GetScenePath() == ScenePath);
+		CHECK(Test.HasItem("Viewport"));
+		// Nothing is read for it, and so nothing is warned of the file that is no prefab.
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
 	TEST_CASE("An asset has one tab, which comes in front when the asset is opened again")
 	{
 		FBrickTest Test;

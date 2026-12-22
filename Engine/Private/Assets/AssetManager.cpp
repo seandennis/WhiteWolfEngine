@@ -6,6 +6,8 @@
 #include "Audio/SoundDecoder.h"
 #include "Core/FileHelper.h"
 #include "Core/FileStamp.h"
+#include "Json/JsonReader.h"
+#include "Json/JsonValue.h"
 #include "Math/Vector.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/WeakObjectPtr.h"
@@ -20,6 +22,8 @@
 #include "Rendering/StaticMesh.h"
 #include "Rendering/Texture.h"
 #include "Rendering/TextureColorSpace.h"
+#include "Scene/Prefab.h"
+#include "Scene/SceneSerializer.h"
 
 #include <algorithm>
 #include <cctype>
@@ -63,6 +67,7 @@ namespace
 		Environment,
 		Material,
 		Sound,
+		Prefab,
 	};
 
 	/** Marks a file as being read for as long as it lives, however the reading ends. */
@@ -115,6 +120,10 @@ namespace
 		{
 			return EAssetFileKind::Sound;
 		}
+		if (FSceneSerializer::IsPrefabFile(Path))
+		{
+			return EAssetFileKind::Prefab;
+		}
 		return EAssetFileKind::Unknown;
 	}
 
@@ -148,7 +157,7 @@ namespace
 	 * @param OutAssets Receives the assets that the file holds at once, each with its key. A picture holds none
 	 * until a texture is asked for.
 	 * @return False, with the reason in OutError, if the file is of no kind that holds assets, is not there or
-	 * cannot be read, or is a material file asked for under another spelling than its directory gives it.
+	 * cannot be read, or is a material or prefab file asked for under another spelling than its directory gives it.
 	 */
 	bool ReadAssetFile(const std::string& File,
 		std::vector<std::pair<std::string, WAsset*>>& OutAssets,
@@ -223,6 +232,38 @@ namespace
 				return false;
 			}
 			OutAssets.emplace_back(std::string(), Sound);
+		}
+		if (Kind == EAssetFileKind::Prefab)
+		{
+			// One file is one prefab, as one is one material: a second object of the same file under another spelling
+			// would keep the document that the file had when it was read, after the file was written over.
+			if (!FAssetManager::HasFileSystemSpelling(File, OutError))
+			{
+				return false;
+			}
+
+			std::string Text;
+			if (!FFileHelper::LoadFileToString(Path, Text, OutError))
+			{
+				return false;
+			}
+			FJsonValue Json;
+			std::string Reason;
+			if (!FJsonReader::Parse(Text, Json, Reason))
+			{
+				OutError = std::format("the prefab \"{}\" cannot be read: it is not valid JSON: {}", File, Reason);
+				return false;
+			}
+
+			// The prefab loads the assets that it names, as it is given its document, and says to the log what it
+			// could not load: a prefab that names itself is read without that reference.
+			WPrefab* const Prefab = NewObject<WPrefab>();
+			if (!Prefab->SetDocument(Json, Reason, &OutWarnings))
+			{
+				OutError = std::format("the prefab \"{}\" cannot be read: {}", File, Reason);
+				return false;
+			}
+			OutAssets.emplace_back(std::string(), Prefab);
 		}
 		return true;
 	}
@@ -391,6 +432,8 @@ bool FAssetManager::CanHoldAssetsOfClass(std::string_view File, const WClass& Cl
 			return CanBeGiven(WMaterial::StaticClass());
 		case EAssetFileKind::Sound:
 			return CanBeGiven(WSound::StaticClass());
+		case EAssetFileKind::Prefab:
+			return CanBeGiven(WPrefab::StaticClass());
 		case EAssetFileKind::Unknown:
 		default:
 			return false;
@@ -405,7 +448,7 @@ bool FAssetManager::IsOneAsset(std::string_view File)
 	}
 	const EAssetFileKind Kind = GetFileKind(FFileHelper::PathFromUtf8(File));
 	return Kind == EAssetFileKind::Picture || Kind == EAssetFileKind::Environment || Kind == EAssetFileKind::Material ||
-		Kind == EAssetFileKind::Sound;
+		Kind == EAssetFileKind::Sound || Kind == EAssetFileKind::Prefab;
 }
 
 std::optional<std::string> FAssetManager::GetAssetFileOfPath(const std::filesystem::path& Path)

@@ -1,6 +1,7 @@
 #include "Scene/Prefab.h"
 
 #include "Assets/AssetManager.h"
+#include "Assets/AssetPackage.h"
 #include "Assets/TestAssets.h"
 #include "Audio/AudioSourceComponent.h"
 #include "Audio/Sound.h"
@@ -23,6 +24,7 @@
 #include "Scene/MissingComponent.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
+#include "Scene/TestPrefabs.h"
 #include "Scene/TestSceneObjects.h"
 #include "TestSupport/ScopedLogCapture.h"
 
@@ -36,6 +38,7 @@
 #include <ostream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace
@@ -1155,5 +1158,165 @@ TEST_SUITE("SpawnPrefab")
 		CHECK(Serialized->GetRelativeTransform() == FTransform::Combine(Long, SavedRoot));
 		CHECK(Reflected->GetRelativeTransform() == FTransform::Combine(Long, SavedRoot));
 		CHECK(CountLoggedProblems(Capture) == 1);
+	}
+}
+
+TEST_SUITE("WPrefab")
+{
+	TEST_CASE(
+		"A prefab file that SavePrefabToJson wrote is loaded as a prefab with its document and the assets that it "
+		"names, which it spawns with after their files are gone")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		const FScopedContentDirectory Content;
+		Content.WriteSquare("Models/Crate.gltf");
+		Content.WriteMaterial("Materials/Red.wwmaterial");
+		FJsonValue Written;
+		{
+			const FScopedTestScene Source;
+			WEntity* const Crate = Source->CreateEntity("Crate");
+			WStaticMeshComponent* const Shown = Crate->AddComponent<WStaticMeshComponent>();
+			std::string LoadError;
+			Shown->Mesh = FAssetManager::Load<WStaticMesh>("Models/Crate.gltf#Meshes/0/Primitives/0", LoadError);
+			Shown->Material = FAssetManager::Load<WMaterial>("Materials/Red.wwmaterial", LoadError);
+			REQUIRE(Shown->Mesh != nullptr);
+			REQUIRE(Shown->Material != nullptr);
+			std::vector<std::string> Warnings;
+			Written = WritePrefab(*Crate, Warnings);
+			CHECK(Warnings.empty());
+		}
+		Content.WriteText("Prefabs/Crate.wwprefab", FJsonWriter::Write(Written, EJsonFormat::Pretty) + "\n");
+		CollectGarbage();
+		std::string Error;
+
+		WPrefab* const Prefab = FAssetManager::Load<WPrefab>("Prefabs/Crate.wwprefab", Error);
+
+		INFO("Error: ", Error);
+		REQUIRE(Prefab != nullptr);
+		CHECK(Prefab->GetAssetPath() == "Prefabs/Crate.wwprefab");
+		CHECK(Prefab->GetDocument() == Written);
+		CHECK(ListDependencyPaths(*Prefab) ==
+			std::vector<std::string>{"Models/Crate.gltf#Meshes/0/Primitives/0", "Materials/Red.wwmaterial"});
+		REQUIRE(Prefab->GetPackage() != nullptr);
+		CHECK(Prefab->GetPackage()->GetWarnings().empty());
+
+		Prefab->AddToRoot();
+		CollectGarbage();
+		std::filesystem::remove_all(Content.GetPath() / "Models");
+		std::filesystem::remove_all(Content.GetPath() / "Materials");
+		const FScopedTestScene Scene;
+		WEntity* const Root = FSceneSerializer::SpawnPrefab(*Prefab, *Scene.Get(), FTransform(), nullptr, Error);
+		Prefab->RemoveFromRoot();
+
+		REQUIRE(Root != nullptr);
+		CHECK(Root->GetName() == "Crate");
+		const WStaticMeshComponent* const Mesh = Cast<WStaticMeshComponent>(Root->GetComponents()[0]);
+		REQUIRE(Mesh != nullptr);
+		REQUIRE(Mesh->Mesh != nullptr);
+		REQUIRE(Mesh->Material != nullptr);
+		CHECK(Mesh->Mesh->GetAssetPath() == "Models/Crate.gltf#Meshes/0/Primitives/0");
+		CHECK(Mesh->Material->GetAssetPath() == "Materials/Red.wwmaterial");
+		CHECK(CountLoggedProblems(Capture) == 0);
+	}
+
+	TEST_CASE("A prefab file that names itself is read without that reference, with a warning of its package")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		const FScopedContentDirectory Content;
+		Content.WriteText("Prefabs/Self.wwprefab",
+			R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [{"Id": 1, "Components": [
+				{"Id": 2, "Class": "WTestPrefabComponent", "Properties": {"Prefab": "Prefabs/Self.wwprefab"}}]}]})");
+		std::string Error;
+
+		WPrefab* const Prefab = FAssetManager::Load<WPrefab>("Prefabs/Self.wwprefab", Error);
+
+		INFO("Error: ", Error);
+		REQUIRE(Prefab != nullptr);
+		CHECK(Prefab->GetDependencies().empty());
+		REQUIRE(Prefab->GetPackage() != nullptr);
+		CHECK(Prefab->GetPackage()->GetWarnings() ==
+			std::vector<std::string>{
+				"the prefab names the asset Prefabs/Self.wwprefab, which cannot be loaded: the asset file "
+				"\"Prefabs/Self.wwprefab\" refers to itself, directly or through another file"});
+		CHECK(CountLoggedProblems(Capture) == 1);
+	}
+
+	TEST_CASE("A prefab file that names a file which is not there is loaded with a warning of its package")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		const FScopedContentDirectory Content;
+		Content.WriteText("Prefabs/Crate.wwprefab",
+			R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [{"Id": 1, "Components": [
+				{"Id": 2, "Class": "WStaticMeshComponent", "Properties": {
+					"Mesh": "Models/Gone.gltf#Meshes/0/Primitives/0"}}]}]})");
+		std::string Error;
+
+		WPrefab* const Prefab = FAssetManager::Load<WPrefab>("Prefabs/Crate.wwprefab", Error);
+
+		INFO("Error: ", Error);
+		REQUIRE(Prefab != nullptr);
+		CHECK(Prefab->GetDependencies().empty());
+		REQUIRE(Prefab->GetPackage() != nullptr);
+		CHECK(Prefab->GetPackage()->GetWarnings() ==
+			std::vector<std::string>{
+				"the prefab names the asset Models/Gone.gltf#Meshes/0/Primitives/0, which cannot be "
+				"loaded: the content directory has no file \"Models/Gone.gltf\""});
+		CHECK(CountLoggedProblems(Capture) == 1);
+	}
+
+	TEST_CASE("A prefab file that is not a prefab's is refused with the sentence of the load and the reason")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedLogCapture Capture;
+		const FScopedContentDirectory Content;
+		Content.WriteText("Prefabs/Entities.wwprefab",
+			R"({"Format": "WhiteWolfEntities", "Version": 2, "Entities": [{"Id": 1, "Components": []}]})");
+		Content.WriteText("Prefabs/Broken.wwprefab", "{\"Format\": ");
+		Content.WriteText("Prefabs/TwoRoots.wwprefab",
+			R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [
+				{"Id": 1, "Components": []}, {"Id": 2, "Components": []}]})");
+		std::string Error;
+
+		CHECK(FAssetManager::Load("Prefabs/Entities.wwprefab", Error) == nullptr);
+		CHECK(Error ==
+			"the prefab \"Prefabs/Entities.wwprefab\" cannot be read: this is not a prefab: \"Format\" must "
+			"be \"WhiteWolfPrefab\"");
+		CHECK(FAssetManager::Load("Prefabs/Broken.wwprefab", Error) == nullptr);
+		CHECK(Error.starts_with("the prefab \"Prefabs/Broken.wwprefab\" cannot be read: it is not valid JSON: "));
+		CHECK(FAssetManager::Load("Prefabs/TwoRoots.wwprefab", Error) == nullptr);
+		CHECK(Error ==
+			"the prefab \"Prefabs/TwoRoots.wwprefab\" cannot be read: the prefab has more than one entity "
+			"without a \"Parent\", 1 and 2: it has one root, which everything else is below");
+		CHECK(FAssetManager::FindLoadedPackage("Prefabs/Entities.wwprefab") == nullptr);
+		CHECK(FAssetManager::FindLoadedPackage("Prefabs/TwoRoots.wwprefab") == nullptr);
+		CHECK(CountLoggedProblems(Capture) == 0);
+	}
+
+	TEST_CASE("A prefab file is loaded only under the spelling that its directory gives it")
+	{
+		const FScopedSceneTest SceneTest;
+		const FScopedContentDirectory Content;
+		Content.WriteText("Prefabs/Crate.wwprefab",
+			R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [{"Id": 1, "Components": []}]})");
+		// Whether the file system takes one spelling for another is asked of the directory, so that the test holds on
+		// every file system.
+		std::error_code ErrorCode;
+		const bool bIgnoresCapitals =
+			std::filesystem::exists(Content.GetPath() / "Prefabs" / "crate.wwprefab", ErrorCode);
+		CAPTURE(bIgnoresCapitals);
+		std::string Error;
+
+		CHECK(FAssetManager::Load("Prefabs/crate.wwprefab", Error) == nullptr);
+
+		CHECK(Error ==
+			(bIgnoresCapitals ? std::string("the content directory has no file \"Prefabs/crate.wwprefab\", "
+											"only one whose name is spelt differently")
+							  : std::string("the content directory has no file \"Prefabs/crate.wwprefab\"")));
+		WPrefab* const Prefab = FAssetManager::Load<WPrefab>("Prefabs/Crate.wwprefab", Error);
+		INFO("Error: ", Error);
+		CHECK(Prefab != nullptr);
 	}
 }

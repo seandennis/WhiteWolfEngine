@@ -622,6 +622,20 @@ TEST_SUITE("FViewportDrop")
 		}
 	}
 
+	TEST_CASE("A prefab goes nowhere and says why, without loading it")
+	{
+		FAssetCommandTest Test;
+		LookFromFront(Test.Editor);
+		AddCube(Test.Editor, "Box", FVector(0.0));
+
+		const FViewportDrop Drop =
+			FViewportDrop::Find(Test.Editor, EContentKind::Prefab, "Prefabs/Crate.wwprefab", Middle, PictureSize);
+
+		CHECK(Drop.Action == EViewportDropAction::None);
+		CHECK(Drop.Sentence == "A prefab is not placed in the viewport yet.");
+		CHECK(FAssetManager::FindLoadedPackage("Prefabs/Crate.wwprefab") == nullptr);
+	}
+
 	TEST_CASE("Without a project, only what the engine has built in is placed")
 	{
 		const FScopedEditorTest EditorTest;

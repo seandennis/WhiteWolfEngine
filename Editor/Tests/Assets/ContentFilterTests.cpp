@@ -62,6 +62,7 @@ TEST_SUITE("FContentFilter")
 				 EContentKind::Environment,
 				 EContentKind::Material,
 				 EContentKind::Sound,
+				 EContentKind::Prefab,
 				 EContentKind::Scene})
 		{
 			CHECK_FALSE(Filter.HasKind(Kind));
@@ -73,6 +74,25 @@ TEST_SUITE("FContentFilter")
 
 		Filter.ToggleKind(EContentKind::Model);
 		CHECK_FALSE(Filter.HasKind(EContentKind::Model));
+	}
+
+	TEST_CASE("A filter of prefabs keeps a prefab and nothing of another kind")
+	{
+		FContentFilter Filter;
+		Filter.ToggleKind(EContentKind::Prefab);
+
+		CHECK(Filter.HasKind(EContentKind::Prefab));
+		CHECK(Filter.Matches("Crate", EContentKind::Prefab));
+		for (const EContentKind Kind : {EContentKind::Model,
+				 EContentKind::Mesh,
+				 EContentKind::Picture,
+				 EContentKind::Environment,
+				 EContentKind::Material,
+				 EContentKind::Sound,
+				 EContentKind::Scene})
+		{
+			CHECK_FALSE(Filter.Matches("Crate", Kind));
+		}
 	}
 
 	TEST_CASE("A name has to have the text and be of a kind that is asked for")

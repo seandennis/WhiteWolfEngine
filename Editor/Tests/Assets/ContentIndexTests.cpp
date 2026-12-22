@@ -73,6 +73,8 @@ TEST_SUITE("FContentIndex")
 		CHECK(FContentIndex::FindKindOfFile("Click.WAV") == EContentKind::Sound);
 		CHECK(FContentIndex::FindKindOfFile("Theme.flac") == EContentKind::Sound);
 		CHECK(FContentIndex::FindKindOfFile("Theme.Flac") == EContentKind::Sound);
+		CHECK(FContentIndex::FindKindOfFile("Prefabs/Crate.wwprefab") == EContentKind::Prefab);
+		CHECK(FContentIndex::FindKindOfFile("Crate.WwPrefab") == EContentKind::Prefab);
 		CHECK(FContentIndex::FindKindOfFile("Levels/One.wwscene") == EContentKind::Scene);
 
 		// A scene file ends in exactly ".wwscene", as Scene.Open has always taken it.
@@ -103,6 +105,7 @@ TEST_SUITE("FContentIndex")
 		WriteFile(Content / "Sky.hdr");
 		WriteFile(Content / "Level.wwscene");
 		WriteFile(Content / "Click.wav");
+		WriteFile(Content / "Crate.wwprefab");
 		// What is neither an asset nor a scene is left out, as the data a model keeps beside it.
 		WriteFile(Content / "Models" / "Crate.bin");
 		WriteFile(Content / "Notes.txt");
@@ -116,6 +119,7 @@ TEST_SUITE("FContentIndex")
 		CHECK(GetPaths(Index) ==
 			std::vector<std::string>{"Brick.wwmaterial",
 				"Click.wav",
+				"Crate.wwprefab",
 				"Level.wwscene",
 				"Models/Crate.glb",
 				"Models/Props/Barrel.gltf",
@@ -124,6 +128,7 @@ TEST_SUITE("FContentIndex")
 				"Sky.hdr"});
 		CHECK(GetKind(Index, "Brick.wwmaterial") == EContentKind::Material);
 		CHECK(GetKind(Index, "Click.wav") == EContentKind::Sound);
+		CHECK(GetKind(Index, "Crate.wwprefab") == EContentKind::Prefab);
 		CHECK(GetKind(Index, "Level.wwscene") == EContentKind::Scene);
 		CHECK(GetKind(Index, "Models/Crate.glb") == EContentKind::Model);
 		CHECK(GetKind(Index, "Models2/a.png") == EContentKind::Picture);
@@ -131,6 +136,7 @@ TEST_SUITE("FContentIndex")
 		CHECK(Index.GetAssetFiles() ==
 			std::vector<std::string>{"Brick.wwmaterial",
 				"Click.wav",
+				"Crate.wwprefab",
 				"Models/Crate.glb",
 				"Models/Props/Barrel.gltf",
 				"Models2/B.png",

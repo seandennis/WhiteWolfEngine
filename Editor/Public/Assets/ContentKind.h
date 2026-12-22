@@ -26,6 +26,9 @@ enum class EContentKind : uint8
 	/** A WAV or FLAC file, .wav or .flac: one sound. */
 	Sound,
 
+	/** A prefab file, .wwprefab: one prefab, a tree of entities that is placed into scenes. */
+	Prefab,
+
 	/** A scene file, .wwscene: no asset, but what Scene.Open opens. */
 	Scene
 };

@@ -145,6 +145,10 @@ std::optional<EContentKind> FContentIndex::FindKindOfFile(std::string_view File)
 	{
 		return EContentKind::Sound;
 	}
+	if (FSceneSerializer::IsPrefabFile(Path))
+	{
+		return EContentKind::Prefab;
+	}
 	const bool bIsPicture =
 		FAssetManager::IsOneAsset(File) && FAssetManager::CanHoldAssetsOfClass(File, *WTexture::StaticClass());
 	WW_CHECKF(bIsPicture, "The asset manager loads a kind of file that the content index does not know: '{}'", File);

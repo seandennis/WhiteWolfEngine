@@ -132,6 +132,15 @@ public:
 	 */
 	static constexpr std::string_view FileExtension = ".wwscene";
 
+	/**
+	 * The end of the name that a prefab file is given, as in "Prefabs/Crate.wwprefab": a file that holds the document
+	 * of one prefab, which the asset manager loads as a WPrefab (D-135).
+	 */
+	static constexpr std::string_view PrefabFileExtension = ".wwprefab";
+
+	/** Returns true if the name of a file ends in PrefabFileExtension, in any case of letters. */
+	ENGINE_API static bool IsPrefabFile(const std::filesystem::path& Path);
+
 	/** Returns the scene as a JSON document. */
 	ENGINE_API static FJsonValue SaveToJson(const WScene& Scene);
 
