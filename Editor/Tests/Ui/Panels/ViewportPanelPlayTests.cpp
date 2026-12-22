@@ -590,6 +590,7 @@ TEST_SUITE("FViewportPanel giving a game its keys and mouse")
 		Test.Editor.StopPlay();
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
+
 	TEST_CASE("A button pressed on the picture is the game's until it comes up, also over another panel")
 	{
 		FEditorUiTest Test;

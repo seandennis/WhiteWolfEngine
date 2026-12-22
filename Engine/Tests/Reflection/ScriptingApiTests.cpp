@@ -193,6 +193,7 @@ TEST_SUITE("Scripting API")
 			}
 		}
 	}
+
 	TEST_CASE("A script makes entities, finds them by name and destroys them with everything below them")
 	{
 		const FScopedSceneTest SceneTest;
