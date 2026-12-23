@@ -96,7 +96,7 @@ Build\windows\Binaries\Debug\EngineTests.exe --test-case="*Parse*"
 - `EngineTests.HidesClassesLoadedWithoutTheManager` is a CTest entry that runs one test case by itself, which the run of all tests skips (`doctest::skip()`): it needs a process that has loaded no test plugin's library yet, and loads them without the plugin manager. A test that needs such a process gets a CTest entry of its own in the same way, with `--no-skip`, and the entry fails where no test case has its name, so that renaming the test cannot pass unseen: `EngineTests.NamesClassesLoadedWithoutTheManager` is another, for `WClass::GetClassesOfPlugin`, `EngineTests.RefusesBeforeItLoads` another, for a set of plugins that lacks a dependency, refused before a library that the system can load is loaded, and `ChronoPhysicsTests.ReadsTheDefaultPluginDirectory` one of a plugin's tests, in `Plugins/ChronoPhysics/CMakeLists.txt`, for the directory that the plugin manager reads when it is first asked.
 - `EngineTests.DetectsMemoryLeaks` is a CTest entry that leaks memory on purpose and passes only if the leak is reported. It exists in MSVC Debug builds and under `linux-sanitize`, the builds that can detect leaked allocations.
 - A test executable's `main` starts with `FProcessDiagnostics::DisableErrorDialogs()` and `FProcessDiagnostics::EnableMemoryLeakReport()`, so a crash cannot hang the run in a dialog and leaks are reported at exit.
-- `CMake.RemovesStalePluginDescriptors` is a CTest entry that runs `CMake/Tests/StalePluginDescriptorsTests.cmake` as a script: it lays out directories of binaries in `Build/<preset>/TestOutput/` and checks what `ww_remove_stale_plugin_descriptors` removes. A function of the build that can run in a script is tested like that.
+- `CMake.RemovesStalePluginDescriptors` is a CTest entry that runs `CMake/Tests/StalePluginDescriptorsTests.cmake` as a script: it lays out directories of binaries in `Build/<preset>/TestOutput/` and checks what `ww_remove_stale_plugin_descriptors` removes. A function of the build that can run in a script is tested like that. `CMake.FixesPinnedSources` runs `CMake/Tests/ChronoSourceFixesTests.cmake` in the same way: it writes small files there and checks which `ww_fix_pinned_source` changes and which it leaves as they were (D-124). It downloads nothing, so it runs with every plugin off too.
 - `CodeStyle.ClangFormat` is a CTest entry that runs the format check. It reports **Skipped** (not Passed) when clang-format 18 is not installed; install it rather than committing unchecked code.
 - Test files mirror the source tree and are named `<Subject>Tests.cpp`, for example `Engine/Tests/Core/VersionTests.cpp` tests `Engine/Public/Core/Version.h`.
 - Group the cases for a type in `TEST_SUITE("<TypeName>")`. Name each `TEST_CASE` as a sentence that states the expected behaviour.
@@ -127,7 +127,8 @@ CMake/                    Build helpers
   WhiteWolfThirdParty.cmake         Pinned engine and editor dependencies (glm, GLFW, Vulkan-Headers, NVRHI, glslang,
                                     stb, cgltf, miniaudio, Dear ImGui)
   WhiteWolfThirdPartyTesting.cmake  Pinned test-only dependencies (doctest)
-  Tests/                            Tests of the build's functions, run as scripts (StalePluginDescriptorsTests.cmake)
+  Tests/                            Tests of the build's functions, run as scripts (StalePluginDescriptorsTests.cmake,
+                                    ChronoSourceFixesTests.cmake)
 Engine/                   The core engine module (WhiteWolfEngine.dll)
   CMakeLists.txt
   Public/                 Headers other modules may include
@@ -356,7 +357,8 @@ Plugins/                  The plugins of the product; CMakeLists.txt adds each b
   ChronoPhysics/          Physics on Project Chrono (ChronoPhysics.dll, D-124, D-125, D-126)
     ChronoPhysics.wwplugin  The plugin's descriptor
     CMake/                Chrono.cmake: the pins of Project Chrono and Eigen, their download, Chrono's configure and
-                          the target BuildChronoCore; BuildChrono.cmake: the build of Chrono's core library
+                          the target BuildChronoCore; ChronoSourceFixes.cmake: what the build puts right in the
+                          downloaded source of Chrono; BuildChrono.cmake: the build of Chrono's core library
     Public/               ChronoSystem.h (FChronoSystem: a Chrono system, set up as the plugin needs it, and stepped with
                           what is to be done before and after each of its sub-steps), ChronoCollisionStatistics.h
                           (FChronoCollisionStatistics: how much work its collision system has done, for the tests
@@ -734,6 +736,7 @@ Sounds play in games, from audio source components, as an audio listener hears t
 - Fetch with CMake `FetchContent`, pinned to a full commit SHA with the release tag in a comment, and marked `SYSTEM` so its headers cannot break warnings-as-errors. A large one may be fetched as the archive of its pinned commit, checked by its hash (D-005).
 - A dependency that only a plugin needs is fetched inside that plugin's CMake option, so a disabled plugin downloads and compiles nothing.
 - A library that cannot be a subproject of this build, as Project Chrono, which uses `CMAKE_SOURCE_DIR` throughout, is downloaded only (a `SOURCE_SUBDIR` that has no `CMakeLists.txt`), configured as a project of its own while the engine is configured, built by a target of the engine's build for the configuration that is built, and linked through an imported target that has its include directories, which are then external to the compiler, and none of its compile or link options (`Plugins/ChronoPhysics/CMake/Chrono.cmake`, D-124).
+- A fix that upstream made after the pinned version comes into the build as a change that the configure makes in the downloaded source, as `Plugins/ChronoPhysics/CMake/ChronoSourceFixes.cmake` does for Chrono (D-124): the text that is replaced, the text that replaces it, the SHA-256 of the file's text before and after, and upstream's commit. It never comes as a copy of the source or a patch file in this repository, and a source that is neither the pinned nor the fixed one stops the configure.
 - Third-party types stay out of engine public headers unless the specification says otherwise.
 - Record every dependency in `docs/DECISIONS.md`: what it is, its version and licence, and why it was chosen.
 

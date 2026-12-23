@@ -1,13 +1,15 @@
 # Project Chrono for the ChronoPhysics plugin (D-124).
 #
 # Chrono 10.0.0 cannot be added to this build as a subproject: its CMake uses CMAKE_SOURCE_DIR and CMAKE_BINARY_DIR
-# throughout and sets properties on Eigen's target. So it is only downloaded here, configured as a project of its own
-# while the engine is configured, and its core library is built for one configuration at a time while the engine is
-# built, by the target BuildChronoCore, which runs BuildChrono.cmake beside this file.
+# throughout and sets properties on Eigen's target. So it is only downloaded here, its source is put right where
+# upstream has since fixed it (ChronoSourceFixes.cmake beside this file), it is configured as a project of its own while
+# the engine is configured, and its core library is built for one configuration at a time while the engine is built, by
+# the target BuildChronoCore, which runs BuildChrono.cmake beside this file.
 #
-# What decides how Chrono is built is this file, BuildChrono.cmake, the generator and the compiler, and nothing else.
-# Chrono's configure keeps a stamp of all but BuildChrono.cmake (WhiteWolfConfigure.stamp in its build tree), and
-# continuous integration keeps Chrono's build in a cache whose key is a hash of that stamp and of BuildChrono.cmake.
+# What decides how Chrono is built is this file, ChronoSourceFixes.cmake, BuildChrono.cmake, the generator and the
+# compiler, and nothing else. Chrono's configure keeps a stamp of all but BuildChrono.cmake (WhiteWolfConfigure.stamp in
+# its build tree), and continuous integration keeps Chrono's build in a cache whose key is a hash of that stamp and of
+# BuildChrono.cmake.
 #
 # Sets:
 #   WW_CHRONO_SOURCE_DIR    Chrono's sources
@@ -21,6 +23,7 @@
 # and declares the target BuildChronoCore.
 
 include(FetchContent)
+include("${CMAKE_CURRENT_LIST_DIR}/ChronoSourceFixes.cmake")
 
 # Chrono is built in its Debug or its Release for each configuration of the engine, in one build tree, which takes a
 # generator of several configurations. Asked before anything is downloaded.
@@ -34,7 +37,8 @@ endif()
 
 # Project Chrono: rigid body dynamics and collision for the ChronoPhysics plugin (BSD-3-Clause). Release 10.0.0.
 # Downloaded only: Chrono cannot be a subproject (D-124), so it is configured and built as a project of its own. The
-# archive of the pinned commit is checked by its hash (D-005).
+# archive of the pinned commit is checked by its hash (D-005), and 10.0.0 is built with the fixes of
+# ChronoSourceFixes.cmake, which are made in the downloaded source.
 FetchContent_Declare(chrono
     URL https://github.com/projectchrono/chrono/archive/9faf13dd8f1128dd75ed233a9627027b0422c3f7.tar.gz
     URL_HASH SHA256=20f35ae6b56830cecfdccabada6a751a79a1ddb5fe3e3a5a009d1762d8beb376
@@ -55,6 +59,8 @@ set(WW_CHRONO_SOURCE_DIR "${chrono_SOURCE_DIR}")
 set(WW_CHRONO_BUILD_DIR "${chrono_BINARY_DIR}")
 set(WW_EIGEN_SOURCE_DIR "${eigen_SOURCE_DIR}")
 set(WW_CHRONO_INSTALL_DIR "${FETCHCONTENT_BASE_DIR}/chrono-install")
+
+ww_apply_chrono_source_fixes("${WW_CHRONO_SOURCE_DIR}")
 
 # Chrono names its Debug library with the postfix _d, on every system (DEBUG_POSTFIX in its src/chrono/CMakeLists.txt).
 foreach(config DEBUG RELEASE)
@@ -210,13 +216,15 @@ endfunction()
 function(ww_configure_chrono)
     ww_describe_chrono_configure(initial_cache)
 
-    # What decides Chrono's build: this file, with the pinned versions and the options, the settings above, and the
-    # generator and compiler of the engine. The compiler's major version is enough: a newer compiler of the same
-    # major version builds what links with the same library.
+    # What decides Chrono's build: this file, with the pinned versions and the options, the fixes of Chrono's source,
+    # the settings above, and the generator and compiler of the engine. The compiler's major version is enough: a newer
+    # compiler of the same major version builds what links with the same library.
     file(SHA256 "${CMAKE_CURRENT_FUNCTION_LIST_FILE}" this_file_hash)
+    file(SHA256 "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ChronoSourceFixes.cmake" source_fixes_hash)
     string(REGEX MATCH "^[0-9]+" compiler_major_version "${CMAKE_CXX_COMPILER_VERSION}")
     string(CONCAT key_text
         "Chrono.cmake: ${this_file_hash}\n"
+        "ChronoSourceFixes.cmake: ${source_fixes_hash}\n"
         "Generator: ${CMAKE_GENERATOR}\n"
         "Generator platform: ${CMAKE_GENERATOR_PLATFORM}\n"
         "Generator toolset: ${CMAKE_GENERATOR_TOOLSET}\n"

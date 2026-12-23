@@ -53,6 +53,14 @@ A library that cannot be a subproject, because its CMake uses `CMAKE_SOURCE_DIR`
 - Link it through an `IMPORTED` target written by hand, with its include directories and the definitions that decide how its types are laid out, and none of its compile or link options: those that a library puts on its users switch warnings off in first-party code.
 - In CI, build that target in a step of its own and keep its install directory in the cache, under a key that is a hash of exactly what its build stamp holds, restored after the configure that writes the configure's stamp: a key that misses something the stamp holds is found while the build runs again, and is then never saved.
 
+A mistake of the pinned version that upstream has fixed since, and that cannot wait for a release, is fixed in the downloaded source while the engine is configured, as `Plugins/ChronoPhysics/CMake/ChronoSourceFixes.cmake` does for Chrono (D-124), with one call of `ww_fix_pinned_source` for each file, which replaces one text of it, as a second call for the same file would find neither of its hashes:
+
+- Give it the text that is replaced, which the file has exactly once, upstream's text that replaces it, and two hashes, and write above the call what was wrong, in which version, and upstream's commit by hash, date and title.
+- The hashes are the SHA-256 of the file's text without carriage returns, in small letters: of the pinned file, and of the same text with the replacement made. Take the first from a source as it was downloaded, before any fix, and work the second out from that text, not from what the function's error says that it made; then see that the configure accepts both.
+- Test what the fix changes, and see that test fail against the library without the fix.
+- When the pin moves, take out every fix that the new version has, and make the others anew where the file has changed, with new hashes: the configure stops while a file that is fixed has neither hash. A fix that is added, changed or taken out builds the library again, so the file is part of the key of its build.
+- A fix that is changed or taken out while the pin stays is not undone in a build directory whose source has it: remove `chrono-src` and `chrono-subbuild` below `Build/<configure preset>/_deps/` there first, and the next configure downloads the source again. Otherwise a fix that was taken out stays in what is built there, and a fix that was changed stops the configure.
+
 ## 3. Contain
 
 - Link it `PRIVATE` to the module that uses it unless its types are part of that module's public API.

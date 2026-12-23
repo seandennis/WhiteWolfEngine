@@ -105,7 +105,7 @@ The tool `Editor.ListCommands` describes all the others. A session usually begin
 | [Dear ImGui](https://github.com/ocornut/imgui) | 1.93.0, docking branch | MIT | Laying out the editor's user interface (not part of exported games) |
 | [glslang](https://github.com/KhronosGroup/glslang) | 16.6.0 | BSD-3-Clause, Apache-2.0, MIT | Compiles shaders to SPIR-V during the build (not shipped) |
 | [doctest](https://github.com/doctest/doctest) | 2.5.3 | MIT | Unit tests (not shipped) |
-| [Project Chrono](https://github.com/projectchrono/chrono) | 10.0.0 | BSD-3-Clause; the parts compiled into its core: Bullet (zlib), GIMPACT (taken under its BSD option), ConvexDecomposition (BSD-style and MIT), HACD (BSD-3-Clause), HACDv2 (MIT and zlib), tinyobjloader (MIT), libstl (MIT) | Rigid body dynamics and collision, for the ChronoPhysics plugin only |
+| [Project Chrono](https://github.com/projectchrono/chrono) | 10.0.0, with one line fixed as upstream fixed it later (D-124) | BSD-3-Clause; the parts compiled into its core: Bullet (zlib), GIMPACT (taken under its BSD option), ConvexDecomposition (BSD-style and MIT), HACD (BSD-3-Clause), HACDv2 (MIT and zlib), tinyobjloader (MIT), libstl (MIT) | Rigid body dynamics and collision, for the ChronoPhysics plugin only |
 | [Eigen](https://gitlab.com/libeigen/eigen) | 5.0.1 | MPL-2.0 | The linear algebra Project Chrono is written on, for the ChronoPhysics plugin only |
 
 Dependencies are downloaded at configure time, pinned to exact commits. See [`docs/DECISIONS.md`](docs/DECISIONS.md) for why each was chosen.

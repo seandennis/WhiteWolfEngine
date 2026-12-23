@@ -86,4 +86,10 @@ if(WW_BUILD_TESTS)
         COMMAND "${CMAKE_COMMAND}"
             "-DOUTPUT=${CMAKE_BINARY_DIR}/TestOutput"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/CMake/Tests/StalePluginDescriptorsTests.cmake")
+
+    # ww_fix_pinned_source, run as a script on files that the test writes, also where every plugin is off.
+    add_test(NAME CMake.FixesPinnedSources
+        COMMAND "${CMAKE_COMMAND}"
+            "-DOUTPUT=${CMAKE_BINARY_DIR}/TestOutput"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/CMake/Tests/ChronoSourceFixesTests.cmake")
 endif()
