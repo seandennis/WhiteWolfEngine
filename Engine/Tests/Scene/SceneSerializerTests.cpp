@@ -436,7 +436,7 @@ TEST_SUITE("FSceneSerializer")
 
 		REQUIRE(Warnings.size() == 1);
 		CHECK(Mentions(Warnings[0], "WPluginRigidBodyComponent"));
-		CHECK(Mentions(Warnings[0], "not available"));
+		CHECK(Mentions(Warnings[0], "may be a class of the scripts, which are not loaded"));
 		const std::vector<WMissingComponent*> Missing = Scene->GetComponents<WMissingComponent>();
 		REQUIRE(Missing.size() == 1);
 		CHECK(Missing[0]->GetMissingClassName() == "WPluginRigidBodyComponent");
@@ -482,7 +482,7 @@ TEST_SUITE("FSceneSerializer")
 
 		// The scene has the component that is referred to, of a class that the property cannot refer to.
 		REQUIRE(Warnings.size() == 2);
-		CHECK(Mentions(Warnings[0], "the class WGoneComponent is not available in this build"));
+		CHECK(Mentions(Warnings[0], "the class WGoneComponent may be a class of the scripts, which are not loaded"));
 		CHECK(Warnings[1] ==
 			"component 3 (WTestComponent) of entity 1: property \"Partner\": the reference is to a "
 			"WMissingComponent, which is not a WTestComponent");

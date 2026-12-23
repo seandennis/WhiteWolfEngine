@@ -324,9 +324,9 @@ TEST_SUITE("FSceneSerializer plugins")
 			"component 4 of entity 1: \"Plugin\" must be the name of a plugin, not \"\"; the value was ignored",
 			"component 5 of entity 1: \"Plugin\" must be the name of a plugin, not \"WhiteWolfX\"; the value was "
 			"ignored",
-			MakeMissingClassWarning(3, "WGoneComponent is not available in this build"),
-			MakeMissingClassWarning(4, "WGoneComponent is not available in this build"),
-			MakeMissingClassWarning(5, "WGoneComponent is not available in this build"),
+			MakeMissingClassWarning(3, "WGoneComponent may be a class of the scripts, which are not loaded"),
+			MakeMissingClassWarning(4, "WGoneComponent may be a class of the scripts, which are not loaded"),
+			MakeMissingClassWarning(5, "WGoneComponent may be a class of the scripts, which are not loaded"),
 		};
 		CHECK(Warnings == Expected);
 		REQUIRE(Scene->GetRootEntities().size() == 1);

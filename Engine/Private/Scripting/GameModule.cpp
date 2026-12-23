@@ -556,6 +556,11 @@ FGameModule::~FGameModule()
 	}
 }
 
+bool FGameModule::IsLoaded()
+{
+	return LoadedModule != nullptr;
+}
+
 FGameModuleRemains FGameModule::LetGo()
 {
 	FGameModuleRemains Remains;

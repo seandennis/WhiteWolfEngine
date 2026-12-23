@@ -60,7 +60,9 @@ struct FTransform;
  * not the name of a plugin is reported too, and done without. A class is found by its name alone, whatever plugin
  * the file names for it. A component whose class is not available is kept as a WMissingComponent, with the plugin
  * that the file names, so that its data survives the next save; the warning says whether that plugin is not in this
- * build, is not enabled, or is enabled and has no such class.
+ * build, is not enabled, or is enabled and has no such class, or, where the file names no plugin, that the class may
+ * be one of the scripts, which are not loaded, or, while a game module is loaded, that it is no class of the engine,
+ * of an enabled plugin or of the scripts.
  *
  * Some of a scene's entities are written as a document of entities, to be put into a scene again, the same one or
  * another, which is what copying and pasting them is (SaveEntitiesToJson, LoadEntitiesFromJson):

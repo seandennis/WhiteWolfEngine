@@ -331,7 +331,8 @@ void FDetailsPanel::DrawComponent(FUiFrame& Frame, const WComponent& Component)
 	{
 		if (const WMissingComponent* const Missing = Cast<WMissingComponent>(&Component))
 		{
-			// Says which plugin the component misses, and whether this build has it, as the plugins are now.
+			// Says which plugin the component misses, and whether this build has it, or that it may miss the scripts,
+			// as the plugins and the scripts are now.
 			const std::string Line = std::format("The class of this component {}. What the component holds is kept "
 												 "and saved as it was.",
 				WMissingComponent::DescribeUnavailableClass(Missing->GetMissingPluginName()));

@@ -808,7 +808,8 @@ TEST_SUITE("FSceneSerializer entities")
 		// The warnings name the copies.
 		const std::string Kept = "its data is kept and will be saved again unchanged";
 		const std::vector<std::string> Expected = {
-			"component 3 of entity 2: the class WGoneComponent is not available in this build; " + Kept,
+			"component 3 of entity 2: the class WGoneComponent may be a class of the scripts, which are not loaded; " +
+				Kept,
 			"component 4 of entity 2: the class WTestAbstractComponent is abstract; " + Kept,
 			"component 5 of entity 2: the class WScene is not a component class; " + Kept,
 		};
@@ -841,8 +842,8 @@ TEST_SUITE("FSceneSerializer entities")
 		// The reference is found in the document, and nothing is looked for in the scene: what it is to is of a class
 		// that the property cannot refer to, and the warning says that.
 		const std::vector<std::string> Expected = {
-			"component 2 of entity 1: the class WGoneComponent is not available in this build; its data is kept and "
-			"will be saved again unchanged",
+			"component 2 of entity 1: the class WGoneComponent may be a class of the scripts, which are not loaded; "
+			"its data is kept and will be saved again unchanged",
 			"component 3 (WTestComponent) of entity 1: property \"Partner\": the reference is to a WMissingComponent, "
 			"which is not a WTestComponent",
 		};

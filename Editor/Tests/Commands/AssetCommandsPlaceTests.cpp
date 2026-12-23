@@ -489,8 +489,8 @@ TEST_SUITE("Asset commands for placing")
 		INFO("Error: ", Result.GetError());
 		REQUIRE(Result.HasSucceeded());
 		CHECK(WriteTestJson(Result.GetValue()) ==
-			R"({"Id":1,"Warnings":["component 2 of entity 1: the class WNoSuchComponent is not available in this )"
-			R"(build; its data is kept and will be saved again unchanged"]})");
+			R"({"Id":1,"Warnings":["component 2 of entity 1: the class WNoSuchComponent may be a class of the )"
+			R"(scripts, which are not loaded; its data is kept and will be saved again unchanged"]})");
 		const WEntity* const Root = Test.Editor.GetScene().FindEntityById(1);
 		REQUIRE(Root != nullptr);
 		CHECK(Root->GetName() == "Odd");

@@ -714,8 +714,8 @@ TEST_SUITE("SpawnPrefab")
 		CHECK(FJsonWriter::Write(Missing->GetSavedProperties(), EJsonFormat::Compact) == R"({"Hinge":3,"Speed":2.5})");
 		REQUIRE(Warnings.size() == 1);
 		CHECK(Warnings[0] ==
-			std::format("component {} of entity {}: the class WNoSuchComponent is not available in this build; its "
-						"data is kept and will be saved again unchanged",
+			std::format("component {} of entity {}: the class WNoSuchComponent may be a class of the scripts, which "
+						"are not loaded; its data is kept and will be saved again unchanged",
 				Missing->GetId(),
 				Root->GetId()));
 		CHECK(CountLoggedProblems(Capture) == 1);

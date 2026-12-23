@@ -2,6 +2,7 @@
 
 #include "Plugins/PluginDescriptor.h"
 #include "Plugins/PluginManager.h"
+#include "Scripting/GameModule.h"
 
 #include <algorithm>
 #include <format>
@@ -26,7 +27,8 @@ std::string WMissingComponent::DescribeUnavailableClass(std::string_view PluginN
 {
 	if (PluginName.empty())
 	{
-		return "is not available in this build";
+		return FGameModule::IsLoaded() ? "is not a class of the engine, of an enabled plugin or of the scripts"
+									   : "may be a class of the scripts, which are not loaded";
 	}
 
 	const std::vector<FPluginDescriptor> Available = FPluginManager::GetAvailable();

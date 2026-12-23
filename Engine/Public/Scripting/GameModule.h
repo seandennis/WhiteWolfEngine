@@ -118,6 +118,9 @@ public:
 	 */
 	ENGINE_API bool Unload(std::string& OutError);
 
+	/** Returns whether a game module is loaded. */
+	ENGINE_API static bool IsLoaded();
+
 	/** Returns the classes that the module registered, a class after its base class; none once it is unloaded. */
 	const std::vector<WClass*>& GetClasses() const
 	{

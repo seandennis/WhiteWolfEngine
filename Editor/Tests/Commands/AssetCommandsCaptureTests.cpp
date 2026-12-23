@@ -745,8 +745,9 @@ TEST_SUITE("Asset commands capture")
 		}
 		// The copy is made in the stage, whose identifiers go on from what the stage held before it.
 		CHECK(Spawned ==
-			std::vector<std::string>{"Spawning prefab: component 7 of entity 5: the class WNoSuchComponent is not "
-									 "available in this build; its data is kept and will be saved again unchanged"});
+			std::vector<std::string>{
+				"Spawning prefab: component 7 of entity 5: the class WNoSuchComponent may be "
+				"a class of the scripts, which are not loaded; its data is kept and will be saved again unchanged"});
 		RunRequestedCollection();
 		CHECK(CountLoggedErrors(Test.LogCapture) == 0);
 	}
