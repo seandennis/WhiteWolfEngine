@@ -52,6 +52,10 @@ if(TARGET EngineTests)
     add_subdirectory(TestLibraries)
     add_dependencies(EngineTests TestPluginBase TestPluginDependent TestLibrary TestLibraryDependency)
 
+    # The program that the tests of FProcess start (D-137). Building the tests builds it.
+    add_subdirectory(TestPrograms)
+    add_dependencies(EngineTests ProcessTestProgram)
+
     # Proves that the classes of a plugin's library that the system loads without the plugin
     # manager are hidden. The test needs a process that has loaded no test plugin's library yet, so
     # it is skipped in the run of all tests and runs here by itself. A run in which no test case

@@ -262,4 +262,24 @@ TEST_SUITE("FUtf8")
 		CHECK(FUtf8::FromUtf16Mended(std::u16string{u'a', char16_t{0xDFFF}}) == "a" + Replacement);
 		CHECK(FUtf8::FromUtf16Mended(std::u16string{char16_t{0xDC00}, char16_t{0xDC00}}) == Replacement + Replacement);
 	}
+
+	TEST_CASE("ToUtf16 converts every character, to one unit or to a surrogate pair")
+	{
+		CHECK(FUtf8::ToUtf16("") == std::u16string());
+		CHECK(FUtf8::ToUtf16("Caf\xC3\xA9 \xE5\x8B\x87") == u"Caf\xE9 \x52C7");
+		CHECK(FUtf8::ToUtf16(std::string_view("a\0b", 3)) == std::u16string(u"a\0b", 3));
+		// The last units before and after the surrogates, and pairs at both ends of their range.
+		CHECK(FUtf8::ToUtf16("\xED\x9F\xBF\xEE\x80\x80\xEF\xBF\xBF") == u"\xD7FF\xE000\xFFFF");
+		CHECK(FUtf8::ToUtf16("\xF0\x90\x80\x80") == u"\U00010000");
+		CHECK(FUtf8::ToUtf16("\xF0\x9F\x90\xBA!") == u"\U0001F43A!");
+		CHECK(FUtf8::ToUtf16("\xF4\x8F\xBF\xBF") == u"\U0010FFFF");
+	}
+
+	TEST_CASE("ToUtf16 converts nothing of text that is not UTF-8 throughout")
+	{
+		for (const std::string_view Text : {"Caf\xE9", "a\xE2\x82", "\xC0\x80", "\xED\xA0\x80", "\xF4\x90\x80\x80"})
+		{
+			CHECK_FALSE(FUtf8::ToUtf16(Text).has_value());
+		}
+	}
 }

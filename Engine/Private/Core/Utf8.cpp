@@ -198,3 +198,29 @@ std::string FUtf8::FromUtf16Mended(std::u16string_view Text)
 {
 	return *ConvertFromUtf16(Text, ELoneHalf::Replace);
 }
+
+std::optional<std::u16string> FUtf8::ToUtf16(std::string_view Text)
+{
+	constexpr uint32 FirstPaired = 0x10000;
+	std::u16string Result;
+	Result.reserve(Text.size());
+	for (std::size_t Index = 0; Index < Text.size();)
+	{
+		const std::optional<char32_t> Character = ReadCharacter(Text, Index);
+		if (!Character.has_value())
+		{
+			return std::nullopt;
+		}
+		const uint32 CodePoint = static_cast<uint32>(*Character);
+		if (CodePoint < FirstPaired)
+		{
+			Result.push_back(static_cast<char16_t>(CodePoint));
+			continue;
+		}
+		// Ten bits in each half of a surrogate pair, the high half first.
+		const uint32 Bits = CodePoint - FirstPaired;
+		Result.push_back(static_cast<char16_t>(0xD800 + (Bits >> 10)));
+		Result.push_back(static_cast<char16_t>(0xDC00 + (Bits & 0x3FF)));
+	}
+	return Result;
+}

@@ -70,4 +70,11 @@ public:
 	 * not the other half beside it. It never fails, and the text is then other text: for what is only shown.
 	 */
 	ENGINE_API static std::string FromUtf16Mended(std::u16string_view Text);
+
+	/**
+	 * Returns text of UTF-8 as UTF-16, which Windows takes text as: the opposite of FromUtf16.
+	 *
+	 * @return The text, or nothing if it is not UTF-8 throughout.
+	 */
+	ENGINE_API static std::optional<std::u16string> ToUtf16(std::string_view Text);
 };
