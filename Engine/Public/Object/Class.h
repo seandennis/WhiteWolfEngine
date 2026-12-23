@@ -2,12 +2,15 @@
 
 #include "CoreMinimal.h"
 
+#include "Object/ClassObjectCount.h"
 #include "Object/Object.h"
 #include "Reflection/Function.h"
 #include "Reflection/Property.h"
 
 #include <cstddef>
+#include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -66,6 +69,38 @@ public:
 	static WClass* RegisterNativeClass(const FNativeClassDescription& Description);
 
 	/**
+	 * Counts the objects of classes, by going through every object that there is. An object is counted for its own
+	 * class only, not for the base classes of that class.
+	 *
+	 * Called before classes are unregistered, to say what keeps them, and by tests of classes described by hand.
+	 *
+	 * @return The counts, one for each of the classes, in their order.
+	 */
+	static std::vector<FClassObjectCount> CountObjectsOfClasses(std::span<const WClass* const> Classes);
+
+	/**
+	 * Takes classes out of the registry and destroys them, derived classes before their base classes, in whatever
+	 * order they are given. After it they are not found and not listed, and classes of their names can be registered
+	 * again. Whatever the classes own, as their properties and functions, whose code is that of the module that
+	 * registered them, is destroyed before it returns. A reference to one of the classes that a property of an object
+	 * holds, one of a list too, is null after it.
+	 *
+	 * Each of these is a fatal error, checked before anything is changed:
+	 * - a collection is in progress (FGarbageCollector::IsCollectionInProgress);
+	 * - a class is not registered, as one that was unregistered before, or is null;
+	 * - an object of one of the classes exists, also one that is destroyed and that no collection has freed yet;
+	 * - a class that is not among them derives from one of them.
+	 *
+	 * So the classes of WObject and WClass are never unregistered. What cannot be checked is the caller's to see to:
+	 * after it, nothing uses a pointer to one of the classes, to their properties or to their functions, or a
+	 * TObjectPtr to one of the classes that is no property. Nor does anything call the StaticClass of a class written
+	 * in C++, which goes on returning what it registered.
+	 *
+	 * Called when a module's library is to be unloaded, and by tests of classes described by hand (D-138).
+	 */
+	static void UnregisterClasses(std::span<WClass* const> Classes);
+
+	/**
 	 * Returns the registered class with the given name, or null if there is none or it is a class of a plugin that
 	 * is not active (D-116).
 	 */
@@ -90,9 +125,9 @@ public:
 	static std::vector<WClass*> GetClassesOfPlugin(std::string_view InPluginName);
 
 	/**
-	 * Returns a number that is one higher after each class that is registered, and changes for nothing else. Whoever
-	 * keeps something that it worked out from the registered classes keeps the revision with it, and works it out again
-	 * once the revision is another (D-138).
+	 * Returns a number that is one higher after each class that is registered or unregistered, and changes for nothing
+	 * else. Whoever keeps something that it worked out from the registered classes keeps the revision with it, and
+	 * works it out again once the revision is another (D-138).
 	 */
 	static uint64 GetRegistryRevision();
 
@@ -115,6 +150,13 @@ public:
 	{
 		return PluginName;
 	}
+
+	/**
+	 * Returns the file of the library or the program whose code registered this class, as the system names it: the same
+	 * text for every class of one module. Empty for a class that was described by hand without its StaticClass
+	 * (FNativeClassDescription::GetStaticClass), which comes from no module.
+	 */
+	std::filesystem::path GetModuleFile() const;
 
 	/** Returns the direct base class, or null for WObject's class. */
 	WClass* GetSuperClass() const

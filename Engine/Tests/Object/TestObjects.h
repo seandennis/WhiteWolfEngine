@@ -84,6 +84,17 @@ public:
 	TObjectPtr<WObject> Extra;
 };
 
+/** An object with a list of references to objects of any class. */
+WCLASS()
+class WTestListObject : public WObject
+{
+	WW_DECLARE_CLASS(WTestListObject, WObject)
+
+public:
+	WPROPERTY()
+	std::vector<TObjectPtr<WObject>> Objects;
+};
+
 /** A class that cannot be instantiated. It is registered by hand, without WCLASS(), which must keep working. */
 class WTestAbstractObject : public WObject
 {

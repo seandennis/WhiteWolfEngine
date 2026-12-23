@@ -8,6 +8,7 @@
 #include "Platform/NativeLibrary.h"
 #include "Plugins/PluginManager.h"
 #include "Scene/Component.h"
+#include "Scene/Entity.h"
 #include "TestSupport/ScopedTempDirectory.h"
 #include "TestSupport/ScopedTestPlugins.h"
 
@@ -17,7 +18,9 @@
 #include <array>
 #include <cstddef>
 #include <filesystem>
+#include <optional>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace
@@ -34,6 +37,13 @@ namespace
 	{
 		const std::vector<WClass*> Classes = WClass::GetAllClasses();
 		return std::ranges::find(Classes, Class) != Classes.end();
+	}
+
+	/** Returns whether two paths name one file. */
+	bool IsSameFile(const std::filesystem::path& First, const std::filesystem::path& Second)
+	{
+		std::error_code Error;
+		return std::filesystem::equivalent(First, Second, Error) && !Error;
 	}
 
 	/** Returns the names of classes, in the order of the names. */
@@ -207,6 +217,29 @@ TEST_SUITE("WClass")
 		CHECK(WClass::FindByName(ClassRegisteredWithoutStaticClass) == WithoutStaticClass);
 		CHECK(IsListed(WithoutStaticClass));
 		CHECK(IsListed(WTestObject::StaticClass()));
+	}
+
+	TEST_CASE("A class names the file of the module that registered it, in one text for all classes of the engine")
+	{
+		const FScopedTestPlugins Plugins;
+		ActivatePlugins({"TestPluginBase"});
+		WClass* const WithoutStaticClass = WClass::RegisterNativeClass(DescribeTestClass("WTestClassOfNoModule"));
+
+		// Whoever tells the engine's classes from others by this compares the texts, letter for letter.
+		const std::filesystem::path EngineFile = WEntity::StaticClass()->GetModuleFile();
+		CHECK(IsSameFile(EngineFile, FNativeLibrary::GetEngineLibraryPath()));
+		CHECK(FFileHelper::PathToUtf8(WObject::StaticClass()->GetModuleFile()) == FFileHelper::PathToUtf8(EngineFile));
+		CHECK(FFileHelper::PathToUtf8(WClass::StaticClass()->GetModuleFile()) == FFileHelper::PathToUtf8(EngineFile));
+		CHECK(IsSameFile(WClass::FindByName("WTestPluginComponent")->GetModuleFile(),
+			EngineFile.parent_path() /
+				FFileHelper::PathFromUtf8(FPluginManager::GetLibraryFileName("TestPluginBase"))));
+		const std::optional<std::filesystem::path> TestProgram =
+			FNativeLibrary::FindModuleOfAddress(reinterpret_cast<const void*>(&FindClassRegisteredInCollection<0>));
+		REQUIRE(TestProgram.has_value());
+		CHECK(FFileHelper::PathToUtf8(WTestObject::StaticClass()->GetModuleFile()) ==
+			FFileHelper::PathToUtf8(*TestProgram));
+		CHECK(WithoutStaticClass->GetModuleFile().empty());
+		WClass::UnregisterClasses(std::vector<WClass*>{WithoutStaticClass});
 	}
 
 	TEST_CASE("A class that registers in any phase of a collection is kept, found and listed, and belongs to no plugin")

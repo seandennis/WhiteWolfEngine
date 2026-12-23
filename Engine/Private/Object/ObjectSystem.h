@@ -3,12 +3,14 @@
 #include "CoreMinimal.h"
 
 #include "Object/Class.h"
+#include "Object/ClassObjectCount.h"
 #include "Object/GarbageCollectorSettings.h"
 #include "Object/Object.h"
 #include "Reflection/ObjectReferenceVisitor.h"
 
 #include <cstddef>
 #include <filesystem>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -58,6 +60,12 @@ public:
 	 * that function. See WClass::RegisterNativeClass.
 	 */
 	WClass* RegisterNativeClass(const FNativeClassDescription& Description);
+
+	/** Counts the objects of classes; see WClass::CountObjectsOfClasses. */
+	std::vector<FClassObjectCount> CountObjectsOfClasses(std::span<const WClass* const> ClassesToCount) const;
+
+	/** Takes classes out of the registry and destroys them; see WClass::UnregisterClasses. */
+	void UnregisterClasses(std::span<WClass* const> ClassesToUnregister);
 
 	/**
 	 * Returns the registered class with the given name, or null if there is none. Unlike WClass::FindByName, it also
@@ -239,7 +247,7 @@ private:
 	std::vector<WClass*> Classes;
 	std::unordered_map<std::string, WClass*> ClassesByName;
 
-	/** Raised by one with every class that Classes gains; see GetRegistryRevision. */
+	/** Raised by one with every class that Classes gains or loses; see GetRegistryRevision. */
 	uint64 RegistryRevision = 0;
 
 	/** The files of the modules that registered classes; see GetModuleFiles. */

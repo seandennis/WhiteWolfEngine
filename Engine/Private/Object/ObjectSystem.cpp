@@ -9,6 +9,7 @@
 #include <new>
 #include <optional>
 #include <ranges>
+#include <unordered_set>
 #include <utility>
 
 constinit FLogCategory LogObject("LogObject", ELogVerbosity::Log);
@@ -27,6 +28,27 @@ namespace
 	};
 
 	constinit FPendingConstruction PendingConstruction;
+
+	/** Clears every reference that it is shown to one of some classes. It compares the references and follows none. */
+	class FClassReferenceClearer final : public IObjectReferenceVisitor
+	{
+	public:
+		explicit FClassReferenceClearer(std::span<WClass* const> InClasses)
+			: Classes(InClasses.begin(), InClasses.end())
+		{
+		}
+
+		void VisitObjectReference(FObjectPtr& Reference) override
+		{
+			if (Classes.contains(Reference.Get()))
+			{
+				Reference.Reset();
+			}
+		}
+
+	private:
+		std::unordered_set<const WObject*> Classes;
+	};
 
 	/** Restores the construction request of an enclosing NewObject when a nested one finishes. */
 	class FScopedConstructionRequest
@@ -137,6 +159,10 @@ FObjectSystem::FObjectSystem()
 	ClassDescription.Size = sizeof(WClass);
 	ClassDescription.Alignment = alignof(WClass);
 	InitializeClass(ClassClass, ClassDescription, ObjectClass);
+
+	// The two come from the engine's own library, which is known by the address of any of its code.
+	ObjectClass->ModuleIndex = FindOrAddModuleFile(reinterpret_cast<const void*>(&FObjectSystem::ConstructPlainObject));
+	ClassClass->ModuleIndex = ObjectClass->ModuleIndex;
 }
 
 FObjectSystem::~FObjectSystem()
@@ -230,6 +256,96 @@ WClass* FObjectSystem::RegisterNativeClass(const FNativeClassDescription& Descri
 		Class->ModuleIndex = FindOrAddModuleFile(reinterpret_cast<const void*>(Description.GetStaticClass));
 	}
 	return Class;
+}
+
+std::vector<FClassObjectCount> FObjectSystem::CountObjectsOfClasses(std::span<const WClass* const> ClassesToCount) const
+{
+	std::unordered_map<const WClass*, FClassObjectCount> CountsByClass;
+	for (const WClass* const Class : ClassesToCount)
+	{
+		CountsByClass.try_emplace(Class);
+	}
+	for (const FObjectSlot& Slot : Slots)
+	{
+		if (Slot.Object == nullptr)
+		{
+			continue;
+		}
+		const auto Iterator = CountsByClass.find(Slot.Object->ClassPrivate);
+		if (Iterator != CountsByClass.end())
+		{
+			++Iterator->second.ObjectCount;
+			if (Slot.Object->HasInternalFlag(WObject::EInternalFlags::Rooted))
+			{
+				++Iterator->second.RootedObjectCount;
+			}
+		}
+	}
+
+	std::vector<FClassObjectCount> Counts;
+	Counts.reserve(ClassesToCount.size());
+	for (const WClass* const Class : ClassesToCount)
+	{
+		Counts.push_back(CountsByClass.at(Class));
+	}
+	return Counts;
+}
+
+void FObjectSystem::UnregisterClasses(std::span<WClass* const> ClassesToUnregister)
+{
+	WW_CHECKF(Phase == ECollectionPhase::Idle, "Classes cannot be unregistered while a collection is in progress");
+	// A pointer that is not in the registry may be that of a class that is gone, so it is compared and not followed.
+	for (const WClass* const Class : ClassesToUnregister)
+	{
+		WW_CHECKF(std::ranges::find(Classes, Class) != Classes.end(),
+			"A class that is not registered cannot be unregistered");
+	}
+
+	const std::vector<FClassObjectCount> Counts = CountObjectsOfClasses(ClassesToUnregister);
+	for (std::size_t Index = 0; Index < Counts.size(); ++Index)
+	{
+		WW_CHECKF(Counts[Index].ObjectCount == 0,
+			"Class {} cannot be unregistered: objects of it exist ({}, {} of them in the root set)",
+			ClassesToUnregister[Index]->GetName(),
+			Counts[Index].ObjectCount,
+			Counts[Index].RootedObjectCount);
+	}
+
+	// The registry has a class after its base class: from its end on, no class goes before one that derives from it.
+	std::vector<WClass*> DerivedFirst;
+	for (WClass* const Class : Classes | std::views::reverse)
+	{
+		if (std::ranges::find(ClassesToUnregister, Class) != ClassesToUnregister.end())
+		{
+			DerivedFirst.push_back(Class);
+			continue;
+		}
+		WW_CHECKF(std::ranges::find(ClassesToUnregister, Class->SuperClass) == ClassesToUnregister.end(),
+			"Class {} cannot be unregistered: {} derives from it and is not among the classes to unregister",
+			Class->SuperClass->GetName(),
+			Class->GetName());
+	}
+
+	// A collection would follow a reference that an object has to one of the classes, into memory that is freed here.
+	FClassReferenceClearer ReferenceClearer(DerivedFirst);
+	for (const FObjectSlot& Slot : Slots)
+	{
+		if (Slot.Object == nullptr)
+		{
+			continue;
+		}
+		for (const FProperty* const Property : Slot.Object->ClassPrivate->GetReferenceProperties())
+		{
+			Property->VisitObjectReferences(Property->GetValuePtr(Slot.Object), ReferenceClearer);
+		}
+	}
+
+	for (WClass* const Class : DerivedFirst)
+	{
+		RemoveFromRoot(Class);
+		DestroyObjectNow(Class);
+		++RegistryRevision;
+	}
 }
 
 WClass* FObjectSystem::FindClass(std::string_view Name) const
@@ -534,7 +650,7 @@ void FObjectSystem::InitializeClass(WClass* Class, const FNativeClassDescription
 	ClassesByName.emplace(Class->Name, Class);
 	++RegistryRevision;
 
-	// Classes written in C++ exist for as long as their module is loaded.
+	// A class is kept by the registry and not by references: until it is unregistered, or the process ends.
 	AddToRoot(Class);
 }
 

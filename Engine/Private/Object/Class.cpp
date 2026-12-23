@@ -18,6 +18,16 @@ WClass* WClass::RegisterNativeClass(const FNativeClassDescription& Description)
 	return FObjectSystem::Get().RegisterNativeClass(Description);
 }
 
+std::vector<FClassObjectCount> WClass::CountObjectsOfClasses(std::span<const WClass* const> Classes)
+{
+	return FObjectSystem::Get().CountObjectsOfClasses(Classes);
+}
+
+void WClass::UnregisterClasses(std::span<WClass* const> Classes)
+{
+	FObjectSystem::Get().UnregisterClasses(Classes);
+}
+
 WClass* WClass::FindByName(std::string_view ClassName)
 {
 	// A library that the system loaded without the plugin manager may have registered classes of a plugin since.
@@ -64,6 +74,12 @@ std::vector<WClass*> WClass::GetClassesOfPlugin(std::string_view InPluginName)
 uint64 WClass::GetRegistryRevision()
 {
 	return FObjectSystem::Get().GetRegistryRevision();
+}
+
+std::filesystem::path WClass::GetModuleFile() const
+{
+	return ModuleIndex >= 0 ? FObjectSystem::Get().GetModuleFiles()[static_cast<std::size_t>(ModuleIndex)]
+							: std::filesystem::path();
 }
 
 bool WClass::IsChildOf(const WClass* Other) const

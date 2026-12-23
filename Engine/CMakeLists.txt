@@ -67,6 +67,16 @@ if(TARGET EngineTests)
     set_tests_properties(EngineTests.HidesClassesLoadedWithoutTheManager PROPERTIES
         FAIL_REGULAR_EXPRESSION "Detected memory leaks!;test cases: *0 [|]")
 
+    # Proves that such classes are hidden also where as many classes were unregistered as the library
+    # registers, so that the number of classes says nothing of it. A class that was hidden once stays
+    # so until the plugin is active, so it needs a process of its own too (D-138).
+    add_test(NAME EngineTests.HidesClassesThatTakeThePlaceOfOthers
+        COMMAND EngineTests
+            "--test-case=The classes of a plugin's library are hidden also where as many others were unregistered before"
+            --no-skip)
+    set_tests_properties(EngineTests.HidesClassesThatTakeThePlaceOfOthers PROPERTIES
+        FAIL_REGULAR_EXPRESSION "Detected memory leaks!;test cases: *0 [|]")
+
     # Proves that WClass::GetClassesOfPlugin names the classes of such a library, also when it is the
     # first to look for classes after the library was loaded. It needs a process of its own too (D-119).
     add_test(NAME EngineTests.NamesClassesLoadedWithoutTheManager

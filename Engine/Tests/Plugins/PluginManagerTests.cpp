@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <filesystem>
 #include <format>
 #include <ostream>
@@ -677,6 +678,34 @@ TEST_SUITE("FPluginManager")
 			Capture.GetMessages(), [](const FLogMessage& Message) { return Message.Category == "LogPlugins"; }));
 		CHECK(FindRegisteredClass(BaseClassName)->GetPluginName() == BaseName);
 		CHECK(FindRegisteredClass(DependentClassName)->GetPluginName() == DependentName);
+	}
+
+	// Run by itself, by the CTest entry EngineTests.HidesClassesThatTakeThePlaceOfOthers, in a process that has not
+	// loaded the library of TestPluginBase yet: a class that was hidden once stays so, whether or not the manager
+	// notices that the library was loaded. The case's name is in Engine/CMakeLists.txt, which runs it.
+	TEST_CASE("The classes of a plugin's library are hidden also where as many others were unregistered before" *
+		doctest::skip())
+	{
+		const FScopedTestPlugins Plugins;
+		REQUIRE_FALSE(FPluginManager::IsLoaded(BaseName));
+		const std::vector<WClass*> Others{WClass::RegisterNativeClass(DescribeTestClass("WTestFirstOfThree")),
+			WClass::RegisterNativeClass(DescribeTestClass("WTestSecondOfThree")),
+			WClass::RegisterNativeClass(DescribeTestClass("WTestThirdOfThree"))};
+		// The manager looks at the classes, and notes that it has.
+		REQUIRE(WClass::FindByName("WTestThirdOfThree") == Others[2]);
+		const std::size_t ClassCount = WClass::GetAllClasses().size();
+
+		// As many classes come as went, so that their number is what it was when the manager looked.
+		WClass::UnregisterClasses(Others);
+		std::string Error;
+		REQUIRE_MESSAGE(FNativeLibrary::Load(FScopedTestPlugins::GetTestPluginDirectory().parent_path() /
+								FFileHelper::PathFromUtf8(FPluginManager::GetLibraryFileName(BaseName)),
+							Error),
+			Error);
+
+		CHECK(WClass::FindByName(BaseClassName) == nullptr);
+		CHECK(WClass::GetAllClasses().size() == ClassCount - Others.size());
+		CHECK(WClass::GetClassesOfPlugin(BaseName).size() == Others.size());
 	}
 
 	TEST_CASE("Activating a name that no plugin has fails and leaves the active plugins as they were")
