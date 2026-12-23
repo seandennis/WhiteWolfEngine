@@ -17,8 +17,10 @@ jobs:
     name: Windows MSVC (${{ matrix.toolchain.name }}, ${{ matrix.configuration }})
     runs-on: ${{ matrix.toolchain.image }}
     # The jobs with plugins build Project Chrono, which takes longer than an hour on a hosted
-    # runner when its build is not in the cache yet (D-124).
-    timeout-minutes: 120
+    # runner when its build is not in the cache yet, and longer again since its Debug is compiled
+    # with optimization. A job that ended while it built Chrono would save nothing in the cache,
+    # and every run after it would end at the same place (D-124).
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -123,7 +125,7 @@ jobs:
     name: Linux development build (${{ matrix.preset }})
     runs-on: ubuntu-24.04
     # As the Windows jobs with plugins (D-124).
-    timeout-minutes: 120
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
