@@ -9,21 +9,23 @@
 # module). The macro expands to DLLEXPORT while the module itself is being compiled and to
 # DLLIMPORT for every target that links to it.
 
-# ww_generate_reflection(<target> ROOTS <dir>... [HEADER_TOOL <target or path>])
+# ww_generate_reflection(<target> ROOTS <dir>... [HEADER_TOOL <target or path>] [CLASSES <file>])
 #
 # Runs WhiteWolfHeaderTool over every header below the given directories and compiles the source
 # file it writes into <target>. That file registers the classes marked with WCLASS(), with their
 # WPROPERTY() members and WFUNCTION() functions. HEADER_TOOL is the tool where it is not a target of
-# this build called WhiteWolfHeaderTool: another target, or the whole path of the program.
+# this build called WhiteWolfHeaderTool: another target, or the whole path of the program. CLASSES is a
+# file that the tool writes the names of those classes to, as JSON.
 #
 # The tool runs on every build, so a header that was added, changed or deleted is always picked
 # up. It leaves the generated file untouched when its content would not change, so nothing is
 # compiled again unless the reflected declarations really changed.
 function(ww_generate_reflection target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "" "HEADER_TOOL" "ROOTS")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "HEADER_TOOL;CLASSES" "ROOTS")
     if(arg_UNPARSED_ARGUMENTS OR NOT arg_ROOTS)
         message(FATAL_ERROR
-            "ww_generate_reflection(${target}): expected ROOTS <dir>... [HEADER_TOOL <target or path>]")
+            "ww_generate_reflection(${target}): expected ROOTS <dir>... [HEADER_TOOL <target or path>] "
+            "[CLASSES <file>]")
     endif()
     set(header_tool WhiteWolfHeaderTool)
     if(arg_HEADER_TOOL)
@@ -35,10 +37,14 @@ function(ww_generate_reflection target)
     foreach(root IN LISTS arg_ROOTS)
         list(APPEND root_arguments --root "${root}")
     endforeach()
+    set(classes_arguments "")
+    if(arg_CLASSES)
+        set(classes_arguments --classes "${arg_CLASSES}")
+    endif()
 
     add_custom_target(${target}Reflection
-        COMMAND "${header_tool}" --output "${generated_source}" ${root_arguments}
-        BYPRODUCTS "${generated_source}"
+        COMMAND "${header_tool}" --output "${generated_source}" ${classes_arguments} ${root_arguments}
+        BYPRODUCTS "${generated_source}" ${arg_CLASSES}
         COMMENT "Generating reflection code for ${target}"
         VERBATIM)
     set_target_properties(${target}Reflection PROPERTIES FOLDER "Generated")
@@ -138,6 +144,139 @@ function(ww_get_binary_directory variable)
     else()
         set(${variable} "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}" PARENT_SCOPE)
     endif()
+endfunction()
+
+# ww_append_json_string(<variable> <name> <text>)
+#
+# Adds the member <name>, whose value is <text> as a string, to the text of a JSON object that
+# <variable> holds, which has a member already and is not closed yet. The text is a path or another
+# value of a build: backslashes and quotes in it are escaped, and it has no control characters.
+function(ww_append_json_string variable name text)
+    string(REPLACE "\\" "\\\\" text "${text}")
+    string(REPLACE "\"" "\\\"" text "${text}")
+    set(${variable} "${${variable}},\n  \"${name}\": \"${text}\"" PARENT_SCOPE)
+endfunction()
+
+# ww_add_game_module(<target>
+#     SOURCE_DIRECTORY <dir>
+#     OUTPUT_DIRECTORY <dir>
+#     ENGINE_INTERFACE <file>
+#     [HEADER_TOOL <target or path>]
+#     [WARNINGS_AS_ERRORS])
+#
+# Declares a game module (docs/DECISIONS.md, D-136): the library WhiteWolfGame, with the scripts of a
+# game, which the engine loads and unloads while it runs. It is built from every .h and .cpp file in
+# SOURCE_DIRECTORY and the folders below it. The directories and ENGINE_INTERFACE are given by their
+# whole paths. A header is included by its path below SOURCE_DIRECTORY, and the reflection code is
+# generated with HEADER_TOOL (see ww_generate_reflection). The module links the target Engine and
+# nothing else. WHITEWOLFGAME_API exports a symbol of it.
+#
+# Everything that is built goes into OUTPUT_DIRECTORY, which no other module may have, as all of them
+# have the same file names, and so do the configurations of one: with a generator of several
+# configurations the directory has to have the generator expression $<CONFIG> in it. Beside the
+# library, <target>Stamp writes WhiteWolfGame.wwmodule there, the stamp by which a module is checked
+# before it is loaded (WriteGameModuleStamp.cmake). It is written again when the library or
+# ENGINE_INTERFACE, the file of the engine's interface, is newer than it: a module that did not have to
+# be built again for new headers of the engine fits them. Whoever needs the module to be built depends
+# on <target>Stamp, which is part of the whole build.
+#
+# Warnings are those of the engine's own modules. They are errors only with WARNINGS_AS_ERRORS, which
+# the engine gives its test modules: a game's code is its writer's.
+function(ww_add_game_module target)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "WARNINGS_AS_ERRORS"
+        "SOURCE_DIRECTORY;OUTPUT_DIRECTORY;ENGINE_INTERFACE;HEADER_TOOL" "")
+    if(arg_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "ww_add_game_module(${target}): unknown arguments: ${arg_UNPARSED_ARGUMENTS}")
+    endif()
+    foreach(name IN ITEMS SOURCE_DIRECTORY OUTPUT_DIRECTORY ENGINE_INTERFACE)
+        if(NOT arg_${name})
+            message(FATAL_ERROR "ww_add_game_module(${target}): ${name} is missing")
+        endif()
+    endforeach()
+    foreach(name IN ITEMS SOURCE_DIRECTORY OUTPUT_DIRECTORY ENGINE_INTERFACE)
+        if(NOT IS_ABSOLUTE "${arg_${name}}")
+            message(FATAL_ERROR "ww_add_game_module(${target}): ${name} must be a whole path: ${arg_${name}}")
+        endif()
+    endforeach()
+    get_property(is_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+    if(is_multi_config AND NOT arg_OUTPUT_DIRECTORY MATCHES "[$]<CONFIG>")
+        message(FATAL_ERROR
+            "ww_add_game_module(${target}): OUTPUT_DIRECTORY must have $<CONFIG> in it, as the generator has several "
+            "configurations: ${arg_OUTPUT_DIRECTORY}")
+    endif()
+    if(NOT IS_DIRECTORY "${arg_SOURCE_DIRECTORY}")
+        message(FATAL_ERROR "ww_add_game_module(${target}): there is no directory ${arg_SOURCE_DIRECTORY}")
+    endif()
+    # The sources are a list, which a semicolon would divide in the wrong place, and a square bracket
+    # without its other half would keep together.
+    set(probe_list "${arg_SOURCE_DIRECTORY};${arg_SOURCE_DIRECTORY}")
+    list(LENGTH probe_list probe_length)
+    if(NOT probe_length EQUAL 2)
+        message(FATAL_ERROR
+            "ww_add_game_module(${target}): CMake cannot build from a directory whose path has a semicolon or a "
+            "square bracket without its other half: ${arg_SOURCE_DIRECTORY}")
+    endif()
+
+    # What is a pattern to file(GLOB) in the name of a directory is made to stand for itself.
+    string(REGEX REPLACE "([[*?])" "[\\1]" source_pattern "${arg_SOURCE_DIRECTORY}")
+    file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${source_pattern}/*.h" "${source_pattern}/*.cpp")
+    add_library(${target} SHARED ${sources})
+    ww_apply_compiler_settings(${target})
+    if(NOT arg_WARNINGS_AS_ERRORS)
+        set_target_properties(${target} PROPERTIES COMPILE_WARNING_AS_ERROR OFF)
+    endif()
+    target_compile_definitions(${target} PRIVATE "WHITEWOLFGAME_API=DLLEXPORT")
+    target_include_directories(${target} PRIVATE "${arg_SOURCE_DIRECTORY}")
+    target_link_libraries(${target} PRIVATE Engine)
+    if(MSVC)
+        # The library names its program database by its file name alone, so that a debugger takes the one
+        # beside the library also where both were copied.
+        target_link_options(${target} PRIVATE "/PDBALTPATH:WhiteWolfGame.pdb")
+    elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        # GCC marks the statics of templates and of inline functions as unique to the process, and the
+        # system never unloads a library that has such a symbol. Clang makes none.
+        target_compile_options(${target} PRIVATE -fno-gnu-unique)
+    endif()
+
+    set_target_properties(${target} PROPERTIES
+        OUTPUT_NAME WhiteWolfGame
+        RUNTIME_OUTPUT_DIRECTORY "${arg_OUTPUT_DIRECTORY}"
+        LIBRARY_OUTPUT_DIRECTORY "${arg_OUTPUT_DIRECTORY}"
+        ARCHIVE_OUTPUT_DIRECTORY "${arg_OUTPUT_DIRECTORY}"
+        PDB_OUTPUT_DIRECTORY "${arg_OUTPUT_DIRECTORY}")
+    source_group(TREE "${arg_SOURCE_DIRECTORY}" FILES ${sources})
+
+    set(classes_file "${CMAKE_CURRENT_BINARY_DIR}/Generated/${target}.classes.json")
+    set(header_tool_arguments "")
+    if(arg_HEADER_TOOL)
+        set(header_tool_arguments HEADER_TOOL "${arg_HEADER_TOOL}")
+    endif()
+    ww_generate_reflection(${target}
+        ROOTS "${arg_SOURCE_DIRECTORY}"
+        CLASSES "${classes_file}"
+        ${header_tool_arguments})
+
+    # A target of its own, because the stamp also has to follow the engine's interface, whose change need
+    # not link the library again.
+    set(stamp_script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/WriteGameModuleStamp.cmake")
+    set(stamp_file "${arg_OUTPUT_DIRECTORY}/WhiteWolfGame.wwmodule")
+    add_custom_command(OUTPUT "${stamp_file}"
+        COMMAND "${CMAKE_COMMAND}"
+            "-DWW_GAME_MODULE_STAMP=${stamp_file}"
+            "-DWW_GAME_MODULE_LIBRARY=$<TARGET_FILE:${target}>"
+            "-DWW_GAME_MODULE_CLASSES=${classes_file}"
+            "-DWW_GAME_MODULE_ENGINE_INTERFACE=${arg_ENGINE_INTERFACE}"
+            "-DWW_GAME_MODULE_SOURCE_DIRECTORY=${arg_SOURCE_DIRECTORY}"
+            "-DWW_GAME_MODULE_COMPILER_ID=${CMAKE_CXX_COMPILER_ID}"
+            "-DWW_GAME_MODULE_COMPILER_VERSION=${CMAKE_CXX_COMPILER_VERSION}"
+            "-DWW_GAME_MODULE_CONFIGURATION=$<CONFIG>"
+            "-DWW_GAME_MODULE_SANITIZERS=${WW_SANITIZERS}"
+            -P "${stamp_script}"
+        DEPENDS ${target} "${classes_file}" "${arg_ENGINE_INTERFACE}" "${stamp_script}"
+        COMMENT "Writing the stamp of the game module ${target}"
+        VERBATIM)
+    add_custom_target(${target}Stamp ALL DEPENDS "${stamp_file}")
+    set_target_properties(${target}Stamp PROPERTIES FOLDER "Generated")
 endfunction()
 
 # ww_add_plugin(<name>

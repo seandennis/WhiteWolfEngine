@@ -29,6 +29,31 @@ add_custom_target(EngineInterface
 set_target_properties(EngineInterface PROPERTIES FOLDER "Generated")
 add_dependencies(Engine EngineInterface)
 
+# What a build of a game module has to know of this build, so that the module fits the engine that loads
+# it: the tools and the compiler, the configuration, and where the files of the engine are. The configure
+# writes a file for each configuration, beside the engine's library (D-136). The hash of the engine's
+# interface is made while the engine is built, so the file names the one that holds it.
+set(game_module_build "{\n  \"Format\": \"WhiteWolfGameModuleBuild\",\n  \"Version\": 1")
+ww_append_json_string(game_module_build CMake "${CMAKE_COMMAND}")
+ww_append_json_string(game_module_build Generator "${CMAKE_GENERATOR}")
+ww_append_json_string(game_module_build GeneratorPlatform "${CMAKE_GENERATOR_PLATFORM}")
+ww_append_json_string(game_module_build GeneratorToolset "${CMAKE_GENERATOR_TOOLSET}")
+ww_append_json_string(game_module_build GeneratorInstance "${CMAKE_GENERATOR_INSTANCE}")
+ww_append_json_string(game_module_build MakeProgram "${CMAKE_MAKE_PROGRAM}")
+ww_append_json_string(game_module_build CxxCompiler "${CMAKE_CXX_COMPILER}")
+ww_append_json_string(game_module_build CompilerId "${CMAKE_CXX_COMPILER_ID}")
+ww_append_json_string(game_module_build CompilerVersion "${CMAKE_CXX_COMPILER_VERSION}")
+ww_append_json_string(game_module_build Configuration "$<CONFIG>")
+ww_append_json_string(game_module_build Sanitizers "${WW_SANITIZERS}")
+ww_append_json_string(game_module_build EngineSourceDirectory "${PROJECT_SOURCE_DIR}")
+ww_append_json_string(game_module_build EngineLibrary "$<TARGET_FILE:Engine>")
+ww_append_json_string(game_module_build EngineImportLibrary "$<TARGET_LINKER_FILE:Engine>")
+ww_append_json_string(game_module_build HeaderTool "$<TARGET_FILE:WhiteWolfHeaderTool>")
+ww_append_json_string(game_module_build GlmIncludeDirectory
+    "$<TARGET_PROPERTY:glm::glm-header-only,INTERFACE_INCLUDE_DIRECTORIES>")
+ww_append_json_string(game_module_build EngineInterface "${engine_interface_file}")
+file(GENERATE OUTPUT "${engine_binary_directory}/GameModule.json" CONTENT "${game_module_build}\n}\n")
+
 # The engine version comes from the top-level project() call and nowhere else.
 set_source_files_properties(Private/Core/EngineVersion.cpp PROPERTIES
     COMPILE_DEFINITIONS
@@ -56,6 +81,9 @@ if(TARGET EngineTests)
     # The program that the tests of FProcess start (D-137). Building the tests builds it.
     add_subdirectory(TestPrograms)
     add_dependencies(EngineTests ProcessTestProgram)
+
+    # The game modules that the tests are to load by their paths, which nothing links (D-136).
+    add_subdirectory(TestGameModules)
 
     # Proves that the classes of a plugin's library that the system loads without the plugin
     # manager are hidden. The test needs a process that has loaded no test plugin's library yet, so

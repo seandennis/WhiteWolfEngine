@@ -65,7 +65,7 @@ Development cross-checks on Linux use the same pattern with these presets:
 | `linux-clang-debug` | Clang with warnings as errors |
 | `linux-sanitize` | GCC with AddressSanitizer, LeakSanitizer and UBSan; any report fails the test run |
 
-Build output goes to `Build/<configure preset>/`. Executables and DLLs are in `Build/<configure preset>/Binaries/<Config>/`, and beside the engine's library `WhiteWolfEngine.wwinterface`, a hash of the headers in `Engine/Public/` that every build brings up to date, by which a module that was compiled against other headers can be told (D-136). Nothing under `Build/` is committed.
+Build output goes to `Build/<configure preset>/`. Executables and DLLs are in `Build/<configure preset>/Binaries/<Config>/`, and beside the engine's library `WhiteWolfEngine.wwinterface`, a hash of the headers in `Engine/Public/` that every build brings up to date, by which a module that was compiled against other headers can be told, and `GameModule.json`, which the configure writes: what a build of a game module has to know of this build (D-136). Nothing under `Build/` is committed.
 
 The editor is `Build\windows\Binaries\Debug\WhiteWolfEditor.exe` (or `Release`). Started without an option it opens its window and asks which project to work on. `WhiteWolfEditor --screenshot Editor.png` draws the same window without opening one, on a machine with or without a display, and saves the picture: use it to look at what the editor shows. The picture is of the editor before a project is opened, without the window that asks for one.
 
@@ -97,6 +97,7 @@ Build\windows\Binaries\Debug\EngineTests.exe --test-case="*Parse*"
 - `EngineTests.DetectsMemoryLeaks` is a CTest entry that leaks memory on purpose and passes only if the leak is reported. It exists in MSVC Debug builds and under `linux-sanitize`, the builds that can detect leaked allocations.
 - A test executable's `main` starts with `FProcessDiagnostics::DisableErrorDialogs()` and `FProcessDiagnostics::EnableMemoryLeakReport()`, so a crash cannot hang the run in a dialog and leaks are reported at exit.
 - `CMake.RemovesStalePluginDescriptors` is a CTest entry that runs `CMake/Tests/StalePluginDescriptorsTests.cmake` as a script: it lays out directories of binaries in `Build/<preset>/TestOutput/` and checks what `ww_remove_stale_plugin_descriptors` removes. A function of the build that can run in a script is tested like that.
+- **The test game modules** (D-136) are `First`, `Second` and `Clashing` in `Engine/TestGameModules/`, each a game module as a project's scripts are built into one, in `Binaries/<Config>/TestGameModules/<Name>/`: `Second` is `First` after somebody went on writing, with a class changed, one new and one gone, and `Clashing` has a class of the name of one of TestPluginBase. The whole build makes them, and no test executable does. `CMake.BuildsGameModules` is a CTest entry that runs `CMake/Tests/GameModuleBuildTests.cmake` as a script: it checks what the build has left of them and of `GameModule.json`, what `WriteGameModuleStamp.cmake` writes and refuses, and what `ww_add_game_module` refuses.
 - `CodeStyle.ClangFormat` is a CTest entry that runs the format check. It reports **Skipped** (not Passed) when clang-format 18 is not installed; install it rather than committing unchecked code.
 - Test files mirror the source tree and are named `<Subject>Tests.cpp`, for example `Engine/Tests/Core/VersionTests.cpp` tests `Engine/Public/Core/Version.h`.
 - Group the cases for a type in `TEST_SUITE("<TypeName>")`. Name each `TEST_CASE` as a sentence that states the expected behaviour.
@@ -124,11 +125,13 @@ CMake/                    Build helpers
   WhiteWolfCompilerSettings.cmake   Warning levels, conformance flags, sanitizers
   WhiteWolfModule.cmake             ww_add_module(), ww_add_module_tests(), ww_generate_reflection(), ww_add_shaders(),
                                     ww_add_plugin(), ww_remove_stale_plugin_descriptors(), ww_get_binary_directory()
-                                    (where executables and libraries go)
+                                    (where executables and libraries go), ww_add_game_module(), ww_append_json_string()
+  WriteGameModuleStamp.cmake        Writes the stamp of a game module, WhiteWolfGame.wwmodule, run by its build (D-136)
   WhiteWolfThirdParty.cmake         Pinned engine and editor dependencies (glm, GLFW, Vulkan-Headers, NVRHI, glslang,
                                     stb, cgltf, miniaudio, Dear ImGui)
   WhiteWolfThirdPartyTesting.cmake  Pinned test-only dependencies (doctest)
-  Tests/                            Tests of the build's functions, run as scripts (StalePluginDescriptorsTests.cmake)
+  Tests/                            Tests of the build's functions, run as scripts (StalePluginDescriptorsTests.cmake,
+                                    GameModuleBuildTests.cmake)
 Engine/                   The core engine module (WhiteWolfEngine.dll)
   CMakeLists.txt
   Public/                 Headers other modules may include
@@ -250,6 +253,7 @@ Engine/                   The core engine module (WhiteWolfEngine.dll)
                           TestUnloadableLibrary, which is loaded and unloaded (D-138)
   TestPrograms/           A program built only for the tests of FProcess, ProcessTestProgram, which does what its
                           arguments tell it and says what it was started with (D-137)
+  TestGameModules/        Three game modules built only for the tests, First, Second and Clashing (D-136)
 Editor/                   The editor module (WhiteWolfEditorCore.dll): everything the editor does, and its user interface
   CMakeLists.txt
   Main.cpp                Entry point of the editor's executable, WhiteWolfEditor
@@ -477,7 +481,7 @@ The code follows the [Epic C++ Coding Standard](https://dev.epicgames.com/docume
 
 ### Warnings
 
-First-party code compiles with `/W4 /WX` on MSVC and an equivalent strict set on GCC and Clang (`CMake/WhiteWolfCompilerSettings.cmake`). Fix warnings in the code. A warning may be disabled only project-wide, in that file, with the reason recorded in `docs/DECISIONS.md`.
+First-party code compiles with `/W4 /WX` on MSVC and an equivalent strict set on GCC and Clang (`CMake/WhiteWolfCompilerSettings.cmake`). Fix warnings in the code. A warning may be disabled only project-wide, in that file, with the reason recorded in `docs/DECISIONS.md`. A project's game module is compiled with the same warnings, which are not errors there (`ww_add_game_module`, D-136); the engine's test game modules are first-party code.
 
 ## Objects and garbage collection
 

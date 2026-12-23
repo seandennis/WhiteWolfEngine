@@ -66,4 +66,32 @@ if(WW_BUILD_TESTS)
         COMMAND "${CMAKE_COMMAND}"
             "-DOUTPUT=${CMAKE_BINARY_DIR}/TestOutput"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/CMake/Tests/StalePluginDescriptorsTests.cmake")
+
+    # What a build of a game module is made from and what it makes: the files that this build has left are
+    # checked, WriteGameModuleStamp.cmake is run as a script, and ww_add_game_module is given what it
+    # refuses (D-136). The whole build comes first.
+    ww_get_binary_directory(binary_directory)
+    get_property(is_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+    add_test(NAME CMake.BuildsGameModules
+        COMMAND "${CMAKE_COMMAND}"
+            "-DOUTPUT=${CMAKE_BINARY_DIR}/TestOutput"
+            "-DBINARY_DIRECTORY=${binary_directory}"
+            "-DGENERATOR=${CMAKE_GENERATOR}"
+            "-DGENERATOR_PLATFORM=${CMAKE_GENERATOR_PLATFORM}"
+            "-DGENERATOR_TOOLSET=${CMAKE_GENERATOR_TOOLSET}"
+            "-DGENERATOR_INSTANCE=${CMAKE_GENERATOR_INSTANCE}"
+            "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
+            "-DIS_MULTI_CONFIG=${is_multi_config}"
+            "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
+            "-DCOMPILER_ID=${CMAKE_CXX_COMPILER_ID}"
+            "-DCOMPILER_VERSION=${CMAKE_CXX_COMPILER_VERSION}"
+            "-DCONFIGURATION=$<CONFIG>"
+            "-DSANITIZERS=${WW_SANITIZERS}"
+            "-DENGINE_LIBRARY=$<TARGET_FILE:Engine>"
+            "-DENGINE_IMPORT_LIBRARY=$<TARGET_LINKER_FILE:Engine>"
+            "-DHEADER_TOOL=$<TARGET_FILE:WhiteWolfHeaderTool>"
+            "-DLIBRARY_NAME=${CMAKE_SHARED_LIBRARY_PREFIX}WhiteWolfGame${CMAKE_SHARED_LIBRARY_SUFFIX}"
+            "-DHAS_PROGRAM_DATABASE=$<AND:$<BOOL:${MSVC}>,$<CONFIG:Debug,RelWithDebInfo>>"
+            "-DWARNINGS_AS_ERRORS=$<TARGET_PROPERTY:TestGameModuleFirst,COMPILE_WARNING_AS_ERROR>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/CMake/Tests/GameModuleBuildTests.cmake")
 endif()
