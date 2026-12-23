@@ -120,6 +120,7 @@ CMakePresets.json         Configure, build, test and workflow presets
 .github/workflows/ci.yml  Continuous integration: Windows MSVC, Linux cross-checks, formatting
 .claude/skills/           Step-by-step procedures for common development tasks
 CMake/                    Build helpers
+  WhiteWolfGlobalSettings.cmake     What holds for every target: C++20, hidden symbols, the C runtime, where output goes
   WhiteWolfCompilerSettings.cmake   Warning levels, conformance flags, sanitizers
   WhiteWolfModule.cmake             ww_add_module(), ww_add_module_tests(), ww_generate_reflection(), ww_add_shaders(),
                                     ww_add_plugin(), ww_remove_stale_plugin_descriptors(), ww_get_binary_directory()

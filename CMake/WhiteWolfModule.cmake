@@ -121,8 +121,8 @@ endfunction()
 
 # ww_get_binary_directory(<variable>)
 #
-# Sets <variable> to the directory that executables and libraries are built into, which the
-# top-level CMakeLists.txt makes one for all of them: Binaries/<Config>/ with a generator of several
+# Sets <variable> to the directory that executables and libraries are built into, which
+# WhiteWolfGlobalSettings.cmake makes one for all of them: Binaries/<Config>/ with a generator of several
 # configurations, where the value is a generator expression, and Binaries/ otherwise. It names the
 # directory without naming a target, so that a target that a library depends on can write there.
 function(ww_get_binary_directory variable)
