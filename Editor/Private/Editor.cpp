@@ -1,6 +1,7 @@
 #include "Editor.h"
 
 #include "Assets/AssetManager.h"
+#include "Assets/SceneAssetHold.h"
 #include "Audio/AudioAdvance.h"
 #include "Audio/AudioEngine.h"
 #include "Commands/AssetCommands.h"
@@ -25,6 +26,9 @@
 #include "Logging/Log.h"
 #include "Math/Vector.h"
 #include "Math/WorldSector.h"
+#include "Object/Class.h"
+#include "Object/ClassObjectCount.h"
+#include "Object/GarbageCollector.h"
 #include "Object/ObjectGlobals.h"
 #include "Physics/PhysicsBackends.h"
 #include "Plugins/PluginDescriptor.h"
@@ -36,6 +40,9 @@
 #include "Scene/PlaySession.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
+#include "Scripting/GameModule.h"
+#include "Scripting/GameModuleRemains.h"
+#include "Scripting/GameModuleStamp.h"
 #include "Scripts/ScriptBuildDescription.h"
 
 #include <algorithm>
@@ -50,6 +57,7 @@
 #include <vector>
 
 constinit FLogCategory LogEditor("LogEditor", ELogVerbosity::Log);
+constinit FLogCategory LogScripts("LogScripts", ELogVerbosity::Log);
 
 namespace
 {
@@ -139,6 +147,62 @@ namespace
 			DeactivatePlugins();
 		}
 	}
+
+	/** Warns of everything that a game module left behind, which has been let go of, whether or not it is unloaded. */
+	void WarnOfRemains(const FGameModuleRemains& Remains, const std::vector<WClass*>& Classes)
+	{
+		for (std::size_t Index = 0; Index < Classes.size(); ++Index)
+		{
+			const FClassObjectCount& Count = Remains.Objects[Index];
+			if (Count.ObjectCount > 0)
+			{
+				WW_LOG(LogScripts,
+					Warning,
+					"The scripts kept objects of the class {}: {}, {} of them in the root set. They were destroyed.",
+					Classes[Index]->GetName(),
+					Count.ObjectCount,
+					Count.RootedObjectCount);
+			}
+		}
+		if (Remains.SinkCount > 0)
+		{
+			WW_LOG(LogScripts,
+				Warning,
+				"The scripts had added sinks to the log: {}. They were removed.",
+				Remains.SinkCount);
+		}
+		if (Remains.bHadFatalErrorHandler)
+		{
+			WW_LOG(LogScripts,
+				Warning,
+				"The scripts had set the handler of fatal errors. The default handler took its place.");
+		}
+	}
+
+	/** Checks that a module was built from the scripts of a project, whatever its stamp calls their directory. */
+	bool CheckSourceDirectory(
+		const std::filesystem::path& BuiltDirectory, const FProject& Project, std::string& OutError)
+	{
+		const std::optional<FGameModuleStamp> Stamp = FGameModuleStamp::LoadFromFile(
+			BuiltDirectory / FFileHelper::PathFromUtf8(FGameModuleStamp::FileName), OutError);
+		if (!Stamp.has_value())
+		{
+			return false;
+		}
+		// A directory that is not there, on either side, is an error here and so another directory.
+		std::error_code Error;
+		const std::filesystem::path Source = Project.GetSourceDirectory();
+		if (!std::filesystem::equivalent(FFileHelper::PathFromUtf8(Stamp->SourceDirectory), Source, Error) || Error)
+		{
+			OutError = std::format(
+				"the game module in '{}' was built from the scripts in '{}', and those of the project are in '{}'",
+				FFileHelper::PathToUtf8(BuiltDirectory),
+				Stamp->SourceDirectory,
+				FFileHelper::PathToUtf8(Source));
+			return false;
+		}
+		return true;
+	}
 }
 
 FEditor::FEditor()
@@ -183,6 +247,13 @@ FEditor::~FEditor()
 	if (WScene* const CurrentScene = Scene.Get())
 	{
 		CurrentScene->Destroy();
+	}
+
+	// The scripts are this editor's too: the next one loads those of its own project.
+	std::string UnloadError;
+	if (GameModule != nullptr && !UnloadScripts(UnloadError))
+	{
+		WW_LOG(LogScripts, Error, "The scripts stay loaded until the program ends: {}.", UnloadError);
 	}
 
 	// The content directory and the active plugins were this editor's project's (D-118), and nothing that the next
@@ -419,6 +490,8 @@ void FEditor::SetProject(FProject NewProject)
 	// The assets that the editor keeps are of the content directory that is given up, and are given up with it.
 	// So is what is built of the scripts of the project before.
 	ScriptBuild.reset();
+	WaitingModuleDirectory.reset();
+	ScriptLoadError.clear();
 	EditedAssets.ReleaseAll();
 	FAssetManager::SetContentDirectory(NewProject.GetContentDirectory());
 	Project = std::move(NewProject);
@@ -469,10 +542,51 @@ void FEditor::SetScriptBuildDescription(std::filesystem::path File, double Longe
 void FEditor::Update()
 {
 	WW_CHECKF(!IsInUiFrame(), "The editor was updated while its user interface was drawn");
-	if (ScriptBuild != nullptr)
+	if (ScriptBuild != nullptr && ScriptBuild->IsRunning())
 	{
 		ScriptBuild->Update();
+		if (ScriptBuild->GetState() == EScriptBuildState::Succeeded)
+		{
+			WaitingModuleDirectory = ScriptBuild->GetBuiltDirectory();
+		}
 	}
+
+	// A game plays objects of the classes that would go, a step is a change that the user is in the middle of, and a
+	// build that runs may be writing the very files.
+	const bool bIsBuilding = ScriptBuild != nullptr && ScriptBuild->IsRunning();
+	if (WaitingModuleDirectory.has_value() && !IsPlaying() && !IsStepOpen() && !bIsBuilding)
+	{
+		const std::filesystem::path BuiltDirectory = *std::exchange(WaitingModuleDirectory, std::nullopt);
+		// Why it was not loaded is in the log, and stays to be asked for.
+		std::string Error;
+		LoadGameModule(BuiltDirectory, Error);
+	}
+}
+
+bool FEditor::LoadGameModule(const std::filesystem::path& BuiltDirectory, std::string& OutError)
+{
+	WW_CHECKF(!IsInUiFrame(), "The scripts were loaded while the user interface was drawn");
+	WW_CHECKF(!IsPlaying(), "The scripts were loaded while a game played");
+
+	std::string Error;
+	bool bIsLoaded = false;
+	if (!Project.has_value())
+	{
+		Error = "no project is open, whose scripts a game module could be";
+	}
+	else
+	{
+		// Everything that can be told without letting go of the scripts that are loaded is asked first.
+		bIsLoaded = FGameModule::CheckBuild(BuiltDirectory, GameModule.get(), Error) &&
+			CheckSourceDirectory(BuiltDirectory, *Project, Error) && ReloadScripts(BuiltDirectory, Error);
+	}
+	if (!bIsLoaded)
+	{
+		WW_LOG(LogScripts, Error, "The scripts were not loaded: {}.", Error);
+		OutError = Error;
+	}
+	ScriptLoadError = bIsLoaded ? std::string() : std::move(Error);
+	return bIsLoaded;
 }
 
 bool FEditor::SetProjectPlugins(std::vector<std::string> Plugins, std::string& OutError)
@@ -516,6 +630,73 @@ void FEditor::ReloadScene()
 	RecordChanges(DirectChangeStepName);
 	// As an undo loads a state, but the current one: the scene is the same scene, made with the classes that exist now.
 	RestoreState(History.GetCurrentState());
+}
+
+bool FEditor::ReloadScripts(const std::filesystem::path& BuiltDirectory, std::string& OutError)
+{
+	// As before a scene is loaded again: the history's current state is what the scene writes down as.
+	EndStep();
+	RecordChanges(DirectChangeStepName);
+
+	// The assets that the scene uses stay loaded until it is back: a file that another program writes at this moment
+	// would leave a reference to it empty, and one that it has written since would be read again (D-097).
+	const FSceneAssetHold AssetHold(GetScene());
+
+	// The scene goes before the classes of its components do. Nothing is noted of the empty one that takes its place:
+	// what is selected, hidden and copied is of the scene that comes back.
+	ReplaceScene(*NewObject<WScene>());
+	const std::filesystem::path PreviousFile =
+		GameModule != nullptr ? GameModule->GetLoadedFile() : std::filesystem::path();
+	bool bIsLoaded = false;
+	if (UnloadScripts(OutError))
+	{
+		// A project that was opened by a relative path has one, and a library is loaded by its whole path. Where the
+		// system does not say what the working directory is, the load refuses the relative one.
+		std::error_code ErrorCode;
+		const std::filesystem::path Intermediate =
+			std::filesystem::absolute(Project->GetIntermediateDirectory(), ErrorCode);
+		const std::filesystem::path LoadDirectory =
+			(ErrorCode ? Project->GetIntermediateDirectory() : Intermediate) / "Scripts" / "Loaded";
+		GameModule = FGameModule::Load(BuiltDirectory, LoadDirectory, OutError);
+		bIsLoaded = GameModule != nullptr;
+		if (!bIsLoaded && !PreviousFile.empty())
+		{
+			// The scripts that were there a moment ago are there again, from the copy that they were loaded from,
+			// unless they are of the project that was open before.
+			std::string Error;
+			if (CheckSourceDirectory(PreviousFile.parent_path(), *Project, Error))
+			{
+				GameModule = FGameModule::Load(PreviousFile.parent_path(), LoadDirectory, Error);
+			}
+			if (GameModule == nullptr)
+			{
+				OutError += std::format("; nor can the scripts before be loaded again: {}", Error);
+			}
+		}
+	}
+
+	// With the classes that there are now, whichever those are.
+	RestoreState(History.GetCurrentState());
+	return bIsLoaded;
+}
+
+bool FEditor::UnloadScripts(std::string& OutError)
+{
+	// What nothing keeps goes first, so that what is let go of after it is what the scripts left behind. A module is
+	// not loaded while a collection is in progress either, and this ends one.
+	FGarbageCollector::CollectGarbage();
+	if (GameModule == nullptr)
+	{
+		return true;
+	}
+	WarnOfRemains(GameModule->LetGo(), GameModule->GetClasses());
+	FGarbageCollector::CollectGarbage();
+	if (!GameModule->Unload(OutError))
+	{
+		return false;
+	}
+	GameModule.reset();
+	return true;
 }
 
 void FEditor::NoteContentChange()

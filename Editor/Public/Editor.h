@@ -30,6 +30,7 @@
 #include <vector>
 
 class FAudioEngine;
+class FGameModule;
 class FInputState;
 class FJsonValue;
 class FPlaySession;
@@ -37,6 +38,9 @@ class WScene;
 
 /** Log category of the editor. */
 extern EDITOR_API FLogCategory LogEditor;
+
+/** Log category of the scripts of a project in the editor: their builds and what becomes of the module they make. */
+extern EDITOR_API FLogCategory LogScripts;
 
 /**
  * The editor without its windows: the scene being edited and the commands that change it.
@@ -59,9 +63,9 @@ extern EDITOR_API FLogCategory LogEditor;
  * Every change to the scene can be undone. After each command that can change the scene (ECommandEffect), the
  * editor writes the scene down, and if it differs from what it was, that is a step of the history; Undo and Redo
  * put the scene of an earlier or later step back. A command therefore has nothing to do to be undoable. Undo and Redo,
- * and ReloadScene when the classes that exist have changed, replace the scene object with one that was loaded from
- * what was written down, so its entities and components are new objects with the identifiers they had: refer to them
- * by identifier, not by pointer, from one command to the next.
+ * and ReloadScene and LoadGameModule, by which the classes that exist change, replace the scene object with one that
+ * was loaded from what was written down, so its entities and components are new objects with the identifiers they had:
+ * refer to them by identifier, not by pointer, from one command to the next.
  *
  * The editor also changes assets that it can save, material files, and keeps them while their changes are not saved
  * or can be undone (FEditedAssets). What is written down after a command is the scene and the assets that differ from
@@ -76,7 +80,8 @@ extern EDITOR_API FLogCategory LogEditor;
  * editor in its window is.
  *
  * The editor builds the scripts of its project in the background (StartScriptBuild): Update, which is called between
- * two frames of the user interface and between two messages of an agent, looks how far the build has got.
+ * two frames of the user interface and between two messages of an agent, looks how far the build has got, and loads the
+ * game module that it made in the place of the one that is loaded (LoadGameModule), while the scene stays what it is.
  *
  * Create and destroy an editor on the main thread.
  */
@@ -95,7 +100,9 @@ public:
 	/**
 	 * Stops a game that plays, gives up the assets that the editor keeps, as SetProject does, destroys the editor's
 	 * scene, and gives up the content directory of its project. An editor that has a project leaves no plugin active
-	 * (FPluginManager); one that has none leaves the active plugins as they are.
+	 * (FPluginManager); one that has none leaves the active plugins as they are. Scripts that are loaded are unloaded,
+	 * once garbage was collected and what they left behind was let go of with a warning for each (LoadGameModule).
+	 * Where that is refused, they stay loaded until the program ends, and an error says why.
 	 */
 	EDITOR_API ~FEditor();
 
@@ -127,7 +134,7 @@ public:
 	/**
 	 * Returns the scene that the editor shows and that commands act on: the scene being edited, or while a game
 	 * exists, the game's copy of it. Do not keep the reference from one command to the next: Undo, Redo, SetScene,
-	 * StartPlay and StopPlay replace the scene object.
+	 * ReloadScene, LoadGameModule, StartPlay and StopPlay replace the scene object.
 	 */
 	EDITOR_API WScene& GetScene() const;
 
@@ -427,9 +434,9 @@ public:
 	 * changes to them that were not saved are lost, each asset put back to what its file says, with one warning in
 	 * the log that names them. Its content directory then becomes the directory that asset paths are relative to
 	 * (FAssetManager), and the scene is replaced by an empty one, with a history that starts anew. A build of the
-	 * scripts of the project before is ended if it runs, and forgotten (GetScriptBuild). The editor gives
-	 * the content directory up again when it is destroyed. The project becomes the first of the projects that the
-	 * settings remember as opened last.
+	 * scripts of the project before is ended if it runs, and forgotten (GetScriptBuild), with a module that waits to be
+	 * loaded (AreScriptsWaiting). The editor gives the content directory up again when it is destroyed. The project
+	 * becomes the first of the projects that the settings remember as opened last.
 	 *
 	 * The plugins that the project enables (FProject::GetPlugins) and this build has become exactly the active ones
 	 * (FPluginManager), in place of those that were active. A plugin that the project enables and this build does not
@@ -463,8 +470,8 @@ public:
 
 	/**
 	 * Begins to build the scripts of the project that is open into its game module (FScriptBuild), in the background:
-	 * Update advances the build, and nothing loads the module that it makes. GetScriptBuild gives the build, which
-	 * says how far it has got.
+	 * Update advances the build, and once it has succeeded loads the module that it made, or leaves it for a later
+	 * call (AreScriptsWaiting). GetScriptBuild gives the build, which says how far it has got.
 	 *
 	 * @param OutError Set to a sentence that says why if no build was begun: no project is open, a build runs already,
 	 *		  or FScriptBuild::Start refuses. The build before is then still the one that GetScriptBuild gives.
@@ -489,11 +496,63 @@ public:
 
 	/**
 	 * Does what has to be done where no code further up the stack holds an object of the scene: advances a build of the
-	 * scripts. It waits for nothing. The editor's window calls it at the beginning of every frame, the agent server
-	 * after every message and the frame of a test of the user interface before it draws (D-139). A fatal error while
-	 * the user interface is drawn (IsInUiFrame).
+	 * scripts, without waiting for it, and once a build has succeeded loads the module that it made (LoadGameModule),
+	 * or leaves it for a later call (AreScriptsWaiting). The editor's window calls it at the beginning of every frame,
+	 * the agent server after every message and the frame of a test of the user interface before it draws (D-139). A
+	 * fatal error while the user interface is drawn (IsInUiFrame).
 	 */
 	EDITOR_API void Update();
+
+	/**
+	 * Returns whether a build has succeeded whose module is still to be loaded: while a game exists, while a step of
+	 * the history is open (BeginStep), as during a drag of the gizmo, and while another build runs. The first Update
+	 * after these have ended tries to load it, also where the other build has failed, and GetScriptLoadError says why
+	 * where it was not loaded.
+	 */
+	bool AreScriptsWaiting() const
+	{
+		return WaitingModuleDirectory.has_value();
+	}
+
+	/**
+	 * Loads the scripts of the open project from a game module that was built (FGameModule), in the place of those that
+	 * are loaded: what Update does with the module of a build that has succeeded, and how a test loads one without a
+	 * build. The scene being edited is loaded again with the classes of the new scripts from what the history keeps of
+	 * it, as ReloadScene loads it: what is saved of each component is kept by the names of its properties, a property
+	 * that is new has its default value, one that is gone is dropped with a warning, and a component whose class is
+	 * gone is kept as a missing component with its data. What is selected, hidden and copied, the camera, what a
+	 * material has that is not saved, and what can be undone and redone are kept; a change made without a command is a
+	 * step first, an open step ends, and the load is no step. The assets that the scene refers to stay loaded, and no
+	 * file of theirs is read again.
+	 *
+	 * Garbage is collected. What the scripts before left behind then, objects of their classes that something keeps,
+	 * and sinks and a handler of fatal errors that they gave the log, is let go of (FGameModule::LetGo), with a warning
+	 * to LogScripts for each.
+	 *
+	 * A module is refused with the scripts and the scene untouched where no project is open, where
+	 * FGameModule::CheckBuild refuses it, and where it was built from another directory than the project's sources
+	 * (FProject::GetSourceDirectory), however either is spelt. Where the scripts that are loaded cannot be unloaded,
+	 * because a class that is not theirs derives from one of them, they stay, without what they had left behind, which
+	 * has been let go of by then, and where the system cannot load the new ones, those before are loaded again; if
+	 * these cannot be either, no scripts are loaded, and their components are missing ones. The scene is loaded again
+	 * in each of these cases. Whatever the reason, it is logged as an error to LogScripts.
+	 *
+	 * A fatal error while a game exists and while the user interface is drawn (IsInUiFrame).
+	 *
+	 * @param BuiltDirectory The whole path of the directory with the module's library and its stamp.
+	 * @param OutError Set to a sentence that says why if the module was not loaded.
+	 * @return True if the scripts are those of the module now.
+	 */
+	EDITOR_API bool LoadGameModule(const std::filesystem::path& BuiltDirectory, std::string& OutError);
+
+	/**
+	 * Returns the sentence that says why the scripts that were given to LoadGameModule last, by Update or by anything
+	 * else, were not loaded; empty if they were, or if none were since the project was opened.
+	 */
+	const std::string& GetScriptLoadError() const
+	{
+		return ScriptLoadError;
+	}
 
 	/** Returns whether the editor's user interface is being drawn at this moment (FScopedUiFrame). */
 	bool IsInUiFrame() const
@@ -504,8 +563,9 @@ public:
 	/**
 	 * Loads the scene being edited again from what the history keeps of it, after the classes that exist have
 	 * changed: a component whose class is not found is kept as a missing component, with its data (D-117), and one
-	 * that was missing is made of its class where the class is found now. Whatever changes which classes exist, as
-	 * activating or deactivating plugins does, calls this afterwards; SetProjectPlugins does.
+	 * that was missing is made of its class where the class is found now. Whatever makes the classes of plugins be
+	 * found or not calls this afterwards, as SetProjectPlugins does; LoadGameModule, by which classes go from memory,
+	 * loads the scene again itself.
 	 *
 	 * A change made without a command is a step first, and an open step ends, as before a game; the load itself is no
 	 * step. What is selected, what is hidden, what was copied, what a material has that is not saved, and what can be
@@ -660,6 +720,22 @@ private:
 	void ReplaceScene(WScene& NewScene);
 
 	/**
+	 * Unloads the scripts that are loaded, loads those of a module that was built, or those before again where the new
+	 * ones cannot be, and loads the scene again with whatever classes there are then (see LoadGameModule, which has
+	 * made the checks).
+	 */
+	bool ReloadScripts(const std::filesystem::path& BuiltDirectory, std::string& OutError);
+
+	/**
+	 * Collects garbage, lets go of what the scripts that are loaded have left behind, with a warning for each, and
+	 * unloads them. Nothing of the editor may hold an object of theirs.
+	 *
+	 * @param OutError Set to the reason if they cannot be unloaded.
+	 * @return True if no scripts are loaded, also where none were.
+	 */
+	bool UnloadScripts(std::string& OutError);
+
+	/**
 	 * Moves the camera of the viewport to the world origin of the scene that is shown, if it is measured from another:
 	 * by the shift between the two, or to where a new camera is where FWorldSector::FindShift gives none, as after a
 	 * game whose copy travelled further than a shift reaches. Called after whatever can change the origin of the scene
@@ -755,6 +831,15 @@ private:
 
 	/** The build of the project's scripts that runs or has ended last; null if there was none. */
 	std::unique_ptr<FScriptBuild> ScriptBuild;
+
+	/** The scripts that are loaded; null while none are. */
+	std::unique_ptr<FGameModule> GameModule;
+
+	/** The directory with the module that the next Update which can loads; see AreScriptsWaiting. */
+	std::optional<std::filesystem::path> WaitingModuleDirectory;
+
+	/** See GetScriptLoadError. */
+	std::string ScriptLoadError;
 
 	/** See SetScriptBuildDescription. */
 	std::filesystem::path ScriptBuildDescriptionFile;

@@ -15,7 +15,9 @@ class WScene;
  * compares a value with to say that it was changed, and what its arrow puts back.
  *
  * The values of a class are found once, by creating an object of the class and writing its properties down, and
- * kept as JSON, the form commands take values in. The object is left to the garbage collector.
+ * kept as JSON, the form commands take values in. The object is left to the garbage collector. All values are forgotten
+ * once a class was registered or unregistered (WClass::GetRegistryRevision), as those of the scripts are when they are
+ * loaded again: a class is known here by where it is in memory.
  */
 class FPropertyDefaults
 {
@@ -36,4 +38,7 @@ private:
 
 	/** The values of every class that was asked about. A class that no object can be made of has none. */
 	std::unordered_map<const WClass*, FValues> ValuesByClass;
+
+	/** The registry's revision that the values were found at. */
+	uint64 RegistryRevision = 0;
 };

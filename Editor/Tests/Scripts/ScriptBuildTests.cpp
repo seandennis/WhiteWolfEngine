@@ -104,16 +104,16 @@ namespace
 
 TEST_SUITE("FScriptBuild")
 {
-	TEST_CASE("A build that succeeds leaves a module that fits the engine, and nothing loads it")
+	TEST_CASE("A build that succeeds leaves a module that fits the engine, which the Update that sees it end loads")
 	{
 		FOpenScriptBuildTest Test;
 		const std::filesystem::path Staged = Test.Build.StageModule("First");
 		Test.Build.SetSteps({"Configure Print CMake Warning: an old policy",
 			"Build Log Door.h(3): warning C4100: 'Speed': not used",
 			"Build Copy " + FFileHelper::PathToUtf8(Staged)});
-		const uint64 Revision = WClass::GetRegistryRevision();
 		CHECK(Test.Editor.GetScriptBuild() == nullptr);
 		Test.Editor.Update();
+		CHECK_FALSE(FGameModule::IsLoaded());
 
 		Test.Start();
 		const FScriptBuild& Build = *Test.Editor.GetScriptBuild();
@@ -131,20 +131,20 @@ TEST_SUITE("FScriptBuild")
 		CHECK(Build.GetLog() == "Door.h(3): warning C4100: 'Speed': not used\n");
 
 		std::string Error;
-		const bool bFits = FGameModule::CheckBuild(Build.GetBuiltDirectory(), nullptr, Error);
-		CHECK_MESSAGE(bFits, Error);
 		const std::optional<FGameModuleStamp> Stamp =
 			FGameModuleStamp::LoadFromFile(Build.GetBuiltDirectory() / FGameModuleStamp::FileName, Error);
 		REQUIRE_MESSAGE(Stamp.has_value(), Error);
 		CHECK(FFileHelper::PathFromUtf8(Stamp->SourceDirectory) == Test.Build.GetProjectDirectory() / "Source");
 
-		// The build stays what the editor knows of its scripts, and its classes are not there.
+		REQUIRE_FALSE(Stamp->Classes.empty());
+		CHECK(WClass::FindByName(Stamp->Classes.front()) != nullptr);
+
+		// The build stays what the editor knows of the last, and is loaded once.
+		const uint64 Revision = WClass::GetRegistryRevision();
 		Test.Editor.Update();
 		CHECK(Test.Editor.GetScriptBuild() == &Build);
 		CHECK((Build.GetState() == EScriptBuildState::Succeeded));
 		CHECK(WClass::GetRegistryRevision() == Revision);
-		REQUIRE_FALSE(Stamp->Classes.empty());
-		CHECK(WClass::FindByName(Stamp->Classes.front()) == nullptr);
 	}
 
 	TEST_CASE("A build that fails has the errors of its log, and another begins after it")
