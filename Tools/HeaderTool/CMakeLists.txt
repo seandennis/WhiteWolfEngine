@@ -20,7 +20,8 @@ target_link_libraries(HeaderToolLibrary PUBLIC ToolSupportLibrary)
 set_target_properties(HeaderToolLibrary PROPERTIES FOLDER "Tools")
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${header_tool_sources})
 
-add_executable(WhiteWolfHeaderTool Main.cpp)
+# The manifest is for Windows, where it lets the tool take paths of any letters.
+add_executable(WhiteWolfHeaderTool Main.cpp "${PROJECT_SOURCE_DIR}/Tools/ToolSupport/Utf8CodePage.manifest")
 ww_apply_compiler_settings(WhiteWolfHeaderTool)
 target_link_libraries(WhiteWolfHeaderTool PRIVATE HeaderToolLibrary)
 set_target_properties(WhiteWolfHeaderTool PROPERTIES FOLDER "Tools")

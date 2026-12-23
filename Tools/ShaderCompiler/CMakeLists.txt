@@ -22,7 +22,8 @@ target_link_libraries(ShaderCompilerLibrary
 set_target_properties(ShaderCompilerLibrary PROPERTIES FOLDER "Tools")
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${shader_compiler_sources})
 
-add_executable(WhiteWolfShaderCompiler Main.cpp)
+# The manifest is for Windows, where it lets the tool take paths of any letters.
+add_executable(WhiteWolfShaderCompiler Main.cpp "${PROJECT_SOURCE_DIR}/Tools/ToolSupport/Utf8CodePage.manifest")
 ww_apply_compiler_settings(WhiteWolfShaderCompiler)
 target_link_libraries(WhiteWolfShaderCompiler PRIVATE ShaderCompilerLibrary)
 set_target_properties(WhiteWolfShaderCompiler PROPERTIES FOLDER "Tools")
