@@ -47,6 +47,19 @@ if(TARGET EditorTests)
     set_tests_properties(EditorTests.CompilesAGameModule PROPERTIES
         FAIL_REGULAR_EXPRESSION "Detected memory leaks!;test cases: *0 [|]")
 
+    # An editor that ends while its scripts cannot be unloaded leaves their classes registered until
+    # the process ends: a test case by itself, in a process of its own, which the run of all tests skips.
+    # The process cannot remove a library that is loaded, so a script gives it a temporary directory of
+    # its own and removes that after it.
+    add_test(NAME EditorTests.LeavesScriptsThatCannotBeUnloaded
+        COMMAND "${CMAKE_COMMAND}"
+            "-DTESTS=$<TARGET_FILE:EditorTests>"
+            "-DTEST_CASE=An editor that ends while its scripts cannot be unloaded says so and leaves them loaded"
+            "-DOUTPUT=${CMAKE_BINARY_DIR}/TestOutput"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/Tests/Scripts/RunTestThatLeavesScripts.cmake")
+    set_tests_properties(EditorTests.LeavesScriptsThatCannotBeUnloaded PROPERTIES
+        FAIL_REGULAR_EXPRESSION "Detected memory leaks!;test cases: *0 [|]")
+
     # Starts the executable as an agent would, with messages on its standard input, and checks
     # what it writes to its standard output. The unit tests cover what the server answers; this
     # covers the wiring of the process: the command line, the streams and a clean exit.

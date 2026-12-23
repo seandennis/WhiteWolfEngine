@@ -430,13 +430,18 @@ public:
 
 	/**
 	 * Makes a project the one being worked on. It first stops a game that plays, and gives up the assets that the
-	 * editor keeps (FEditedAssets):
-	 * changes to them that were not saved are lost, each asset put back to what its file says, with one warning in
-	 * the log that names them. Its content directory then becomes the directory that asset paths are relative to
-	 * (FAssetManager), and the scene is replaced by an empty one, with a history that starts anew. A build of the
-	 * scripts of the project before is ended if it runs, and forgotten (GetScriptBuild), with a module that waits to be
-	 * loaded (AreScriptsWaiting). The editor gives the content directory up again when it is destroyed. The project
-	 * becomes the first of the projects that the settings remember as opened last.
+	 * editor keeps (FEditedAssets): changes to them that were not saved are lost, each asset put back to what its file
+	 * says, with one warning in the log that names them. Its content directory then becomes the directory that asset
+	 * paths are relative to (FAssetManager), and the scene is replaced by an empty one, with a history that starts
+	 * anew. A build of the scripts of the project before is ended if it runs, and forgotten (GetScriptBuild), with a
+	 * module that waits to be loaded (AreScriptsWaiting). The editor gives the content directory up again when it is
+	 * destroyed. The project becomes the first of the projects that the settings remember as opened last.
+	 *
+	 * The scripts are left to the next Update in which no game exists, no step is open and no build of scripts runs,
+	 * as this may be asked for while the user interface is drawn: until then those of the project before are loaded.
+	 * That Update unloads them, and loads what was built last from the new project's scripts, if there is such a
+	 * build and it fits. Where the scripts of the project before cannot be unloaded, they stay, with an error, and
+	 * nothing of the new project is loaded until a load succeeds.
 	 *
 	 * The plugins that the project enables (FProject::GetPlugins) and this build has become exactly the active ones
 	 * (FPluginManager), in place of those that were active. A plugin that the project enables and this build does not
@@ -497,9 +502,12 @@ public:
 	/**
 	 * Does what has to be done where no code further up the stack holds an object of the scene: advances a build of the
 	 * scripts, without waiting for it, and once a build has succeeded loads the module that it made (LoadGameModule),
-	 * or leaves it for a later call (AreScriptsWaiting). The editor's window calls it at the beginning of every frame,
-	 * the agent server after every message and the frame of a test of the user interface before it draws (D-139). A
-	 * fatal error while the user interface is drawn (IsInUiFrame).
+	 * or leaves it for a later call (AreScriptsWaiting). After another project was opened (SetProject), it unloads the
+	 * scripts of the one before and loads those that were built last from the new one's, as soon as no game exists, no
+	 * step is open and no build runs. A build that does not fit, as one of before the engine was built again, is not
+	 * loaded, with a warning to LogScripts, and GetScriptLoadError says why. The editor's window calls it at the
+	 * beginning of every frame, the agent server after every message and the frame of a test of the user interface
+	 * before it draws (D-139). A fatal error while the user interface is drawn (IsInUiFrame).
 	 */
 	EDITOR_API void Update();
 
@@ -547,7 +555,9 @@ public:
 
 	/**
 	 * Returns the sentence that says why the scripts that were given to LoadGameModule last, by Update or by anything
-	 * else, were not loaded; empty if they were, or if none were since the project was opened.
+	 * else, were not loaded, or why the last build of the project that was opened was not, or why the scripts of the
+	 * project before could not be unloaded for it; empty if the last were loaded, or if there were none since the
+	 * project was opened.
 	 */
 	const std::string& GetScriptLoadError() const
 	{
@@ -720,11 +730,17 @@ private:
 	void ReplaceScene(WScene& NewScene);
 
 	/**
-	 * Unloads the scripts that are loaded, loads those of a module that was built, or those before again where the new
-	 * ones cannot be, and loads the scene again with whatever classes there are then (see LoadGameModule, which has
-	 * made the checks).
+	 * Unloads the scripts that are loaded, loads those of a module that was built, if one is given, or those before
+	 * again where the new ones cannot be, and loads the scene again with whatever classes there are then (see
+	 * LoadGameModule, which has made the checks).
 	 */
-	bool ReloadScripts(const std::filesystem::path& BuiltDirectory, std::string& OutError);
+	bool ReloadScripts(const std::optional<std::filesystem::path>& BuiltDirectory, std::string& OutError);
+
+	/** Unloads the scripts of the project before, and has those that were built last wait, if they fit. */
+	void TakeUpProjectScripts();
+
+	/** Returns the directory with what was built last from the scripts of the open project; nothing if nothing was. */
+	std::optional<std::filesystem::path> FindLastScriptBuild() const;
 
 	/**
 	 * Collects garbage, lets go of what the scripts that are loaded have left behind, with a warning for each, and
@@ -837,6 +853,9 @@ private:
 
 	/** The directory with the module that the next Update which can loads; see AreScriptsWaiting. */
 	std::optional<std::filesystem::path> WaitingModuleDirectory;
+
+	/** Whether a project was opened whose scripts the next Update which can takes up; see SetProject. */
+	bool bHasNewProject = false;
 
 	/** See GetScriptLoadError. */
 	std::string ScriptLoadError;

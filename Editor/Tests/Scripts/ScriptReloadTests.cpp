@@ -5,6 +5,7 @@
 #include "Core/FileHelper.h"
 #include "Core/FileStamp.h"
 #include "Editor.h"
+#include "Input/Key.h"
 #include "Json/JsonValue.h"
 #include "Logging/LogMessage.h"
 #include "Logging/LogVerbosity.h"
@@ -28,6 +29,7 @@
 #include "Scripting/GameModule.h"
 #include "Scripting/GameModuleStamp.h"
 #include "Scripts/ScriptBuild.h"
+#include "Scripts/ScriptBuildDescription.h"
 #include "Scripts/TestScriptBuilds.h"
 #include "TestEditorGraphics.h"
 #include "TestEditorObjects.h"
@@ -160,6 +162,36 @@ namespace
 		CHECK(Editor.GetScriptLoadError().empty());
 	}
 
+	/** Returns the directory in which a build of a project leaves its module. */
+	std::filesystem::path GetLastBuildDirectory(const FScriptBuildTest& Build)
+	{
+		std::string Error;
+		const std::optional<FScriptBuildDescription> Description =
+			FScriptBuildDescription::LoadFromFile(FScriptBuildDescription::GetEngineFile(), Error);
+		REQUIRE_MESSAGE(Description.has_value(), Error);
+		return Build.GetScriptsDirectory() / "Binaries" / FFileHelper::PathFromUtf8(Description->Configuration);
+	}
+
+	/** Leaves a module of the engine's tests as what was built last from the scripts of a project. */
+	void LeaveLastBuild(const FScriptBuildTest& Build, std::string_view Name)
+	{
+		FScriptBuildTest::StageGameModule(Name, GetLastBuildDirectory(Build), Build.GetProjectDirectory() / "Source");
+	}
+
+	/** Registers a class of the test, WTestOutsideMover, that derives from WTestGameMover of the scripts. */
+	WClass* RegisterOutsideMover()
+	{
+		FNativeClassDescription Description;
+		Description.Name = "WTestOutsideMover";
+		Description.Size = sizeof(WComponent);
+		Description.Alignment = alignof(WComponent);
+		Description.GetSuperClass = []
+		{
+			return WClass::FindByName("WTestGameMover");
+		};
+		return WClass::RegisterNativeClass(Description);
+	}
+
 	/** An editor with a project whose scripts are the game modules of the engine's tests. */
 	struct FScriptReloadTest
 	{
@@ -206,22 +238,13 @@ namespace
 		FEditor Editor;
 	};
 
-	/** A class of a test that derives from WTestGameMover of the scripts and is not theirs, for as long as it exists.
-	 */
+	/** The class of RegisterOutsideMover, for as long as this exists. */
 	class FScopedOutsideMover
 	{
 	public:
 		FScopedOutsideMover()
+			: Classes{RegisterOutsideMover()}
 		{
-			FNativeClassDescription Description;
-			Description.Name = "WTestOutsideMover";
-			Description.Size = sizeof(WComponent);
-			Description.Alignment = alignof(WComponent);
-			Description.GetSuperClass = []
-			{
-				return WClass::FindByName("WTestGameMover");
-			};
-			Classes.push_back(WClass::RegisterNativeClass(Description));
 		}
 
 		~FScopedOutsideMover()
@@ -842,6 +865,252 @@ TEST_SUITE("FEditor scripts")
 		CHECK(std::ranges::count_if(Messages,
 				  [](const FLogMessage& Message)
 				  { return Message.Category == "LogScripts" && Message.Verbosity == ELogVerbosity::Warning; }) == 1);
+	}
+
+	TEST_CASE("The scripts of a project that is opened take the place of those before at the next Update")
+	{
+		const FScriptBuildTest Other;
+		FScriptReloadTest Test;
+		Test.Load("First");
+		AddScript(Test.Editor, "Door", "WTestGameMover");
+		LeaveLastBuild(Other, "Second");
+		Test.Editor.ClearLog();
+
+		Other.OpenIn(Test.Editor);
+		CHECK(WClass::FindByName("WTestGameCounter") != nullptr);
+		CHECK(WClass::FindByName("WTestGameNew") == nullptr);
+
+		Test.Editor.Update();
+		CHECK(WClass::FindByName("WTestGameCounter") == nullptr);
+		CHECK(WClass::FindByName("WTestGameNew") != nullptr);
+		CHECK_FALSE(Test.Editor.AreScriptsWaiting());
+		CHECK(Test.Editor.GetScriptLoadError().empty());
+		CHECK(FindProblems(Test.Editor, "LogScripts").empty());
+		CHECK(Test.Editor.GetScene().GetRootEntities().empty());
+
+		// They are taken up once.
+		const uint64 Revision = WClass::GetRegistryRevision();
+		Test.Editor.Update();
+		CHECK(WClass::GetRegistryRevision() == Revision);
+	}
+
+	TEST_CASE("The scripts of the project before are unloaded where the one that is opened has none that were built")
+	{
+		const FScriptBuildTest Other;
+		FScriptReloadTest Test;
+		Test.Load("First");
+		// A directory in which no build came to its end.
+		std::filesystem::create_directories(GetLastBuildDirectory(Other));
+		Test.Editor.ClearLog();
+		Other.OpenIn(Test.Editor);
+		Test.Editor.Update();
+		CHECK_FALSE(FGameModule::IsLoaded());
+		CHECK(Test.Editor.GetScriptLoadError().empty());
+		CHECK(FindProblems(Test.Editor, "LogScripts").empty());
+	}
+
+	TEST_CASE("What was built last and does not fit is not loaded with the project, with a warning")
+	{
+		FScriptReloadTest Test;
+		LeaveLastBuild(Test.Build, "First");
+		const std::filesystem::path Built = GetLastBuildDirectory(Test.Build);
+		std::string Expected;
+		SUBCASE("A library that is not that of its stamp")
+		{
+			std::string Error;
+			const std::filesystem::path Library =
+				Built / FFileHelper::PathFromUtf8(FPluginManager::GetLibraryFileName(FGameModule::LibraryName));
+			REQUIRE_MESSAGE(FFileHelper::SaveStringToFile("Another library.\n", Library, Error), Error);
+			REQUIRE_FALSE(FGameModule::CheckBuild(Built, nullptr, Expected));
+		}
+		SUBCASE("Sources that are somewhere else, as before the project was moved")
+		{
+			FScriptBuildTest::StageGameModule("First", Built, Test.Build.GetProjectDirectory() / "Before");
+			Expected = "the game module in '" + ToText(Built) + "' was built from the scripts in '" +
+				*FFileHelper::ConvertPathToUtf8(Test.Build.GetProjectDirectory() / "Before") +
+				"', and those of the project are in '" + ToText(Test.Build.GetProjectDirectory() / "Source") + "'";
+		}
+		Test.Editor.ClearLog();
+		Test.Editor.Update();
+		CHECK_FALSE(FGameModule::IsLoaded());
+		CHECK_FALSE(Test.Editor.AreScriptsWaiting());
+		CHECK(Test.Editor.GetScriptLoadError() == Expected);
+		CHECK(FindProblems(Test.Editor, "LogScripts") ==
+			std::vector<std::string>{
+				"Warning: The scripts that were built last are not loaded, and have to be built again: " + Expected +
+				"."});
+
+		Test.RunBuild("Second");
+		CHECK(WClass::FindByName("WTestGameNew") != nullptr);
+		CHECK(Test.Editor.GetScriptLoadError().empty());
+	}
+
+	TEST_CASE("A build that ends before the scripts of the project are taken up and does not fit is complained of once")
+	{
+		FScriptReloadTest Test;
+		const std::filesystem::path Unfit = Test.Build.StageModule("Second");
+		SpoilLibrary(Unfit);
+		std::string Error;
+		REQUIRE_MESSAGE(FFileHelper::SaveStringToFile("{}", Unfit / FGameModuleStamp::FileName, Error), Error);
+		Test.Build.SetSteps({"Build Copy " + ToText(Unfit)});
+		const bool bHasStarted = Test.Editor.StartScriptBuild(Error);
+		REQUIRE_MESSAGE(bHasStarted, Error);
+		FScriptBuildTest::UpdateUntilEnded(Test.Editor);
+		const std::vector<std::string> Problems = FindProblems(Test.Editor, "LogScripts");
+		REQUIRE(Problems.size() == 1);
+		CHECK(Problems[0] == "Error: The scripts were not loaded: " + Test.Editor.GetScriptLoadError() + ".");
+	}
+
+	TEST_CASE("The scripts of a project that is opened wait for a game, a step and a build that begin before an Update")
+	{
+		const FScriptBuildTest Other;
+		FScriptReloadTest Test;
+		Test.Load("First");
+		LeaveLastBuild(Other, "Second");
+		Other.OpenIn(Test.Editor);
+		SUBCASE("A game")
+		{
+			Test.Editor.StartPlay();
+			Test.Editor.Update();
+			CHECK(WClass::FindByName("WTestGameCounter") != nullptr);
+			Test.Editor.StopPlay();
+		}
+		SUBCASE("A step")
+		{
+			Test.Editor.BeginStep("Build a House");
+			Test.Editor.Update();
+			CHECK(WClass::FindByName("WTestGameCounter") != nullptr);
+			Test.Editor.EndStep();
+		}
+		SUBCASE("A build, which fails")
+		{
+			Other.SetSteps({"Build Exit 1"});
+			std::string Error;
+			const bool bHasStarted = Test.Editor.StartScriptBuild(Error);
+			REQUIRE_MESSAGE(bHasStarted, Error);
+			// However soon the configure ends, the build that follows it runs after this.
+			Test.Editor.Update();
+			REQUIRE(Test.Editor.GetScriptBuild()->IsRunning());
+			CHECK(WClass::FindByName("WTestGameCounter") != nullptr);
+			FScriptBuildTest::UpdateUntilEnded(Test.Editor);
+			CHECK((Test.Editor.GetScriptBuild()->GetState() == EScriptBuildState::Failed));
+		}
+		SUBCASE("A build, which succeeds")
+		{
+			LeaveLastBuild(Other, "First");
+			Other.SetSteps({"Build Copy " + ToText(Other.StageModule("Second"))});
+			std::string Error;
+			const bool bHasStarted = Test.Editor.StartScriptBuild(Error);
+			REQUIRE_MESSAGE(bHasStarted, Error);
+			Test.Editor.Update();
+			REQUIRE(Test.Editor.GetScriptBuild()->IsRunning());
+			CHECK(WClass::FindByName("WTestGameCounter") != nullptr);
+			FScriptBuildTest::UpdateUntilEnded(Test.Editor);
+		}
+		Test.Editor.Update();
+		CHECK(WClass::FindByName("WTestGameCounter") == nullptr);
+		CHECK(WClass::FindByName("WTestGameNew") != nullptr);
+		CHECK(Test.Editor.GetScriptLoadError().empty());
+	}
+
+	TEST_CASE("Scripts of the project before that cannot be unloaded stay, with an error, until others are loaded")
+	{
+		const FScriptBuildTest Other;
+		FScriptReloadTest Test;
+		Test.Load("First");
+		{
+			// What was built last from the project that is opened fits, and is not looked at.
+			LeaveLastBuild(Other, "Second");
+			const FScopedOutsideMover Outside;
+			Other.OpenIn(Test.Editor);
+			Test.Editor.ClearLog();
+			Test.Editor.Update();
+			const std::string Reason = "the game module cannot be unloaded: the class WTestOutsideMover, which is not "
+									   "its own, derives from its class WTestGameMover";
+			CHECK(FindProblems(Test.Editor, "LogScripts") ==
+				std::vector<std::string>{
+					"Error: The scripts of the project that was open before stay loaded: " + Reason + "."});
+			CHECK(Test.Editor.GetScriptLoadError() == Reason);
+			CHECK_FALSE(Test.Editor.AreScriptsWaiting());
+			CHECK(WClass::FindByName("WTestGameNew") == nullptr);
+			CHECK(WClass::FindByName("WTestGameCounter") != nullptr);
+		}
+		LoadInto(Test.Editor, Other.StageModule("Second"));
+		CHECK(WClass::FindByName("WTestGameCounter") == nullptr);
+		CHECK(WClass::FindByName("WTestGameNew") != nullptr);
+	}
+
+	TEST_CASE("A project that is opened in its window has its scripts in the next frame")
+	{
+		const FScriptBuildTest Tower;
+		const FScriptBuildTest Other;
+		LeaveLastBuild(Tower, "First");
+		LeaveLastBuild(Other, "Second");
+		FEditorUiTest Test;
+		Tower.OpenIn(Test.Editor);
+		Test.DrawFrame();
+		REQUIRE(WClass::FindByName("WTestGameCounter") != nullptr);
+		AddScript(Test.Editor, "Door", "WTestGameMover");
+
+		Test.Click("Menu/File");
+		Test.Click("Menu/File/Open Project...");
+		Test.Type(ToText(Other.GetProjectDirectory()));
+		Test.PressKey(EKey::Enter);
+
+		REQUIRE_FALSE(Test.HasItem("OpenProject/Path"));
+		CHECK(WClass::FindByName("WTestGameCounter") == nullptr);
+		const int64 New = AddScript(Test.Editor, "Crate", "WTestGameNew");
+		Test.DrawFrame();
+		CHECK(GetProperty(Test.Editor, New, "Number") == "7");
+	}
+
+	TEST_CASE("Play.Stop says whether scripts wait that were built during the game")
+	{
+		FScriptReloadTest Test;
+		Test.Load("First");
+		Execute(Test.Editor, "Play.Start", "{}");
+		CHECK(Execute(Test.Editor, "Play.Stop", "{}").FindMember("ScriptsWaiting")->GetBoolean() == false);
+
+		Execute(Test.Editor, "Play.Start", "{}");
+		Test.RunBuild("Second");
+		CHECK(Execute(Test.Editor, "Play.Stop", "{}").FindMember("ScriptsWaiting")->GetBoolean() == true);
+		Test.Editor.Update();
+		CHECK(WClass::FindByName("WTestGameNew") != nullptr);
+	}
+
+	// Leaves the classes of the scripts registered until the process ends, which no other test may find: the CTest
+	// entry EditorTests.LeavesScriptsThatCannotBeUnloaded runs it alone (Editor/CMakeLists.txt).
+	TEST_CASE(
+		"An editor that ends while its scripts cannot be unloaded says so and leaves them loaded" * doctest::skip())
+	{
+		const FScopedEditorTest EditorTest;
+		const FScriptBuildTest Build;
+		const FScopedLogCapture Capture;
+		const std::filesystem::path First = Build.StageModule("First");
+		{
+			FEditor Editor;
+			Build.OpenIn(Editor);
+			LoadInto(Editor, First);
+			RegisterOutsideMover();
+		}
+		const std::vector<FLogMessage> Messages = Capture.GetMessages();
+		const auto IsError = [](const FLogMessage& Message)
+		{
+			return Message.Category == "LogScripts" && Message.Verbosity == ELogVerbosity::Error;
+		};
+		REQUIRE(std::ranges::count_if(Messages, IsError) == 1);
+		CHECK(std::ranges::find_if(Messages, IsError)->Text ==
+			"The scripts stay loaded until the program ends: the game module cannot be unloaded: the class "
+			"WTestOutsideMover, which is not its own, derives from its class WTestGameMover.");
+		CHECK(WClass::FindByName("WTestGameMover") != nullptr);
+
+		// The scripts of the next editor of the process are refused by the names of their classes.
+		FEditor Next;
+		Build.OpenIn(Next);
+		std::string Error;
+		CHECK_FALSE(Next.LoadGameModule(First, Error));
+		CHECK(Error.find("has a class WTestGame") != std::string::npos);
+		CHECK(Error.find(", and there is a class of that name") != std::string::npos);
 	}
 
 	TEST_CASE("Loading scripts is a fatal error while the user interface is drawn and while a game plays")

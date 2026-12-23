@@ -6,6 +6,7 @@
 #include "Json/JsonWriter.h"
 #include "Platform/NativeLibrary.h"
 #include "Project/Project.h"
+#include "Scripting/GameModule.h"
 #include "Scripting/GameModuleStamp.h"
 #include "Scripts/ScriptBuild.h"
 #include "Scripts/ScriptBuildDescription.h"
@@ -88,6 +89,14 @@ FScriptBuildTest::FScriptBuildTest()
 	REQUIRE_MESSAGE(Project.has_value(), Error);
 	WriteText("#pragma once\n", Project->GetSourceDirectory() / "Door.h");
 	SetDescriptionValue("CMake", FFileHelper::PathToUtf8(GetStandIn()));
+}
+
+FScriptBuildTest::~FScriptBuildTest()
+{
+	if (FGameModule::IsLoaded())
+	{
+		FAIL_CHECK("scripts are loaded while the project of a test is removed: make the project before the editor");
+	}
 }
 
 void FScriptBuildTest::OpenIn(FEditor& Editor) const

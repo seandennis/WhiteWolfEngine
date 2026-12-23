@@ -43,6 +43,7 @@
 #include "Scripting/GameModule.h"
 #include "Scripting/GameModuleRemains.h"
 #include "Scripting/GameModuleStamp.h"
+#include "Scripts/ScriptBuildCommands.h"
 #include "Scripts/ScriptBuildDescription.h"
 
 #include <algorithm>
@@ -495,6 +496,7 @@ void FEditor::SetProject(FProject NewProject)
 	EditedAssets.ReleaseAll();
 	FAssetManager::SetContentDirectory(NewProject.GetContentDirectory());
 	Project = std::move(NewProject);
+	bHasNewProject = true;
 	NoteContentChange();
 
 	// The active plugins are the project's, as the content directory is: a scene of the project finds their classes.
@@ -554,7 +556,15 @@ void FEditor::Update()
 	// A game plays objects of the classes that would go, a step is a change that the user is in the middle of, and a
 	// build that runs may be writing the very files.
 	const bool bIsBuilding = ScriptBuild != nullptr && ScriptBuild->IsRunning();
-	if (WaitingModuleDirectory.has_value() && !IsPlaying() && !IsStepOpen() && !bIsBuilding)
+	if (IsPlaying() || IsStepOpen() || bIsBuilding)
+	{
+		return;
+	}
+	if (std::exchange(bHasNewProject, false))
+	{
+		TakeUpProjectScripts();
+	}
+	if (WaitingModuleDirectory.has_value())
 	{
 		const std::filesystem::path BuiltDirectory = *std::exchange(WaitingModuleDirectory, std::nullopt);
 		// Why it was not loaded is in the log, and stays to be asked for.
@@ -584,6 +594,11 @@ bool FEditor::LoadGameModule(const std::filesystem::path& BuiltDirectory, std::s
 	{
 		WW_LOG(LogScripts, Error, "The scripts were not loaded: {}.", Error);
 		OutError = Error;
+	}
+	else
+	{
+		// The scripts are those of the project that is open now.
+		bHasNewProject = false;
 	}
 	ScriptLoadError = bIsLoaded ? std::string() : std::move(Error);
 	return bIsLoaded;
@@ -632,7 +647,7 @@ void FEditor::ReloadScene()
 	RestoreState(History.GetCurrentState());
 }
 
-bool FEditor::ReloadScripts(const std::filesystem::path& BuiltDirectory, std::string& OutError)
+bool FEditor::ReloadScripts(const std::optional<std::filesystem::path>& BuiltDirectory, std::string& OutError)
 {
 	// As before a scene is loaded again: the history's current state is what the scene writes down as.
 	EndStep();
@@ -647,8 +662,8 @@ bool FEditor::ReloadScripts(const std::filesystem::path& BuiltDirectory, std::st
 	ReplaceScene(*NewObject<WScene>());
 	const std::filesystem::path PreviousFile =
 		GameModule != nullptr ? GameModule->GetLoadedFile() : std::filesystem::path();
-	bool bIsLoaded = false;
-	if (UnloadScripts(OutError))
+	bool bIsDone = UnloadScripts(OutError);
+	if (bIsDone && BuiltDirectory.has_value())
 	{
 		// A project that was opened by a relative path has one, and a library is loaded by its whole path. Where the
 		// system does not say what the working directory is, the load refuses the relative one.
@@ -657,9 +672,9 @@ bool FEditor::ReloadScripts(const std::filesystem::path& BuiltDirectory, std::st
 			std::filesystem::absolute(Project->GetIntermediateDirectory(), ErrorCode);
 		const std::filesystem::path LoadDirectory =
 			(ErrorCode ? Project->GetIntermediateDirectory() : Intermediate) / "Scripts" / "Loaded";
-		GameModule = FGameModule::Load(BuiltDirectory, LoadDirectory, OutError);
-		bIsLoaded = GameModule != nullptr;
-		if (!bIsLoaded && !PreviousFile.empty())
+		GameModule = FGameModule::Load(*BuiltDirectory, LoadDirectory, OutError);
+		bIsDone = GameModule != nullptr;
+		if (!bIsDone && !PreviousFile.empty())
 		{
 			// The scripts that were there a moment ago are there again, from the copy that they were loaded from,
 			// unless they are of the project that was open before.
@@ -677,7 +692,58 @@ bool FEditor::ReloadScripts(const std::filesystem::path& BuiltDirectory, std::st
 
 	// With the classes that there are now, whichever those are.
 	RestoreState(History.GetCurrentState());
-	return bIsLoaded;
+	return bIsDone;
+}
+
+void FEditor::TakeUpProjectScripts()
+{
+	std::string Error;
+	if (GameModule != nullptr && !ReloadScripts(std::nullopt, Error))
+	{
+		// Nothing of the project can be loaded beside them. A load that its next build asks for tries again.
+		WW_LOG(LogScripts, Error, "The scripts of the project that was open before stay loaded: {}.", Error);
+		ScriptLoadError = std::move(Error);
+		return;
+	}
+
+	// What a build has made in the meantime is in the same place, and whoever loads it says what is wrong with it.
+	const std::optional<std::filesystem::path> LastBuild =
+		WaitingModuleDirectory.has_value() ? std::nullopt : FindLastScriptBuild();
+	if (!LastBuild.has_value())
+	{
+		return;
+	}
+	if (FGameModule::CheckBuild(*LastBuild, GameModule.get(), Error) &&
+		CheckSourceDirectory(*LastBuild, *Project, Error))
+	{
+		WaitingModuleDirectory = LastBuild;
+		return;
+	}
+	// Nothing went wrong: the engine was built again since, or the project was moved.
+	WW_LOG(
+		LogScripts, Warning, "The scripts that were built last are not loaded, and have to be built again: {}.", Error);
+	ScriptLoadError = std::move(Error);
+}
+
+std::optional<std::filesystem::path> FEditor::FindLastScriptBuild() const
+{
+	// Without the description nothing can have been built. A build that is asked for says what is wrong with it.
+	std::string Error;
+	const std::optional<FScriptBuildDescription> Description =
+		FScriptBuildDescription::LoadFromFile(ScriptBuildDescriptionFile, Error);
+	if (!Description.has_value())
+	{
+		return std::nullopt;
+	}
+	std::filesystem::path BuiltDirectory = FScriptBuildCommands::GetBuiltDirectory(*Description, *Project);
+	// The stamp is what a build writes last.
+	std::error_code ErrorCode;
+	if (!std::filesystem::is_regular_file(
+			BuiltDirectory / FFileHelper::PathFromUtf8(FGameModuleStamp::FileName), ErrorCode))
+	{
+		return std::nullopt;
+	}
+	return BuiltDirectory;
 }
 
 bool FEditor::UnloadScripts(std::string& OutError)

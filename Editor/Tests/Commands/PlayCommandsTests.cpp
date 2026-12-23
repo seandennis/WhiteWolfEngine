@@ -203,7 +203,8 @@ TEST_SUITE("Play commands")
 
 		const FJsonValue Result = Execute(Editor, "Play.Stop");
 
-		CHECK(WriteTestJson(Result) == R"({"State":"Stopped","PlayedFrames":120,"PlayedSeconds":2.0})");
+		CHECK(WriteTestJson(Result) ==
+			R"({"State":"Stopped","PlayedFrames":120,"PlayedSeconds":2.0,"ScriptsWaiting":false})");
 		CHECK_FALSE(Editor.IsPlaying());
 		CHECK(&Editor.GetScene() == Edited);
 		CHECK(FEditorTestMoverEvents::Get().EndPlayCount == 1);

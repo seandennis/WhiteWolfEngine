@@ -16,7 +16,9 @@ class FEditor;
 /**
  * A project with one script for a test of builds, and a program that stands in for the CMake that builds it:
  * ProcessTestProgram, which does what the test says instead of running a compiler (Engine/TestPrograms). Create it
- * before the editor, so that the program that the editor runs has ended when the project's directory is removed.
+ * before the editor, so that when the project's directory is removed, the program that the editor runs has ended and
+ * the scripts that it loaded from there are unloaded: Windows removes no library that is loaded, and the directory
+ * would stay on the disk of whoever runs the tests. A test in which scripts are loaded when a project goes fails.
  */
 class FScriptBuildTest
 {
@@ -26,6 +28,11 @@ public:
 
 	/** Makes the project, with Source/Door.h, and a GameModule.json that names the stand-in as the engine's CMake. */
 	FScriptBuildTest();
+
+	~FScriptBuildTest();
+
+	FScriptBuildTest(const FScriptBuildTest&) = delete;
+	FScriptBuildTest& operator=(const FScriptBuildTest&) = delete;
 
 	/** Opens the project in an editor, and has the editor build with the stand-in. */
 	void OpenIn(FEditor& Editor) const;

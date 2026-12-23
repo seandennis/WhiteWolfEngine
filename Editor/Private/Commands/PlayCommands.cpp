@@ -273,6 +273,7 @@ namespace
 		Value.SetMember("State", std::string(GetStateName(EPlayState::Stopped)));
 		Value.SetMember("PlayedFrames", PlayedFrames);
 		Value.SetMember("PlayedSeconds", PlayedSeconds);
+		Value.SetMember("ScriptsWaiting", Editor.AreScriptsWaiting());
 		return FCommandResult::Success(std::move(Value));
 	}
 
@@ -333,7 +334,11 @@ void FPlayCommands::Register(FCommandRegistry& Registry)
 			"done to it, and the scene being edited is shown again exactly as it was when the game started; what is "
 			"selected stays selected where the scene being edited has it. The viewport's camera stays where it is. "
 			"Identifiers of entities made during the game mean nothing afterwards, and are given to other entities. "
-			"Returns how many frames were played (\"PlayedFrames\") and the game time they made (\"PlayedSeconds\").",
+			"Returns how many frames were played (\"PlayedFrames\"), the game time they made (\"PlayedSeconds\"), and "
+			"whether scripts that were built during the game wait to be loaded (\"ScriptsWaiting\"): the editor tries "
+			"to load them, and the scene with them, before the next command of an agent's session is carried out or, "
+			"while a build of scripts runs, once that build has ended and no game exists. The log says why where they "
+			"cannot be loaded.",
 			{},
 			ECommandEffect::LeavesScene},
 		StopPlay);

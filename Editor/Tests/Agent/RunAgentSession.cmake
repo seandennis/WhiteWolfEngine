@@ -66,6 +66,7 @@ expect_output([=[\"State\": \"Playing\"]=])
 expect_output([=[\"Frame\": 30]=])
 expect_output([=["id":11,"result":{"content":[{"type":"text","text":"Edit.Undo cannot be given while a game plays, because it would act on what waits unchanged until the game stops: the scene being edited, its file, its history, the project, a material or a prefab. Play.Stop stops the game."}],"isError":true}]=])
 expect_output([=[\"PlayedFrames\": 30]=])
+expect_output([=[\"ScriptsWaiting\": false]=])
 expect_output([=[\"Name\": \"Ball\"]=])
 # Bound to the answer after Play.Stop: the answer before the game began says that no game plays too.
 expect_output([=["id":13,"result":{"content":[{"type":"text","text":"{\n  \"Name\": \"Untitled\",\n  \"Path\": \"\",\n  \"Playing\": false,]=])
