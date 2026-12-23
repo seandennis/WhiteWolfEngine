@@ -61,6 +61,11 @@ std::vector<WClass*> WClass::GetClassesOfPlugin(std::string_view InPluginName)
 	return Classes;
 }
 
+uint64 WClass::GetRegistryRevision()
+{
+	return FObjectSystem::Get().GetRegistryRevision();
+}
+
 bool WClass::IsChildOf(const WClass* Other) const
 {
 	for (const WClass* Current = this; Current != nullptr; Current = Current->SuperClass)

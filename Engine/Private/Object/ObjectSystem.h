@@ -74,6 +74,12 @@ public:
 		return Classes;
 	}
 
+	/** Returns how many times the registry has changed; see WClass::GetRegistryRevision. */
+	uint64 GetRegistryRevision() const
+	{
+		return RegistryRevision;
+	}
+
 	/**
 	 * Returns the files of the libraries and programs that registered classes, each once, in the order their first
 	 * class was registered. A class's ModuleIndex is the place of its module in this list.
@@ -232,6 +238,9 @@ private:
 	/** Registered classes, in registration order: a class always comes after its base class. */
 	std::vector<WClass*> Classes;
 	std::unordered_map<std::string, WClass*> ClassesByName;
+
+	/** Raised by one with every class that Classes gains; see GetRegistryRevision. */
+	uint64 RegistryRevision = 0;
 
 	/** The files of the modules that registered classes; see GetModuleFiles. */
 	std::vector<std::filesystem::path> ModuleFiles;

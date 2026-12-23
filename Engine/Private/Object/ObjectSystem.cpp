@@ -532,6 +532,7 @@ void FObjectSystem::InitializeClass(WClass* Class, const FNativeClassDescription
 
 	Classes.push_back(Class);
 	ClassesByName.emplace(Class->Name, Class);
+	++RegistryRevision;
 
 	// Classes written in C++ exist for as long as their module is loaded.
 	AddToRoot(Class);

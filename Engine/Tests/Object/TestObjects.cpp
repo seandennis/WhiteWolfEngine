@@ -97,6 +97,16 @@ void WTestMisbehavingObject::BeginDestroy()
 	Super::BeginDestroy();
 }
 
+FNativeClassDescription DescribeTestClass(const char* Name)
+{
+	FNativeClassDescription Description;
+	Description.Name = Name;
+	Description.Size = sizeof(WObject);
+	Description.Alignment = alignof(WObject);
+	Description.GetSuperClass = &WObject::StaticClass;
+	return Description;
+}
+
 FScopedCollectorSettings::FScopedCollectorSettings(const FGarbageCollectorSettings& Settings)
 	: Previous(FGarbageCollector::GetSettings())
 {

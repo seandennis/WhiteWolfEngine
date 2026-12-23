@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Object/Class.h"
 #include "Object/GarbageCollectorSettings.h"
 #include "Object/ObjectMacros.h"
 #include "Object/ObjectPtr.h"
@@ -134,6 +135,16 @@ public:
 protected:
 	void BeginDestroy() override;
 };
+
+/**
+ * Describes a class of no members that derives from WObject, for a test that registers a class by hand with
+ * WClass::RegisterNativeClass, as the code that the header tool writes does for a reflected class. It has no function
+ * that makes objects of it, so the class is abstract, and none that returns the class, so it comes from no module; a
+ * test sets what it needs.
+ *
+ * @param Name The class's name, which no class may have yet.
+ */
+FNativeClassDescription DescribeTestClass(const char* Name);
 
 /** Changes the settings of the garbage collector for the duration of a test and restores them afterwards. */
 class FScopedCollectorSettings

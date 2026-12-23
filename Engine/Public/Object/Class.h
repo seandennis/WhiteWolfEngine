@@ -89,6 +89,13 @@ public:
 	 */
 	static std::vector<WClass*> GetClassesOfPlugin(std::string_view InPluginName);
 
+	/**
+	 * Returns a number that is one higher after each class that is registered, and changes for nothing else. Whoever
+	 * keeps something that it worked out from the registered classes keeps the revision with it, and works it out again
+	 * once the revision is another (D-138).
+	 */
+	static uint64 GetRegistryRevision();
+
 	/** Returns the class name, including its prefix. */
 	const std::string& GetName() const
 	{

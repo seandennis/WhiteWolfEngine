@@ -42,11 +42,12 @@ namespace
 		std::vector<std::string> Active;
 
 		/**
-		 * How many classes were registered when the classes were last given their plugins and hidden or shown. Those
+		 * The revision of the class registry when the classes were last given their plugins and hidden or shown. Those
 		 * that register after, as the system loads a library without the manager, are given theirs when WClass next
-		 * finds or lists classes.
+		 * finds or lists classes. Zero before the first time, a revision that the registry never has: it holds the
+		 * classes of WObject and WClass from the start.
 		 */
-		std::size_t UpdatedClassCount = 0;
+		uint64 UpdatedRegistryRevision = 0;
 	};
 
 	FPluginManagerState& GetState()
@@ -309,7 +310,7 @@ namespace
 				!Class->GetPluginName().empty() && !std::ranges::binary_search(State.Active, Class->GetPluginName());
 			FObjectSystem::SetHidden(*Class, bIsOfInactivePlugin);
 		}
-		State.UpdatedClassCount = ObjectSystem.GetClasses().size();
+		State.UpdatedRegistryRevision = WClass::GetRegistryRevision();
 	}
 
 	/**
@@ -569,7 +570,7 @@ std::vector<std::string> FPluginManager::FindDependents(std::string_view Name, c
 void FPluginManager::UpdateNewClasses()
 {
 	FPluginManagerState& State = GetReadState();
-	if (State.UpdatedClassCount != FObjectSystem::Get().GetClasses().size())
+	if (State.UpdatedRegistryRevision != WClass::GetRegistryRevision())
 	{
 		UpdateClasses(State);
 	}
