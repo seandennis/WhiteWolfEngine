@@ -1,8 +1,9 @@
-# Two libraries without classes that exist only for the tests of FNativeLibrary: TestLibrary needs
-# TestLibraryDependency. They are built into TestLibraries/ beside the binaries, where the system
-# does not look for libraries by itself, so that they are loaded only where a test names them, and
-# neither of them is loaded before that test runs. They link nothing of the engine and include
-# only Core/CoreTypes.h, for DLLEXPORT and int32.
+# Libraries without classes that exist only for the tests of FNativeLibrary: TestLibrary, which
+# needs TestLibraryDependency, and TestUnloadableLibrary, which the tests load and unload (D-138).
+# They are built into TestLibraries/ beside the binaries, where the system does not look for
+# libraries by itself, so that they are loaded only where a test names them, and none of them is
+# loaded before its test runs. They link nothing of the engine and include only
+# Core/CoreTypes.h, for DLLEXPORT and int32.
 
 ww_get_binary_directory(binary_directory)
 
@@ -15,7 +16,9 @@ target_include_directories(TestLibraryDependency PUBLIC "${CMAKE_CURRENT_SOURCE_
 add_library(TestLibrary SHARED TestLibrary.cpp)
 target_link_libraries(TestLibrary PRIVATE TestLibraryDependency)
 
-foreach(target IN ITEMS TestLibraryDependency TestLibrary)
+add_library(TestUnloadableLibrary SHARED TestUnloadableLibrary.cpp)
+
+foreach(target IN ITEMS TestLibraryDependency TestLibrary TestUnloadableLibrary)
     ww_apply_compiler_settings(${target})
     target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/Engine/Public")
     # The test copies TestLibrary alone to another directory, where it must not find its

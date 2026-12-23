@@ -2,11 +2,13 @@
 
 #include "Core/FileHelper.h"
 #include "Core/Utf8.h"
+#include "Platform/Platform.h"
 #include "Platform/SystemError.h"
 
 #include <format>
 #include <string>
 #include <system_error>
+#include <utility>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -25,11 +27,18 @@ namespace
 
 bool FNativeLibrary::Load(const std::filesystem::path& Path, std::string& OutError)
 {
+	// The handle does nothing when it is dropped, so the library stays loaded until the process ends.
+	return LoadUnloadable(Path, OutError).has_value();
+}
+
+std::optional<FNativeLibraryHandle> FNativeLibrary::LoadUnloadable(
+	const std::filesystem::path& Path, std::string& OutError)
+{
 	if (!Path.is_absolute())
 	{
 		OutError = std::format(
 			"cannot load the library '{}': a library is loaded from a whole path", FFileHelper::PathToUtf8(Path));
-		return false;
+		return std::nullopt;
 	}
 	const std::filesystem::path NormalPath = Path.lexically_normal();
 
@@ -52,20 +61,53 @@ bool FNativeLibrary::Load(const std::filesystem::path& Path, std::string& OutErr
 		OutError = std::format("cannot load the library '{}': {}",
 			FFileHelper::PathToUtf8(NormalPath),
 			FSystemError::Describe(Error, FFileHelper::PathToUtf8(NormalPath.filename())));
-		return false;
+		return std::nullopt;
 	}
 #else
-	// The handle is never closed: the library stays loaded until the process ends. The libraries it needs are found
-	// through the paths that the build wrote into it, which lead beside it.
-	if (dlopen(NormalPath.c_str(), RTLD_NOW | RTLD_LOCAL) == nullptr)
+	// The libraries it needs are found through the paths that the build wrote into it, which lead beside it.
+	void* const Module = dlopen(NormalPath.c_str(), RTLD_NOW | RTLD_LOCAL);
+	if (Module == nullptr)
 	{
 		const char* const Reason = dlerror();
 		OutError = std::format("cannot load the library '{}': {}",
 			FFileHelper::PathToUtf8(NormalPath),
 			Reason != nullptr ? FUtf8::MakeValid(Reason) : std::string("the system gives no reason"));
+		return std::nullopt;
+	}
+#endif
+	return FNativeLibraryHandle(Module, NormalPath);
+}
+
+bool FNativeLibrary::Unload(FNativeLibraryHandle&& Handle, std::string& OutError)
+{
+	WW_CHECKF(Handle.Module != nullptr, "A library cannot be unloaded by an empty handle");
+#if defined(_WIN32)
+	if (FreeLibrary(static_cast<HMODULE>(Handle.Module)) == FALSE)
+	{
+		const DWORD Error = GetLastError();
+		OutError = std::format("cannot unload the library '{}': {}",
+			FFileHelper::PathToUtf8(Handle.Path),
+			FSystemError::Describe(Error, FFileHelper::PathToUtf8(Handle.Path.filename())));
+		return false;
+	}
+#else
+	if (dlclose(Handle.Module) != 0)
+	{
+		const char* const Reason = dlerror();
+		OutError = std::format("cannot unload the library '{}': {}",
+			FFileHelper::PathToUtf8(Handle.Path),
+			Reason != nullptr ? FUtf8::MakeValid(Reason) : std::string("the system gives no reason"));
 		return false;
 	}
 #endif
+	const FNativeLibraryHandle Unloaded = std::move(Handle);
+	if (IsLoaded(Unloaded.Path))
+	{
+		WW_LOG(LogPlatform,
+			Warning,
+			"The library '{}' was unloaded and is still loaded: something else holds it",
+			FFileHelper::PathToUtf8(Unloaded.Path));
+	}
 	return true;
 }
 

@@ -50,7 +50,8 @@ if(TARGET EngineTests)
     # the tests builds them (D-116).
     add_subdirectory(TestPlugins)
     add_subdirectory(TestLibraries)
-    add_dependencies(EngineTests TestPluginBase TestPluginDependent TestLibrary TestLibraryDependency)
+    add_dependencies(EngineTests
+        TestPluginBase TestPluginDependent TestLibrary TestLibraryDependency TestUnloadableLibrary)
 
     # The program that the tests of FProcess start (D-137). Building the tests builds it.
     add_subdirectory(TestPrograms)
