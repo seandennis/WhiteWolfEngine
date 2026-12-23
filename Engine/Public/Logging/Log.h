@@ -23,7 +23,13 @@ public:
 	/** Called with the message when a Fatal message has been logged. See SetFatalErrorHandler. */
 	using FFatalErrorHandler = std::function<void(const FLogMessage&)>;
 
-	/** Registers a sink. Sink must not be null. Adding a sink that is already registered has no effect. */
+	/**
+	 * Registers a sink. Sink must not be null. Adding a sink that is already registered has no effect.
+	 *
+	 * The log notes the library or program whose code makes the call, as it does for a fatal error handler: a game
+	 * module is not unloaded while the log has one that its code gave (FGameModule, D-138). The sink is taken by value,
+	 * which that note rests on.
+	 */
 	ENGINE_API static void AddSink(std::shared_ptr<ILogSink> Sink);
 
 	/** Unregisters a sink. Removing a sink that is not registered has no effect. */
@@ -42,7 +48,8 @@ public:
 	 *
 	 * The handler runs after a Fatal message has reached every sink. The process is aborted when the handler
 	 * returns; a handler can only prevent that by throwing, which is how tests observe fatal errors. Passing an
-	 * empty handler restores the default, which prints the message to stderr.
+	 * empty handler restores the default, which prints the message to stderr. The handler is taken by value, which the
+	 * log's note of who set it rests on (D-138).
 	 *
 	 * @return The handler that was installed before, or an empty handler if it was the default.
 	 */

@@ -73,6 +73,13 @@ public:
 	 */
 	ENGINE_API static std::optional<std::filesystem::path> FindModuleOfAddress(const void* Address);
 
+	/**
+	 * Returns the file of a library that LoadUnloadable loaded, in the same text as FindModuleOfAddress gives for an
+	 * address in it, whatever text of the path it was loaded by; or nothing if the system does not say. Asking with an
+	 * empty handle is a fatal error.
+	 */
+	ENGINE_API static std::optional<std::filesystem::path> FindFile(const FNativeLibraryHandle& Handle);
+
 	/** Returns the file of the engine's own library, WhiteWolfEngine.dll (libWhiteWolfEngine.so on Linux). */
 	ENGINE_API static std::filesystem::path GetEngineLibraryPath();
 };

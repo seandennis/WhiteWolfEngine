@@ -23,6 +23,42 @@ namespace
 {
 	/** A byte of the engine's library, whose address says which file that library is. */
 	constinit const char EngineLibraryMarker = 0;
+
+#if defined(_WIN32)
+	/** Returns the file of a module that is loaded, as the system names it, or nothing if the system does not say. */
+	std::optional<std::filesystem::path> FindModuleFile(HMODULE Module)
+	{
+		// The length of the name is not known beforehand: a buffer that is filled to its end may have cut it short.
+		std::vector<wchar_t> Buffer(MAX_PATH);
+		while (true)
+		{
+			const DWORD Length = GetModuleFileNameW(Module, Buffer.data(), static_cast<DWORD>(Buffer.size()));
+			if (Length == 0)
+			{
+				return std::nullopt;
+			}
+			if (Length < Buffer.size())
+			{
+				return std::filesystem::path(std::wstring(Buffer.data(), Length));
+			}
+			Buffer.resize(Buffer.size() * 2);
+		}
+	}
+#else
+	/** Returns the file of a module that is loaded, as the system names it, or nothing if the system does not say. */
+	std::optional<std::filesystem::path> FindModuleFile(const link_map& Map)
+	{
+		std::error_code Error;
+		// The program itself has no name in the list of what is loaded; the system names it in /proc.
+		if (Map.l_name == nullptr || Map.l_name[0] == '\0')
+		{
+			const std::filesystem::path Program = std::filesystem::read_symlink("/proc/self/exe", Error);
+			return Error ? std::nullopt : std::optional<std::filesystem::path>(Program);
+		}
+		const std::filesystem::path Library = std::filesystem::absolute(Map.l_name, Error);
+		return Error ? std::nullopt : std::optional<std::filesystem::path>(Library.lexically_normal());
+	}
+#endif
 }
 
 bool FNativeLibrary::Load(const std::filesystem::path& Path, std::string& OutError)
@@ -144,22 +180,7 @@ std::optional<std::filesystem::path> FNativeLibrary::FindModuleOfAddress(const v
 	{
 		return std::nullopt;
 	}
-
-	// The length of the name is not known beforehand: a buffer that is filled to its end may have cut it short.
-	std::vector<wchar_t> Buffer(MAX_PATH);
-	while (true)
-	{
-		const DWORD Length = GetModuleFileNameW(Module, Buffer.data(), static_cast<DWORD>(Buffer.size()));
-		if (Length == 0)
-		{
-			return std::nullopt;
-		}
-		if (Length < Buffer.size())
-		{
-			return std::filesystem::path(std::wstring(Buffer.data(), Length));
-		}
-		Buffer.resize(Buffer.size() * 2);
-	}
+	return FindModuleFile(Module);
 #else
 	Dl_info Info{};
 	link_map* Map = nullptr;
@@ -167,16 +188,22 @@ std::optional<std::filesystem::path> FNativeLibrary::FindModuleOfAddress(const v
 	{
 		return std::nullopt;
 	}
-	// The program itself has no name in the list of what is loaded; the system names it in /proc.
-	if (Map->l_name == nullptr || Map->l_name[0] == '\0')
+	return FindModuleFile(*Map);
+#endif
+}
+
+std::optional<std::filesystem::path> FNativeLibrary::FindFile(const FNativeLibraryHandle& Handle)
+{
+	WW_CHECKF(Handle.Module != nullptr, "An empty handle is of no library, whose file could be found");
+#if defined(_WIN32)
+	return FindModuleFile(static_cast<HMODULE>(Handle.Module));
+#else
+	link_map* Map = nullptr;
+	if (dlinfo(Handle.Module, RTLD_DI_LINKMAP, &Map) != 0 || Map == nullptr)
 	{
-		std::error_code Error;
-		const std::filesystem::path Program = std::filesystem::read_symlink("/proc/self/exe", Error);
-		return Error ? std::nullopt : std::optional<std::filesystem::path>(Program);
+		return std::nullopt;
 	}
-	std::error_code Error;
-	const std::filesystem::path Library = std::filesystem::absolute(Map->l_name, Error);
-	return Error ? std::nullopt : std::optional<std::filesystem::path>(Library.lexically_normal());
+	return FindModuleFile(*Map);
 #endif
 }
 

@@ -2,9 +2,11 @@
 
 #include "Core/FileHelper.h"
 #include "Core/FileStamp.h"
+#include "Logging/LogModuleUse.h"
 #include "Object/Class.h"
 #include "Object/ClassObjectCount.h"
 #include "Object/GarbageCollector.h"
+#include "Object/Object.h"
 #include "Object/ObjectSystem.h"
 #include "Platform/NativeLibrary.h"
 #include "Plugins/PluginManager.h"
@@ -443,6 +445,9 @@ struct FGameModule::FLoadedLibrary
 	/** The file of the copy that was loaded. */
 	std::filesystem::path File;
 
+	/** The same file as the system names it. */
+	std::filesystem::path CodeFile;
+
 	/** The classes that the library registered, a class after its base class. */
 	std::vector<WClass*> RegisteredClasses;
 };
@@ -500,8 +505,25 @@ std::unique_ptr<FGameModule> FGameModule::Load(
 	}
 	std::vector<WClass*> NewClasses(
 		RegisteredClasses.begin() + static_cast<std::ptrdiff_t>(ClassCountBefore), RegisteredClasses.end());
+	const std::optional<std::filesystem::path> CodeFile = FNativeLibrary::FindFile(*LoadedLibrary);
+	if (!CodeFile.has_value())
+	{
+		OutError = std::format("the system does not say which file the library of the game module is, loaded from '{}'",
+			FFileHelper::PathToUtf8(LibraryFile));
+		UnloadLibrary(std::move(*LoadedLibrary), NewClasses);
+		RemoveCopyPlace(*Place);
+		return nullptr;
+	}
 	if (!CheckRegisteredClasses(*Stamp, NewClasses, OutError))
 	{
+		// What the library's code gave the log as it was loaded would be called after the code is gone.
+		const FLogModuleUse LogUse = FLogModuleUse::Remove(*CodeFile);
+		if (LogUse.SinkCount > 0 || LogUse.bHasFatalErrorHandler)
+		{
+			OutError += std::format("; what its code had given the log was taken out of it, {} sinks{}",
+				LogUse.SinkCount,
+				LogUse.bHasFatalErrorHandler ? " and the handler of fatal errors" : "");
+		}
 		UnloadLibrary(std::move(*LoadedLibrary), NewClasses);
 		RemoveCopyPlace(*Place);
 		return nullptr;
@@ -513,12 +535,14 @@ std::unique_ptr<FGameModule> FGameModule::Load(
 		"Loaded the game module '{}' with {} classes",
 		FFileHelper::PathToUtf8(LibraryFile),
 		NewClasses.size());
-	return std::make_unique<FGameModule>(FLoadedLibrary{std::move(*LoadedLibrary), LibraryFile, std::move(NewClasses)});
+	return std::make_unique<FGameModule>(
+		FLoadedLibrary{std::move(*LoadedLibrary), LibraryFile, *CodeFile, std::move(NewClasses)});
 }
 
 FGameModule::FGameModule(FLoadedLibrary InLibrary)
 	: Library(std::move(InLibrary.Handle))
 	, LoadedFile(std::move(InLibrary.File))
+	, CodeFile(std::move(InLibrary.CodeFile))
 	, Classes(std::move(InLibrary.RegisteredClasses))
 {
 	LoadedModule = this;
@@ -530,6 +554,33 @@ FGameModule::~FGameModule()
 	{
 		LoadedModule = nullptr;
 	}
+}
+
+FGameModuleRemains FGameModule::LetGo()
+{
+	FGameModuleRemains Remains;
+	Remains.Objects.resize(Classes.size());
+	// All are counted before the first is destroyed, which may destroy others.
+	const std::vector<WObject*> Objects = FObjectSystem::Get().FindObjectsOfClasses(Classes);
+	for (const WObject* const Object : Objects)
+	{
+		const std::ptrdiff_t ClassIndex = std::ranges::find(Classes, Object->GetClass()) - Classes.begin();
+		FClassObjectCount& Count = Remains.Objects[static_cast<std::size_t>(ClassIndex)];
+		++Count.ObjectCount;
+		if (Object->IsRooted())
+		{
+			++Count.RootedObjectCount;
+		}
+	}
+	for (WObject* const Object : Objects)
+	{
+		Object->Destroy();
+	}
+
+	const FLogModuleUse LogUse = FLogModuleUse::Remove(CodeFile);
+	Remains.SinkCount = LogUse.SinkCount;
+	Remains.bHadFatalErrorHandler = LogUse.bHasFatalErrorHandler;
+	return Remains;
 }
 
 bool FGameModule::Unload(std::string& OutError)
@@ -557,6 +608,19 @@ bool FGameModule::Unload(std::string& OutError)
 	if (!Objects.empty())
 	{
 		OutError = std::format("the game module cannot be unloaded: objects of its classes exist: {}", Objects);
+		return false;
+	}
+
+	const FLogModuleUse LogUse = FLogModuleUse::Find(CodeFile);
+	if (LogUse.SinkCount > 0)
+	{
+		OutError = std::format(
+			"the game module cannot be unloaded: sinks that its code added are in the log: {}", LogUse.SinkCount);
+		return false;
+	}
+	if (LogUse.bHasFatalErrorHandler)
+	{
+		OutError = "the game module cannot be unloaded: the handler of fatal errors in force is one that its code set";
 		return false;
 	}
 

@@ -50,7 +50,7 @@ public:
 	/** Loads a module, which has to succeed. */
 	FScopedGameModule(const std::filesystem::path& BuiltDirectory, const std::filesystem::path& LoadDirectory);
 
-	/** Collects garbage and unloads the module if it is loaded, which has to succeed. */
+	/** Lets go of what is left of the module, collects garbage and unloads it if it is loaded, which has to succeed. */
 	~FScopedGameModule();
 
 	FScopedGameModule(const FScopedGameModule&) = delete;

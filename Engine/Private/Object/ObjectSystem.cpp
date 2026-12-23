@@ -291,6 +291,20 @@ std::vector<FClassObjectCount> FObjectSystem::CountObjectsOfClasses(std::span<co
 	return Counts;
 }
 
+std::vector<WObject*> FObjectSystem::FindObjectsOfClasses(std::span<WClass* const> ClassesToFind) const
+{
+	const std::unordered_set<const WClass*> WantedClasses(ClassesToFind.begin(), ClassesToFind.end());
+	std::vector<WObject*> Objects;
+	for (const FObjectSlot& Slot : Slots)
+	{
+		if (Slot.Object != nullptr && WantedClasses.contains(Slot.Object->ClassPrivate) && IsObjectValid(Slot.Object))
+		{
+			Objects.push_back(Slot.Object);
+		}
+	}
+	return Objects;
+}
+
 void FObjectSystem::UnregisterClasses(std::span<WClass* const> ClassesToUnregister)
 {
 	WW_CHECKF(Phase == ECollectionPhase::Idle, "Classes cannot be unregistered while a collection is in progress");

@@ -77,6 +77,7 @@ FScopedGameModule::~FScopedGameModule()
 {
 	if (!Module->GetClasses().empty())
 	{
+		Module->LetGo();
 		FGarbageCollector::CollectGarbage();
 		std::string Error;
 		const bool bIsUnloaded = Module->Unload(Error);

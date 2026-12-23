@@ -7,13 +7,21 @@
 #include "Logging/Log.h"
 #include "Logging/LogMessage.h"
 #include "Logging/LogSink.h"
+#include "Logging/MemoryLogSink.h"
 #include "Object/Class.h"
 #include "Object/GarbageCollector.h"
 #include "Object/ObjectGlobals.h"
 #include "Object/TestObjects.h"
+#include "Object/WeakObjectPtr.h"
 #include "Platform/NativeLibrary.h"
 #include "Plugins/PluginManager.h"
+#include "Reflection/Function.h"
 #include "Reflection/ObjectProperties.h"
+#include "Reflection/Property.h"
+#include "Scene/Component.h"
+#include "Scene/Entity.h"
+#include "Scene/Scene.h"
+#include "Scene/TestSceneObjects.h"
 #include "Scripting/GameModuleStamp.h"
 #include "Scripting/TestGameModules.h"
 #include "TestSupport/FatalErrorException.h"
@@ -82,6 +90,40 @@ namespace
 		REQUIRE(Class != nullptr);
 		FAssetReferenceContext Context;
 		return FJsonWriter::Write(FObjectProperties::Export(*NewObject(Class), Context), EJsonFormat::Compact);
+	}
+
+	/** Calls a function without parameters of an object's class by its name, as a node calls it. */
+	void CallFunction(WObject& Target, std::string_view Name, void* ReturnValue = nullptr)
+	{
+		const FFunction* const Function = Target.GetClass()->FindFunction(Name);
+		REQUIRE(Function != nullptr);
+		Function->Invoke(&Target, {}, ReturnValue);
+	}
+
+	/** Returns how many messages the sinks that a WTestGameRooter added have been given. */
+	int32 CountSinkMessages(WObject& Rooter)
+	{
+		int32 Count = -1;
+		CallFunction(Rooter, "CountSinkMessages", &Count);
+		return Count;
+	}
+
+	/** Returns how many objects a module let go of, and of which class, as "2 of WTestGameMover (1 rooted)". */
+	std::vector<std::string> DescribeObjects(const FGameModuleRemains& Remains, const FGameModule& Module)
+	{
+		REQUIRE(Remains.Objects.size() == Module.GetClasses().size());
+		std::vector<std::string> Texts;
+		for (std::size_t Index = 0; Index < Remains.Objects.size(); ++Index)
+		{
+			if (Remains.Objects[Index].ObjectCount > 0)
+			{
+				Texts.push_back(std::format("{} of {} ({} rooted)",
+					Remains.Objects[Index].ObjectCount,
+					Module.GetClasses()[Index]->GetName(),
+					Remains.Objects[Index].RootedObjectCount));
+			}
+		}
+		return Texts;
 	}
 
 	/** Returns the number that the directory of a loaded module's copy is called. */
@@ -322,6 +364,179 @@ TEST_SUITE("FGameModule")
 			"(0 in the root set)");
 		FGarbageCollector::CollectGarbage();
 		Module.Unload();
+	}
+
+	TEST_CASE("Unload is refused while the log has a sink that the module's code added, of whichever type")
+	{
+		for (const std::string_view FunctionName : {"AddOwnSink", "AddMemorySink", "AddMemberSink"})
+		{
+			CAPTURE(FunctionName);
+			const FScopedObjectTest ObjectTest;
+			const FModulePlace Place;
+			FScopedGameModule Module(Place.Built, Place.Load);
+			// The sinks of the program are not the module's.
+			const FScopedLogCapture Capture;
+			WObject* const Rooter = NewObject(WClass::FindByName("WTestGameRooter"));
+			CallFunction(*Rooter, FunctionName);
+			WW_LOG(LogCore, Display, "A message for every sink");
+			CHECK(CountSinkMessages(*Rooter) == 1);
+			Rooter->Destroy();
+			FGarbageCollector::CollectGarbage();
+
+			CHECK(Module.FindUnloadError() ==
+				"the game module cannot be unloaded: sinks that its code added are in the log: 1");
+
+			CHECK(FindClassNames(Module.Get()) == GetFirstClassNames());
+			CHECK(DescribeNewObject("WTestGameMover") == R"({"StepLength":1.0})");
+			FGarbageCollector::CollectGarbage();
+			const FGameModuleRemains Remains = Module.Get().LetGo();
+			CHECK(Remains.SinkCount == 1);
+			CHECK_FALSE(Remains.bHadFatalErrorHandler);
+			CHECK(DescribeObjects(Remains, Module.Get()).empty());
+			Module.Unload();
+			WW_LOG(LogCore, Display, "A message after the module");
+			CHECK(Capture.GetMessages().back().Text == "A message after the module");
+		}
+	}
+
+	TEST_CASE(
+		"What the module's code gave the log is found also where the load directory is not written the shortest way")
+	{
+		const FScopedObjectTest ObjectTest;
+		const FModulePlace Place;
+		const std::filesystem::path Longer = Place.Load / ".." / "Load";
+		std::vector<std::filesystem::path> LoadDirectories = {Longer};
+#if defined(_WIN32)
+		LoadDirectories.emplace_back(Longer.generic_wstring());
+#endif
+		for (const std::filesystem::path& LoadDirectory : LoadDirectories)
+		{
+			CAPTURE(LoadDirectory);
+			FScopedGameModule Module(Place.Built, LoadDirectory);
+
+			CallFunction(*NewObject(WClass::FindByName("WTestGameRooter")), "AddOwnSink");
+			FGarbageCollector::CollectGarbage();
+			CHECK(Module.FindUnloadError() ==
+				"the game module cannot be unloaded: sinks that its code added are in the log: 1");
+			CHECK(Module.Get().LetGo().SinkCount == 1);
+
+			CallFunction(*NewObject(WClass::FindByName("WTestGameRooter")), "SetFatalErrorHandler");
+			FGarbageCollector::CollectGarbage();
+			CHECK(Module.FindUnloadError() ==
+				"the game module cannot be unloaded: the handler of fatal errors in force is one that its code set");
+			CHECK(Module.Get().LetGo().bHadFatalErrorHandler);
+
+			Module.Unload();
+			CHECK_FALSE(IsAnyClassRegistered(GetFirstClassNames()));
+		}
+	}
+
+	TEST_CASE("Unload is refused while the handler of fatal errors is one that the module's code set")
+	{
+		const FScopedObjectTest ObjectTest;
+		const FModulePlace Place;
+		FScopedGameModule Module(Place.Built, Place.Load);
+		CallFunction(*NewObject(WClass::FindByName("WTestGameRooter")), "SetFatalErrorHandler");
+		FGarbageCollector::CollectGarbage();
+
+		CHECK(Module.FindUnloadError() ==
+			"the game module cannot be unloaded: the handler of fatal errors in force is one that its code set");
+
+		// A handler that the program sets in its place is not the module's, nor is the default one.
+		const FLog::FFatalErrorHandler ModuleHandler = FLog::SetFatalErrorHandler([](const FLogMessage&) {});
+		CHECK(static_cast<bool>(ModuleHandler));
+		CHECK_FALSE(Module.Get().LetGo().bHadFatalErrorHandler);
+		const FLog::FFatalErrorHandler ProgramHandler = FLog::SetFatalErrorHandler(nullptr);
+		CHECK(static_cast<bool>(ProgramHandler));
+
+		// The default handler is in the place of the module's then, not the one that was there before it.
+		FLog::SetFatalErrorHandler(ProgramHandler);
+		CallFunction(*NewObject(WClass::FindByName("WTestGameRooter")), "SetFatalErrorHandler");
+		FGarbageCollector::CollectGarbage();
+		const FGameModuleRemains Remains = Module.Get().LetGo();
+		CHECK(Remains.bHadFatalErrorHandler);
+		CHECK(Remains.SinkCount == 0);
+		CHECK_FALSE(static_cast<bool>(FLog::SetFatalErrorHandler(nullptr)));
+	}
+
+	TEST_CASE("What a script gives the log in a function that the engine calls is the module's")
+	{
+		const FScopedObjectTest ObjectTest;
+		const FModulePlace Place;
+		FScopedGameModule Module(Place.Built, Place.Load);
+		const FScopedTestScene Scene;
+		WComponent* const Rooter = Scene->CreateEntity("Script")->AddComponent(WClass::FindByName("WTestGameRooter"));
+		REQUIRE(Rooter != nullptr);
+		const FProperty* const Property = Rooter->GetClass()->FindProperty("bGivesTheLogInPlay");
+		REQUIRE(Property != nullptr);
+		*static_cast<bool*>(Property->GetValuePtr(Rooter)) = true;
+
+		Scene->BeginPlay();
+		Scene->EndPlay();
+
+		const FGameModuleRemains Remains = Module.Get().LetGo();
+		CHECK(DescribeObjects(Remains, Module.Get()) == std::vector<std::string>{"1 of WTestGameRooter (0 rooted)"});
+		CHECK(Remains.SinkCount == 1);
+		CHECK(Remains.bHadFatalErrorHandler);
+		CHECK_FALSE(static_cast<bool>(FLog::SetFatalErrorHandler(nullptr)));
+		FGarbageCollector::CollectGarbage();
+		Module.Unload();
+	}
+
+	TEST_CASE("LetGo lets go of everything that keeps a module, says what it was and collects nothing")
+	{
+		const FScopedObjectTest ObjectTest;
+		const FModulePlace Place;
+		FScopedGameModule Module(Place.Built, Place.Load);
+		WObject* const Rooted = NewObject(WClass::FindByName("WTestGameRootedObject"));
+		Rooted->AddToRoot();
+		WObject* const Referred = NewObject(WClass::FindByName("WTestGameRootedObject"));
+		WObject* const Destroyed = NewObject(WClass::FindByName("WTestGameRootedObject"));
+		Destroyed->Destroy();
+		// An object of the program's that keeps one of the module's.
+		WTestDerivedObject* const Keeper = NewObject<WTestDerivedObject>();
+		Keeper->AddToRoot();
+		Keeper->Extra = Referred;
+		WObject* const Rooter = NewObject(WClass::FindByName("WTestGameRooter"));
+		CallFunction(*Rooter, "AddOwnSink");
+		CallFunction(*Rooter, "AddMemorySink");
+		const std::shared_ptr<FMemoryLogSink> ProgramSink = std::make_shared<FMemoryLogSink>();
+		FLog::AddSink(ProgramSink);
+		CallFunction(*Rooter, "SetFatalErrorHandler");
+		const TWeakObjectPtr<WObject> WeakRooted(Rooted);
+		const TWeakObjectPtr<WObject> WeakReferred(Referred);
+		REQUIRE(WeakRooted.Get() == Rooted);
+		REQUIRE(WeakReferred.Get() == Referred);
+		WW_LOG(LogCore, Display, "Before");
+		const int32 SinkMessageCount = CountSinkMessages(*Rooter);
+		CHECK(SinkMessageCount == 2);
+		const int32 ObjectCount = FGarbageCollector::GetObjectCount();
+
+		const FGameModuleRemains Remains = Module.Get().LetGo();
+
+		CHECK(FGarbageCollector::GetObjectCount() == ObjectCount);
+		CHECK(DescribeObjects(Remains, Module.Get()) ==
+			std::vector<std::string>{"2 of WTestGameRootedObject (1 rooted)", "1 of WTestGameRooter (0 rooted)"});
+		CHECK(Remains.SinkCount == 2);
+		CHECK(Remains.bHadFatalErrorHandler);
+		CHECK(WeakRooted.Get() == nullptr);
+		CHECK(WeakReferred.Get() == nullptr);
+		CHECK(IsValid(Keeper));
+		WW_LOG(LogCore, Display, "After");
+		CHECK(CountSinkMessages(*Rooter) == SinkMessageCount);
+		CHECK(ProgramSink->GetMessages().back().Text == "After");
+		FLog::RemoveSink(ProgramSink);
+		CHECK_FALSE(static_cast<bool>(FLog::SetFatalErrorHandler(nullptr)));
+
+		// Nothing is found a second time, and after a collection nothing is in the way.
+		const FGameModuleRemains Again = Module.Get().LetGo();
+		CHECK(DescribeObjects(Again, Module.Get()).empty());
+		CHECK(Again.SinkCount == 0);
+		CHECK_FALSE(Again.bHadFatalErrorHandler);
+		FGarbageCollector::CollectGarbage();
+		CHECK(Keeper->Extra == nullptr);
+		Module.Unload();
+		Keeper->RemoveFromRoot();
 	}
 
 	TEST_CASE("Unload is refused while a class that is not the module's derives from one of its classes")

@@ -64,6 +64,12 @@ public:
 	/** Counts the objects of classes; see WClass::CountObjectsOfClasses. */
 	std::vector<FClassObjectCount> CountObjectsOfClasses(std::span<const WClass* const> ClassesToCount) const;
 
+	/**
+	 * Returns the objects of exactly these classes that are not marked for destruction, in no order that means
+	 * anything, by a walk through the table of objects.
+	 */
+	std::vector<WObject*> FindObjectsOfClasses(std::span<WClass* const> ClassesToFind) const;
+
 	/** Takes classes out of the registry and destroys them; see WClass::UnregisterClasses. */
 	void UnregisterClasses(std::span<WClass* const> ClassesToUnregister);
 

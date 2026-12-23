@@ -317,6 +317,33 @@ TEST_SUITE("FNativeLibrary")
 		CHECK_FALSE(FNativeLibrary::IsLoaded(SecondCopy));
 	}
 
+	TEST_CASE("The file of a library is found by its handle, whole and in one text, whatever path it was loaded by")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path Folder = Directory.GetPath() / "Folder";
+		REQUIRE(std::filesystem::create_directory(Folder));
+		const std::filesystem::path Copy = GetTestLibraryFile(Folder, "TestUnloadableLibrary");
+		REQUIRE(std::filesystem::copy_file(GetUnloadableLibraryFile(), Copy));
+		std::string Error;
+		std::optional<FNativeLibraryHandle> Handle =
+			FNativeLibrary::LoadUnloadable(Folder / ".." / "Folder" / Copy.filename(), Error);
+		REQUIRE_MESSAGE(Handle.has_value(), Error);
+
+		const std::optional<std::filesystem::path> File = FNativeLibrary::FindFile(*Handle);
+
+		CHECK(IsSameFile(File, Copy));
+		REQUIRE(File.has_value());
+		CHECK(File->is_absolute());
+		CHECK(FFileHelper::PathToUtf8(*File) == FFileHelper::PathToUtf8(FNativeLibrary::FindFile(*Handle).value()));
+
+		// An empty handle is of no library, which must not be taken for the program.
+		FNativeLibraryHandle Moved(std::move(*Handle));
+		const FScopedLogCapture Capture;
+		CHECK_THROWS_AS(FNativeLibrary::FindFile(*Handle), FFatalErrorException);
+		CHECK(IsSameFile(FNativeLibrary::FindFile(Moved), Copy));
+		REQUIRE_MESSAGE(FNativeLibrary::Unload(std::move(Moved), Error), Error);
+	}
+
 	TEST_CASE("The file of a library that was unloaded can be removed")
 	{
 		const FScopedTempDirectory Directory;
