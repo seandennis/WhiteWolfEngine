@@ -36,6 +36,7 @@
 #include "Scene/PlaySession.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
+#include "Scripts/ScriptBuildDescription.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -142,6 +143,7 @@ namespace
 
 FEditor::FEditor()
 	: Audio(FAudioEngine::CreateOffline(EAudioAdvance::ByGameFrames))
+	, ScriptBuildDescriptionFile(FScriptBuildDescription::GetEngineFile())
 	, LogSink(std::make_shared<FMemoryLogSink>())
 {
 	// Before anything else, so that whatever the editor does is in its log.
@@ -415,6 +417,8 @@ void FEditor::SetProject(FProject NewProject)
 	}
 
 	// The assets that the editor keeps are of the content directory that is given up, and are given up with it.
+	// So is what is built of the scripts of the project before.
+	ScriptBuild.reset();
 	EditedAssets.ReleaseAll();
 	FAssetManager::SetContentDirectory(NewProject.GetContentDirectory());
 	Project = std::move(NewProject);
@@ -432,6 +436,43 @@ void FEditor::SetProject(FProject NewProject)
 	WScene* const EmptyScene = NewObject<WScene>();
 	EmptyScene->SetName(std::string(DefaultSceneName));
 	SetScene(*EmptyScene, std::filesystem::path());
+}
+
+bool FEditor::StartScriptBuild(std::string& OutError)
+{
+	if (!Project.has_value())
+	{
+		OutError = "no project is open, so there are no scripts to build";
+		return false;
+	}
+	if (ScriptBuild != nullptr && ScriptBuild->IsRunning())
+	{
+		OutError = "the scripts are being built already";
+		return false;
+	}
+	std::unique_ptr<FScriptBuild> NewBuild =
+		FScriptBuild::Start(ScriptBuildDescriptionFile, *Project, LongestScriptBuildSeconds, OutError);
+	if (NewBuild == nullptr)
+	{
+		return false;
+	}
+	ScriptBuild = std::move(NewBuild);
+	return true;
+}
+
+void FEditor::SetScriptBuildDescription(std::filesystem::path File, double LongestSeconds)
+{
+	ScriptBuildDescriptionFile = std::move(File);
+	LongestScriptBuildSeconds = LongestSeconds;
+}
+
+void FEditor::Update()
+{
+	WW_CHECKF(!IsInUiFrame(), "The editor was updated while its user interface was drawn");
+	if (ScriptBuild != nullptr)
+	{
+		ScriptBuild->Update();
+	}
 }
 
 bool FEditor::SetProjectPlugins(std::vector<std::string> Plugins, std::string& OutError)

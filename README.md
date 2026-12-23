@@ -26,7 +26,7 @@ What exists today: the build system, the `Engine` module (`WhiteWolfEngine.dll`)
 ## Requirements
 
 - Windows 10 or 11, x64
-- Visual Studio 2022 (version 17.6 or later) or Visual Studio 2026, with the **Desktop development with C++** workload (provides MSVC, the Windows SDK and CMake)
+- Visual Studio 2022 (version 17.6 or later) or Visual Studio 2026, with the **Desktop development with C++** workload (provides MSVC, the Windows SDK and CMake). The editor builds the C++ scripts of a project with the CMake and the compiler that built the engine, so whoever writes scripts needs them too
 - A graphics card with a Vulkan 1.3 driver, to run the renderer and its tests (building needs neither a graphics card nor the Vulkan SDK)
 - Git, on the `PATH`
 - Internet access for the first configure, which downloads the pinned third-party sources

@@ -83,6 +83,8 @@ public:
 	/** Draws one frame with the input that was given since the last one, which the test expects to work. */
 	void DrawFrame()
 	{
+		// As the editor's window does.
+		Editor.Update();
 		std::string Error;
 		const bool bDrawn = Ui->Draw(*Target, Input, FrameSeconds, Error);
 		INFO("Error: ", Error);

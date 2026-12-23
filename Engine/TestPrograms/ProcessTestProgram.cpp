@@ -25,7 +25,8 @@
 #endif
 
 /**
- * A program for the tests of FProcess. Its first argument says what it does, and the others with what:
+ * A program for the tests of FProcess and of the builds of scripts. Its first argument says what it does, and the
+ * others with what:
  *
  *   Arguments <text>...           writes each of the texts on a line of its own
  *   WorkingDirectory              writes the directory that it was started in
@@ -38,6 +39,20 @@
  *   Append <file> <count>         appends a line to a file every 50 milliseconds, as often as it is told
  *   StartAppend <file> <count> <milliseconds>
  *                                 starts itself with Append, writes "started", and sleeps for a time before it ends
+ *   -S ... or --build ...         stands in for the CMake that configures or builds the scripts of a project
+ *
+ * As CMake, it writes "Configure" or "Build" as a line of the file StandInRuns.txt of its working directory. A
+ * configure then writes a cache, and fails where one is there already; a build fails where none is. Then it does what
+ * the lines of StandInSteps.txt say, those that begin with Configure or with Build, or nothing where there is no such
+ * file:
+ *
+ *   Print <text>                  writes a line to its standard output
+ *   Log <text>                    writes a line to the log that MSBuild was told to write, or to its standard output
+ *   LogVariable <name>            writes the value of a variable of the environment there, or "none"
+ *   Copy <directory>              copies the files of a directory, with the times at which they were written, to where
+ *                                 the module is to be built
+ *   Append <count>                appends a line to StandInAppended.txt every 50 milliseconds, as often as it is told
+ *   Exit <code>, Sleep <milliseconds>  as above, but for the word that Sleep writes
  *
  * It ends with the exit code 0 where nothing else is said, and with 100 where it is told something that it does not
  * know or cannot do. Nothing that it does goes on without an end.
@@ -203,6 +218,163 @@ namespace
 		return Result.ec == std::errc() && Result.ptr == End;
 	}
 
+	/** Returns the argument that comes after another, or nothing. */
+	std::string_view FindArgumentAfter(std::span<const std::string> Arguments, std::string_view Name)
+	{
+		for (std::size_t Index = 1; Index < Arguments.size(); ++Index)
+		{
+			if (Arguments[Index - 1] == Name)
+			{
+				return Arguments[Index];
+			}
+		}
+		return std::string_view();
+	}
+
+	/** Returns what an argument that begins with a text goes on with, or nothing. */
+	std::string_view FindArgumentWith(std::span<const std::string> Arguments, std::string_view Beginning)
+	{
+		for (const std::string& Argument : Arguments)
+		{
+			if (Argument.starts_with(Beginning))
+			{
+				return std::string_view(Argument).substr(Beginning.size());
+			}
+		}
+		return std::string_view();
+	}
+
+	/** Takes the first word off a text, with the blank after it. */
+	std::string TakeWord(std::string& Text)
+	{
+		const std::size_t Blank = Text.find(' ');
+		std::string Word = Text.substr(0, Blank);
+		Text.erase(0, Blank == std::string::npos ? Blank : Blank + 1);
+		return Word;
+	}
+
+	/** Writes a line where MSBuild was told to write its log, with its byte order mark, or to the standard output. */
+	void WriteLogLine(std::span<const std::string> Arguments, std::string_view Line)
+	{
+		std::string_view LogFile = FindArgumentWith(Arguments, "-flp:LogFile=");
+		LogFile = LogFile.substr(0, LogFile.find(";Encoding="));
+		if (LogFile.empty())
+		{
+			WriteLine(Line);
+			return;
+		}
+		const std::filesystem::path File = ToPath(LogFile);
+		const bool bIsNew = !std::filesystem::exists(File);
+		std::ofstream(File, std::ios::app | std::ios::binary) << (bIsNew ? "\xEF\xBB\xBF" : "") << Line << '\n';
+	}
+
+	/** Copies the files of a directory into another, with the times at which they were written. */
+	bool CopyFiles(const std::filesystem::path& From, const std::filesystem::path& To)
+	{
+		std::error_code Error;
+		std::filesystem::create_directories(To, Error);
+		std::filesystem::directory_iterator Entry(From, Error);
+		for (; !Error && Entry != std::filesystem::directory_iterator(); Entry.increment(Error))
+		{
+			const std::filesystem::path Copy = To / Entry->path().filename();
+			if (!std::filesystem::copy_file(
+					Entry->path(), Copy, std::filesystem::copy_options::overwrite_existing, Error))
+			{
+				return false;
+			}
+			const std::filesystem::file_time_type WriteTime = Entry->last_write_time(Error);
+			std::filesystem::last_write_time(Copy, WriteTime, Error);
+			if (Error)
+			{
+				return false;
+			}
+		}
+		return !Error;
+	}
+
+	/**
+	 * Does what CMake leaves behind when it configures: a cache, which holds the directory of what is built. Where one
+	 * is there already, as whoever starts CMake should have removed it, it does nothing and returns false.
+	 */
+	bool WriteCache(std::span<const std::string> Arguments, const std::filesystem::path& BuildDirectory)
+	{
+		if (std::filesystem::exists(BuildDirectory / "CMakeCache.txt") ||
+			std::filesystem::exists(BuildDirectory / "CMakeFiles"))
+		{
+			WriteLine("CMake Error: there is a cache of another configure");
+			return false;
+		}
+		std::filesystem::create_directories(BuildDirectory / "CMakeFiles");
+		std::ofstream(BuildDirectory / "CMakeCache.txt", std::ios::binary)
+			<< FindArgumentWith(Arguments, "-DWW_GAME_OUTPUT_DIRECTORY=");
+		return true;
+	}
+
+	/** Stands in for CMake; see the comment at the head of this file. */
+	int RunAsCMake(std::span<const std::string> Arguments)
+	{
+		const bool bIsConfigure = Arguments[0] == "-S";
+		const std::string RunName = bIsConfigure ? "Configure" : "Build";
+		std::ofstream("StandInRuns.txt", std::ios::app | std::ios::binary) << RunName << '\n';
+
+		const std::filesystem::path BuildDirectory =
+			ToPath(FindArgumentAfter(Arguments, bIsConfigure ? "-B" : "--build"));
+		if (bIsConfigure && !WriteCache(Arguments, BuildDirectory))
+		{
+			return UsageExitCode;
+		}
+		std::string OutputDirectory;
+		std::ifstream Cache(BuildDirectory / "CMakeCache.txt", std::ios::binary);
+		if (!std::getline(Cache, OutputDirectory))
+		{
+			WriteLine("CMake Error: there is no cache");
+			return UsageExitCode;
+		}
+
+		std::ifstream Steps("StandInSteps.txt", std::ios::binary);
+		std::string Step;
+		while (std::getline(Steps, Step))
+		{
+			if (TakeWord(Step) != RunName)
+			{
+				continue;
+			}
+			const std::string Action = TakeWord(Step);
+			int32 Number = 0;
+			if (Action == "Print")
+			{
+				WriteLine(Step);
+			}
+			else if (Action == "Log")
+			{
+				WriteLogLine(Arguments, Step);
+			}
+			else if (Action == "LogVariable")
+			{
+				WriteLogLine(Arguments, GetVariable(Step));
+			}
+			else if (Action == "Exit" && ReadNumber(Step, Number))
+			{
+				return Number;
+			}
+			else if (Action == "Sleep" && ReadNumber(Step, Number))
+			{
+				Sleep(Number);
+			}
+			else if (Action == "Append" && ReadNumber(Step, Number))
+			{
+				Append("StandInAppended.txt", Number);
+			}
+			else if (Action != "Copy" ||
+				!CopyFiles(ToPath(Step), ToPath(OutputDirectory) / ToPath(FindArgumentAfter(Arguments, "--config"))))
+			{
+				WriteLine("CMake Error: a step that cannot be done: " + Action);
+				return UsageExitCode;
+			}
+		}
+		return 0;
+	}
+
 	int Run(std::span<const std::string> Arguments)
 	{
 		if (Arguments.empty())
@@ -213,6 +385,10 @@ namespace
 		const std::span<const std::string> Texts = Arguments.subspan(1);
 		int32 Number = 0;
 		int32 Milliseconds = 0;
+		if (Action == "-S" || Action == "--build")
+		{
+			return RunAsCMake(Arguments);
+		}
 		if (Action == "Arguments")
 		{
 			for (const std::string& Text : Texts)

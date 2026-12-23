@@ -21,6 +21,7 @@
 #include "Ui/Panels/OutlinerPanel.h"
 #include "Ui/Panels/OutputLogPanel.h"
 #include "Ui/Panels/ViewportPanel.h"
+#include "Ui/ScopedUiFrame.h"
 #include "Ui/StatusBar.h"
 #include "Ui/UiClipboard.h"
 #include "Ui/UiContent.h"
@@ -430,6 +431,7 @@ bool FEditorUi::Draw(FRenderTarget& Target, const FInputState& Input, double Del
 {
 	FImplementation& Ui = *Implementation;
 	ImGui::SetCurrentContext(Ui.Context);
+	const FScopedUiFrame UiFrame(Ui.Editor);
 
 	// Files are taken where they were dropped, one drop in a frame, which Dear ImGui is told the mouse is at and
 	// nothing else; the rest of the frame's input waits for the first frame that takes no drop (FUiInput::Feed): the

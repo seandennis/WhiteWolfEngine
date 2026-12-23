@@ -22,6 +22,8 @@
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
+#include "Scripts/ScriptBuild.h"
+#include "Scripts/TestScriptBuilds.h"
 #include "TestEditorObjects.h"
 #include "TestSupport/ScopedLogCapture.h"
 #include "TestSupport/ScopedTempDirectory.h"
@@ -374,6 +376,30 @@ TEST_SUITE("FEditorWindow")
 		CHECK(Test.Editor.GetScene().GetPlayedFrameCount() == 8);
 		Test.Editor.StopPlay();
 		CHECK(CountLoggedErrors(Test.Capture) == 0);
+	}
+
+	TEST_CASE("Every frame of the window advances a build of the scripts, also while it is minimised")
+	{
+		const FScriptBuildTest Build;
+		FEditorWindowTest Test;
+		Build.OpenIn(Test.Editor);
+		Build.SetSteps({"Configure Sleep 20000"});
+		// A build that may take no time is ended by the first Update, whatever its program does.
+		Test.Editor.SetScriptBuildDescription(Build.GetDescriptionFile(), 0.0);
+		for (const bool bIsMinimized : {false, true})
+		{
+			CAPTURE(bIsMinimized);
+			if (bIsMinimized)
+			{
+				Test.Window->GetWindow().Minimize();
+			}
+			std::string Error;
+			const bool bHasStarted = Test.Editor.StartScriptBuild(Error);
+			REQUIRE_MESSAGE(bHasStarted, Error);
+			REQUIRE(Test.Editor.GetScriptBuild()->IsRunning());
+			Test.DrawFrame();
+			CHECK((Test.Editor.GetScriptBuild()->GetState() == EScriptBuildState::TimedOut));
+		}
 	}
 
 	TEST_CASE("A minimised window is drawn nothing, and a game and the imports of dropped files go on")

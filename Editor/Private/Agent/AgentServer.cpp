@@ -415,6 +415,8 @@ void FAgentServer::Run(std::istream& Input, std::ostream& Output)
 			Output << *Response << '\n';
 			Output.flush();
 		}
+		// The message has been dealt with, so nothing holds an object of the scene.
+		Editor.Update();
 
 		const FClock::time_point Now = FClock::now();
 		FGarbageCollector::Tick(std::chrono::duration<double>(Now - LastMessageTime).count());

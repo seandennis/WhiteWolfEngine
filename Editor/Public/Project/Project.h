@@ -18,7 +18,7 @@
  *       MyGame.wwproject     the project file: the project's name and the plugins it enables
  *       Content/             what asset paths are relative to: models, pictures, scenes
  *       Source/              the scripts, .h and .cpp files in any folders, built into the game module (D-136)
- *       Intermediate/        what is made from the project and can be made again, which nobody has to keep
+ *       Intermediate/        what the editor makes from the project and can make again, which nobody has to keep
  *
  * The project file is JSON text, with the names of the plugins in the order of their names:
  *
@@ -102,7 +102,7 @@ public:
 	EDITOR_API std::filesystem::path GetSourceDirectory() const;
 
 	/**
-	 * Returns the directory of what is made from the project and can be made again, as the build of its scripts,
+	 * Returns the directory of what the editor makes from the project and can make again, as the build of its scripts,
 	 * whether or not it is there. It is not to be put under source control.
 	 */
 	EDITOR_API std::filesystem::path GetIntermediateDirectory() const;

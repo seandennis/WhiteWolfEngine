@@ -1,7 +1,8 @@
 # The build of a project's game module (docs/DECISIONS.md, D-136): a CMake project of its own, which
 # makes the library WhiteWolfGame and its stamp from the scripts of a game, against an engine that is
-# built already. It is no part of the engine's build. It is configured for one project, in a directory
-# of that project, with the generator and the compiler that built the engine (FScriptBuildCommands):
+# built already. It is no part of the engine's build. The editor configures it for the project that is
+# open, in a directory of that project, with the generator and the compiler that built the engine
+# (FScriptBuildCommands):
 #
 #   cmake -S <engine>/CMake/GameModule -B <directory> -G <generator> ... -DWW_GAME_MODULE_BUILD=<file>
 #       -DWW_GAME_SOURCE_DIRECTORY=<directory> -DWW_GAME_OUTPUT_DIRECTORY=<directory>

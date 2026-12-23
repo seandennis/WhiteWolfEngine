@@ -24,6 +24,11 @@ if(TARGET EditorTests)
     # The engine's test plugins, which the tests load by their paths (D-116).
     add_dependencies(EditorTests TestPluginBase TestPluginDependent)
 
+    # The program that stands in for CMake where a test builds scripts, and the game modules that it
+    # leaves as what was built (D-139).
+    add_dependencies(EditorTests ProcessTestProgram
+        TestGameModuleFirstStamp TestGameModuleSecondStamp TestGameModuleClashingStamp)
+
     # Pictures of the user interface are compared with reference images kept beside the tests. A
     # picture that does not match is written to the build directory, never into the repository.
     set_source_files_properties(Tests/Ui/EditorUiTests.cpp PROPERTIES

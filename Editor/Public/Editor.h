@@ -17,6 +17,7 @@
 #include "Project/Project.h"
 #include "Rendering/CameraView.h"
 #include "Rendering/SceneViewMode.h"
+#include "Scripts/ScriptBuild.h"
 #include "Settings/EditorSettings.h"
 #include "Viewport/GizmoSettings.h"
 #include "Viewport/ViewportCamera.h"
@@ -73,6 +74,9 @@ extern EDITOR_API FLogCategory LogEditor;
  * copy. The sounds of a game are played in the editor's audio engine (GetAudio), which has no sound device and mixes
  * the samples of each frame that the game plays, unless the editor is told to open one (OpenAudioDevice), as the
  * editor in its window is.
+ *
+ * The editor builds the scripts of its project in the background (StartScriptBuild): Update, which is called between
+ * two frames of the user interface and between two messages of an agent, looks how far the build has got.
  *
  * Create and destroy an editor on the main thread.
  */
@@ -422,7 +426,8 @@ public:
 	 * editor keeps (FEditedAssets):
 	 * changes to them that were not saved are lost, each asset put back to what its file says, with one warning in
 	 * the log that names them. Its content directory then becomes the directory that asset paths are relative to
-	 * (FAssetManager), and the scene is replaced by an empty one, with a history that starts anew. The editor gives
+	 * (FAssetManager), and the scene is replaced by an empty one, with a history that starts anew. A build of the
+	 * scripts of the project before is ended if it runs, and forgotten (GetScriptBuild). The editor gives
 	 * the content directory up again when it is destroyed. The project becomes the first of the projects that the
 	 * settings remember as opened last.
 	 *
@@ -455,6 +460,46 @@ public:
 	 * @return True if the project enables the plugins now.
 	 */
 	EDITOR_API bool SetProjectPlugins(std::vector<std::string> Plugins, std::string& OutError);
+
+	/**
+	 * Begins to build the scripts of the project that is open into its game module (FScriptBuild), in the background:
+	 * Update advances the build, and nothing loads the module that it makes. GetScriptBuild gives the build, which
+	 * says how far it has got.
+	 *
+	 * @param OutError Set to a sentence that says why if no build was begun: no project is open, a build runs already,
+	 *		  or FScriptBuild::Start refuses. The build before is then still the one that GetScriptBuild gives.
+	 */
+	EDITOR_API bool StartScriptBuild(std::string& OutError);
+
+	/** Returns the build that runs, or the last that has ended; null if none was begun since the project was opened. */
+	const FScriptBuild* GetScriptBuild() const
+	{
+		return ScriptBuild.get();
+	}
+
+	/**
+	 * Has the builds that begin from now on built with what another file than the engine's own says, and ended after
+	 * another time. For tests, which build with a program that stands in for CMake.
+	 *
+	 * @param File The file, as FScriptBuildDescription reads it.
+	 * @param LongestSeconds How long a build may take before Update ends it (FScriptBuild::Start).
+	 */
+	EDITOR_API void SetScriptBuildDescription(
+		std::filesystem::path File, double LongestSeconds = FScriptBuild::TimeLimitSeconds);
+
+	/**
+	 * Does what has to be done where no code further up the stack holds an object of the scene: advances a build of the
+	 * scripts. It waits for nothing. The editor's window calls it at the beginning of every frame, the agent server
+	 * after every message and the frame of a test of the user interface before it draws (D-139). A fatal error while
+	 * the user interface is drawn (IsInUiFrame).
+	 */
+	EDITOR_API void Update();
+
+	/** Returns whether the editor's user interface is being drawn at this moment (FScopedUiFrame). */
+	bool IsInUiFrame() const
+	{
+		return bIsInUiFrame;
+	}
 
 	/**
 	 * Loads the scene being edited again from what the history keeps of it, after the classes that exist have
@@ -596,6 +641,8 @@ public:
 	EDITOR_API std::string MakeProjectPath(const std::filesystem::path& File) const;
 
 private:
+	friend class FScopedUiFrame;
+
 	/**
 	 * Returns what the history keeps of a state: the scene written down, everything that is saved with it, as one
 	 * line of compact JSON, and, if any kept asset differs from what it was when the history began, a line break
@@ -705,6 +752,16 @@ private:
 	 * has not been read since: SetUiLayout then writes it when it is given again.
 	 */
 	bool bHasUnwrittenUiLayout = false;
+
+	/** The build of the project's scripts that runs or has ended last; null if there was none. */
+	std::unique_ptr<FScriptBuild> ScriptBuild;
+
+	/** See SetScriptBuildDescription. */
+	std::filesystem::path ScriptBuildDescriptionFile;
+	double LongestScriptBuildSeconds = FScriptBuild::TimeLimitSeconds;
+
+	/** See IsInUiFrame. */
+	bool bIsInUiFrame = false;
 
 	/** The one render device that whatever draws for the editor draws with. */
 	FEditorGraphics Graphics;

@@ -54,6 +54,7 @@ TEST_SUITE("FScriptBuildDescription")
 
 		REQUIRE_MESSAGE(Description.has_value(), Error);
 		CHECK(Description->File == File);
+		CHECK(Description->Text == WholeText);
 		CHECK(Description->CMake == std::filesystem::path("C:/Tools/cmake.exe"));
 		CHECK(Description->Generator == "A Generator");
 		CHECK(Description->GeneratorPlatform == "a platform");

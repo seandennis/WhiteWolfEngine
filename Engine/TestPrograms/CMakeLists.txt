@@ -1,7 +1,7 @@
-# A program that exists only for the tests of FProcess: it does what its first argument tells it and
-# says what it was started with. It links nothing of the engine and includes only
-# Core/CoreTypes.h. It is built into TestPrograms/ beside the binaries, apart from the programs of
-# the product.
+# A program that exists only for the tests of FProcess and of the builds of scripts, for which it stands
+# in for CMake: it does what its arguments tell it and says what it was started with. It links nothing
+# of the engine and includes only Core/CoreTypes.h. It is built into TestPrograms/ beside the binaries,
+# apart from the programs of the product.
 
 ww_get_binary_directory(binary_directory)
 

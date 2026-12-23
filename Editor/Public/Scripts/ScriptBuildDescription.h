@@ -24,6 +24,9 @@ struct FScriptBuildDescription
 	/** The file that this was read from, by its whole path. */
 	std::filesystem::path File;
 
+	/** The text of the file, from which the values below were read: whoever asks whether it has changed keeps it. */
+	std::string Text;
+
 	/** The program of CMake. */
 	std::filesystem::path CMake;
 
@@ -45,6 +48,9 @@ struct FScriptBuildDescription
 
 	/** The directory of the engine's sources, which has the CMake project of a game module. */
 	std::filesystem::path EngineSourceDirectory;
+
+	/** Returns whether the generator is one of Visual Studio, which finds its compiler by its instance. */
+	EDITOR_API bool UsesVisualStudio() const;
 
 	/** Returns the file of the build that this editor's engine is of, whether or not it is there. */
 	EDITOR_API static std::filesystem::path GetEngineFile();

@@ -42,15 +42,10 @@ namespace
 		return MakeWhole(Project.GetIntermediateDirectory()) / "Scripts" / "Binaries";
 	}
 
-	bool IsVisualStudio(const FScriptBuildDescription& Description)
-	{
-		return Description.Generator.starts_with("Visual Studio ");
-	}
-
 	/** Returns whether the generator is told the configuration by the build, and not by the configure. */
 	bool HasSeveralConfigurations(const FScriptBuildDescription& Description)
 	{
-		return IsVisualStudio(Description) || Description.Generator == "Ninja Multi-Config";
+		return Description.UsesVisualStudio() || Description.Generator == "Ninja Multi-Config";
 	}
 
 	/** Returns the arguments of the configure. */
@@ -79,7 +74,7 @@ namespace
 		}
 		// Visual Studio finds its compiler and MSBuild by the instance and the toolset. Another generator is told
 		// them, as the ones that it would find along the PATH may be others than the engine's.
-		if (!IsVisualStudio(Description))
+		if (!Description.UsesVisualStudio())
 		{
 			Arguments.push_back("-DCMAKE_MAKE_PROGRAM=" + ToCMakePath(Description.MakeProgram));
 			Arguments.push_back("-DCMAKE_CXX_COMPILER=" + ToCMakePath(Description.CxxCompiler));
@@ -125,7 +120,7 @@ FScriptBuildCommands FScriptBuildCommands::Make(
 	Commands.Build.WorkingDirectory = ScriptsDirectory;
 	Commands.Build.OutputFile = Commands.BuildLogFile;
 	Commands.Build.Arguments = {"--build", ToCMakePath(Commands.BuildDirectory), "--config", Description.Configuration};
-	if (IsVisualStudio(Description))
+	if (Description.UsesVisualStudio())
 	{
 		// What MSBuild prints is in the code page of the console, in which letters of other languages are lost, so it
 		// is told to write the log itself. None of its programs is to wait for another build when this one is done.

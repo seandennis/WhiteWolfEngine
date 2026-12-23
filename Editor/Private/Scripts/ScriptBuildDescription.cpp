@@ -7,6 +7,7 @@
 
 #include <format>
 #include <system_error>
+#include <utility>
 
 namespace
 {
@@ -107,6 +108,11 @@ namespace
 	}
 }
 
+bool FScriptBuildDescription::UsesVisualStudio() const
+{
+	return Generator.starts_with("Visual Studio ");
+}
+
 std::filesystem::path FScriptBuildDescription::GetEngineFile()
 {
 	return FNativeLibrary::GetEngineLibraryPath().parent_path() / FFileHelper::PathFromUtf8(FileName);
@@ -128,6 +134,7 @@ std::optional<FScriptBuildDescription> FScriptBuildDescription::LoadFromFile(
 		OutError = std::format("{}: {}", FFileHelper::PathToUtf8(Path), ParseError);
 		return std::nullopt;
 	}
+	Description.Text = std::move(Text);
 	std::error_code ErrorCode;
 	Description.File = std::filesystem::absolute(Path, ErrorCode);
 	if (ErrorCode)
