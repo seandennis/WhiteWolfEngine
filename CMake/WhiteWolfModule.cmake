@@ -9,19 +9,25 @@
 # module). The macro expands to DLLEXPORT while the module itself is being compiled and to
 # DLLIMPORT for every target that links to it.
 
-# ww_generate_reflection(<target> ROOTS <dir>...)
+# ww_generate_reflection(<target> ROOTS <dir>... [HEADER_TOOL <target or path>])
 #
 # Runs WhiteWolfHeaderTool over every header below the given directories and compiles the source
 # file it writes into <target>. That file registers the classes marked with WCLASS(), with their
-# WPROPERTY() members and WFUNCTION() functions.
+# WPROPERTY() members and WFUNCTION() functions. HEADER_TOOL is the tool where it is not a target of
+# this build called WhiteWolfHeaderTool: another target, or the whole path of the program.
 #
 # The tool runs on every build, so a header that was added, changed or deleted is always picked
 # up. It leaves the generated file untouched when its content would not change, so nothing is
 # compiled again unless the reflected declarations really changed.
 function(ww_generate_reflection target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "ROOTS")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "HEADER_TOOL" "ROOTS")
     if(arg_UNPARSED_ARGUMENTS OR NOT arg_ROOTS)
-        message(FATAL_ERROR "ww_generate_reflection(${target}): expected ROOTS <dir>...")
+        message(FATAL_ERROR
+            "ww_generate_reflection(${target}): expected ROOTS <dir>... [HEADER_TOOL <target or path>]")
+    endif()
+    set(header_tool WhiteWolfHeaderTool)
+    if(arg_HEADER_TOOL)
+        set(header_tool "${arg_HEADER_TOOL}")
     endif()
 
     set(generated_source "${CMAKE_CURRENT_BINARY_DIR}/Generated/${target}.generated.cpp")
@@ -31,7 +37,7 @@ function(ww_generate_reflection target)
     endforeach()
 
     add_custom_target(${target}Reflection
-        COMMAND WhiteWolfHeaderTool --output "${generated_source}" ${root_arguments}
+        COMMAND "${header_tool}" --output "${generated_source}" ${root_arguments}
         BYPRODUCTS "${generated_source}"
         COMMENT "Generating reflection code for ${target}"
         VERBATIM)
