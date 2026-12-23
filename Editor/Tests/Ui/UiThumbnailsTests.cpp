@@ -218,6 +218,94 @@ TEST_SUITE("FUiThumbnails")
 		}
 	}
 
+	TEST_CASE("A prefab that shows nothing is found so once, counts as made, keeps no texture and warns of nothing")
+	{
+		FAssetCommandTest Test;
+		OpenValidatedGraphics(Test.Editor);
+		const FScopedLogCapture Capture;
+		const std::filesystem::path File = Test.GetContentDirectory() / "Lamp.wwprefab";
+		std::string Error;
+		REQUIRE(FFileHelper::SaveStringToFile(R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [
+			{"Id": 1, "Properties": {"Name": "Lamp"}, "Components": [{"Id": 2, "Class": "WPointLightComponent"}]}]})",
+			File,
+			Error));
+		const FUiThumbnails::FRequest Request = MakeRequest(Test, "Lamp.wwprefab");
+		FUiThumbnails Thumbnails;
+
+		RunFrame(Thumbnails, Test.Editor, {Request});
+		CHECK(Thumbnails.GetProgress() == FUiProgress{0, 1});
+		Thumbnails.BeginFrame(Test.Editor);
+		Thumbnails.MakeNext(Test.Editor);
+		CHECK_FALSE(Thumbnails.GetProgress().has_value());
+		const FUiThumbnails::FFound Found = Thumbnails.Find(Test.Editor, Request);
+		CHECK(Found.Texture == nullptr);
+		CHECK(Found.Error.empty());
+		CHECK(Found.NothingToShow == "\"Lamp.wwprefab\" shows nothing: it has no triangles.");
+		CHECK(CountPictureWarnings(Capture) == 0);
+		CHECK(CountLoads(Capture, "Lamp.wwprefab") == 1);
+
+		// Not found again for the same state, in the frames after.
+		for (int32 Frame = 0; Frame < 3; ++Frame)
+		{
+			const FUiThumbnails::FFound Again = RunFrame(Thumbnails, Test.Editor, {Request}).front();
+			CHECK(Again.Texture == nullptr);
+			CHECK(Again.NothingToShow == Found.NothingToShow);
+			CHECK_FALSE(Thumbnails.GetProgress().has_value());
+		}
+		CHECK(CountLoads(Capture, "Lamp.wwprefab") == 1);
+
+		// Written over with a mesh by another program, once what was loaded is let go of, it is drawn.
+		const std::filesystem::file_time_type Before = std::filesystem::last_write_time(File);
+		REQUIRE(FFileHelper::SaveStringToFile(R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [
+			{"Id": 1, "Properties": {"Name": "Lamp"}, "Components": [
+				{"Id": 2, "Class": "WStaticMeshComponent", "Properties": {"Mesh": "Engine/Shapes#Cube"}}]}]})",
+			File,
+			Error));
+		std::filesystem::last_write_time(File, Before + std::chrono::seconds(2));
+		CollectGarbage();
+		const FUiThumbnails::FRequest Written = MakeRequest(Test, "Lamp.wwprefab");
+		RunFrame(Thumbnails, Test.Editor, {Written});
+		const FUiThumbnails::FFound Drawn = RunFrame(Thumbnails, Test.Editor, {Written}).front();
+		CHECK(Drawn.Texture != nullptr);
+		CHECK(Drawn.NothingToShow.empty());
+		CHECK(Drawn.Error.empty());
+		CHECK(CountPictureWarnings(Capture) == 0);
+	}
+
+	TEST_CASE("A prefab written over is not said to show nothing while its new picture waits")
+	{
+		FAssetCommandTest Test;
+		OpenValidatedGraphics(Test.Editor);
+		const std::filesystem::path File = Test.GetContentDirectory() / "Lamp.wwprefab";
+		std::string Error;
+		REQUIRE(FFileHelper::SaveStringToFile(R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [
+			{"Id": 1, "Properties": {"Name": "Lamp"}, "Components": [{"Id": 2, "Class": "WPointLightComponent"}]}]})",
+			File,
+			Error));
+		const FUiThumbnails::FRequest Request = MakeRequest(Test, "Lamp.wwprefab");
+		FUiThumbnails Thumbnails;
+		CHECK(RunFrame(Thumbnails, Test.Editor, {Request}).front().NothingToShow.empty());
+		REQUIRE_FALSE(RunFrame(Thumbnails, Test.Editor, {Request}).front().NothingToShow.empty());
+
+		// Another program writes a mesh into the file, and what was loaded of it is let go of.
+		const std::filesystem::file_time_type Before = std::filesystem::last_write_time(File);
+		REQUIRE(FFileHelper::SaveStringToFile(R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [
+			{"Id": 1, "Properties": {"Name": "Lamp"}, "Components": [
+				{"Id": 2, "Class": "WStaticMeshComponent", "Properties": {"Mesh": "Engine/Shapes#Cube"}}]}]})",
+			File,
+			Error));
+		std::filesystem::last_write_time(File, Before + std::chrono::seconds(2));
+		CollectGarbage();
+		const FUiThumbnails::FFound Waiting =
+			RunFrame(Thumbnails, Test.Editor, {MakeRequest(Test, "Lamp.wwprefab")}).front();
+
+		// Whether the file shows anything now is not known while its picture waits.
+		REQUIRE(Thumbnails.GetProgress() == FUiProgress{0, 1});
+		CHECK(Waiting.Texture == nullptr);
+		CHECK(Waiting.Error.empty());
+		CHECK(Waiting.NothingToShow.empty());
+	}
+
 	TEST_CASE("Pictures are made one in each frame, in the order in which they were asked for")
 	{
 		FAssetCommandTest Test;

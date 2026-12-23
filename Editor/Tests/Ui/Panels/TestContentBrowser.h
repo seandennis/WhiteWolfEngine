@@ -64,6 +64,29 @@ inline FJsonValue RunCommand(FEditorUiTest& Test, std::string_view Name, std::st
 	return Result.GetValue();
 }
 
+/**
+ * Returns the colour that the text of an item is written in, as the last frame drew it: that of its brightest pixel,
+ * which a stroke of a letter covers whole, where the item is light text on a dark ground and nothing else.
+ */
+inline FColor ReadTextColor(const FEditorUiTest& Test, std::string_view ItemName)
+{
+	const FUiRectangle Rectangle = Test.RequireItem(ItemName);
+	const FImage Picture = Test.ReadPicture();
+	FColor Brightest(0, 0, 0, 255);
+	for (int32 Y = static_cast<int32>(Rectangle.Top); Y < static_cast<int32>(Rectangle.Bottom); ++Y)
+	{
+		for (int32 X = static_cast<int32>(Rectangle.Left); X < static_cast<int32>(Rectangle.Right); ++X)
+		{
+			const FColor Pixel = Picture.GetPixel(X, Y);
+			if (Pixel.R + Pixel.G + Pixel.B > Brightest.R + Brightest.G + Brightest.B)
+			{
+				Brightest = Pixel;
+			}
+		}
+	}
+	return Brightest;
+}
+
 /** Has the browser show the shapes that the engine has built in as its tiles: "ContentBrowser/Tile/Engine/Shapes#Cube".
  */
 inline void ShowShapes(FEditorUiTest& Test)

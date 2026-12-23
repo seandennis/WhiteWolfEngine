@@ -1,3 +1,4 @@
+#include "Assets/Asset.h"
 #include "Assets/AssetManager.h"
 #include "Assets/AssetPackage.h"
 #include "Commands/CommandResult.h"
@@ -764,6 +765,33 @@ TEST_SUITE("Asset commands capture")
 		CHECK(Result.GetError() == "\"Lamp.wwprefab\" shows nothing: it has no triangles.");
 		CHECK(Result.GetPicture().empty());
 		CHECK(CountLoggedErrors(Test.LogCapture) == 0);
+	}
+
+	TEST_CASE("A prefab that shows nothing is taken off the stage by the collection that its picture asks for")
+	{
+		FStageCaptureTest Test;
+		const std::filesystem::path Source =
+			Test.WriteText("Lamp.wwprefab", R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [
+			{"Id": 1, "Properties": {"Name": "Lamp"}, "Components": [{"Id": 2, "Class": "WPointLightComponent"}]}]})");
+		REQUIRE(Test.Import(Source).HasSucceeded());
+		// In use already, so that the picture loads nothing, and only what is on the stage is a reason to collect.
+		LoadOrFail("Lamp.wwprefab");
+		WAsset* const Lamp = FAssetManager::FindLoaded("Lamp.wwprefab");
+		Lamp->AddToRoot();
+		// The first picture makes the stage, with its sun and its sky.
+		CapturePicture(Test, "Engine/Shapes#Sphere");
+		RunRequestedCollection();
+		const int32 ObjectCount = FGarbageCollector::GetObjectCount();
+
+		const FCommandResult Result = Test.Execute("Asset.Capture", R"({"Asset": "Lamp.wwprefab"})");
+		CHECK(Result.GetError() == "\"Lamp.wwprefab\" shows nothing: it has no triangles.");
+		CHECK(FGarbageCollector::GetObjectCount() > ObjectCount);
+		RunRequestedCollection();
+
+		// A lamp left there would be an entity and its light more, and light everything that is pictured after it.
+		CHECK(FGarbageCollector::GetObjectCount() == ObjectCount);
+		CHECK(CountLoggedErrors(Test.LogCapture) == 0);
+		Lamp->RemoveFromRoot();
 	}
 
 	TEST_CASE("A model far from the origin, and a model of a centimetre, are shown whole")

@@ -420,7 +420,7 @@ FAssetPictures::~FAssetPictures()
 	}
 }
 
-bool FAssetPictures::Draw(
+EAssetPictureResult FAssetPictures::Draw(
 	FEditorGraphics& Graphics, std::string_view AssetPath, int32 Size, FImage& OutPicture, std::string& OutError)
 {
 	WW_CHECKF(Size >= 1 && Size <= MaxSize, "A picture of an asset is from 1 to {} pixels, not {}", MaxSize, Size);
@@ -429,7 +429,7 @@ bool FAssetPictures::Draw(
 	if (!Path.has_value())
 	{
 		OutError = DescribeLoadFailure(Error);
-		return false;
+		return EAssetPictureResult::Failed;
 	}
 	if (Path->Key.empty() && FGltfImporter::IsGltfFile(FFileHelper::PathFromUtf8(Path->File)))
 	{
@@ -446,66 +446,66 @@ bool FAssetPictures::Draw(
 			const bool bIsLinear = Path->Key == FAssetManager::LinearTextureKey;
 			OutPicture =
 				FitPicture(Other->GetImage(), bIsLinear ? ETextureColorSpace::Linear : ETextureColorSpace::Srgb, Size);
-			return true;
+			return EAssetPictureResult::Drawn;
 		}
 		std::string ReadError;
 		std::optional<FImage> Read = ReadPictureFile(*Path, Size, ReadError);
 		if (Read.has_value())
 		{
 			OutPicture = std::move(*Read);
-			return true;
+			return EAssetPictureResult::Drawn;
 		}
 		if (!ReadError.empty())
 		{
 			OutError = std::move(ReadError);
-			return false;
+			return EAssetPictureResult::Failed;
 		}
 		if (Path->Key.empty() && FAssetManager::IsBuiltInFile(Path->File))
 		{
 			OutError = std::format("\"{}\" holds several assets, and a picture is of one of them, as \"{}\".",
 				Path->File,
 				FAssetManager::CubeShape);
-			return false;
+			return EAssetPictureResult::Failed;
 		}
 		Asset = FAssetManager::Load(AssetPath, Error);
 		if (Asset == nullptr)
 		{
 			OutError = DescribeLoadFailure(Error);
-			return false;
+			return EAssetPictureResult::Failed;
 		}
 	}
 
-	bool bIsDrawn = false;
+	EAssetPictureResult Result = EAssetPictureResult::Failed;
 	if (const WTexture* const Texture = Cast<WTexture>(Asset))
 	{
 		OutPicture = FitPicture(Texture->GetImage(), Texture->GetColorSpace(), Size);
-		bIsDrawn = true;
+		Result = EAssetPictureResult::Drawn;
 	}
 	else if (const WEnvironmentMap* const Environment = Cast<WEnvironmentMap>(Asset))
 	{
 		OutPicture = FitEnvironment(Environment->GetImage(), Size);
-		bIsDrawn = true;
+		Result = EAssetPictureResult::Drawn;
 	}
 	else if (const WSound* const Sound = Cast<WSound>(Asset))
 	{
 		OutPicture = DrawWaveform(*Sound, Size);
-		bIsDrawn = true;
+		Result = EAssetPictureResult::Drawn;
 	}
 	else if (WMaterial* const Material = Cast<WMaterial>(Asset))
 	{
 		WStaticMesh* const Ball = FAssetManager::Load<WStaticMesh>(FAssetManager::SphereShape, Error);
 		WW_CHECKF(Ball != nullptr, "The engine's sphere could not be loaded: {}", Error);
-		bIsDrawn = DrawOnStage(Graphics, AssetPath, *Ball, Material, Size, OutPicture, OutError);
+		Result = DrawOnStage(Graphics, AssetPath, *Ball, Material, Size, OutPicture, OutError);
 	}
 	else if (WStaticMesh* const Mesh = Cast<WStaticMesh>(Asset))
 	{
 		WMaterial* const Grey = NewObject<WMaterial>();
 		Grey->BaseColor = FLinearColor(MeshGrey, MeshGrey, MeshGrey);
-		bIsDrawn = DrawOnStage(Graphics, AssetPath, *Mesh, Grey, Size, OutPicture, OutError);
+		Result = DrawOnStage(Graphics, AssetPath, *Mesh, Grey, Size, OutPicture, OutError);
 	}
 	else if (const WPrefab* const LoadedPrefab = Cast<WPrefab>(Asset))
 	{
-		bIsDrawn = DrawPrefab(Graphics, AssetPath, *LoadedPrefab, Size, OutPicture, OutError);
+		Result = DrawPrefab(Graphics, AssetPath, *LoadedPrefab, Size, OutPicture, OutError);
 	}
 	else
 	{
@@ -517,7 +517,7 @@ bool FAssetPictures::Draw(
 	{
 		FGarbageCollector::RequestCollection();
 	}
-	return bIsDrawn;
+	return Result;
 }
 
 const WAssetPackage* FAssetPictures::FindPackageDrawnFrom(std::string_view AssetPath)
@@ -568,7 +568,7 @@ WScene& FAssetPictures::GetStage()
 	return *NewStage;
 }
 
-bool FAssetPictures::DrawOnStage(FEditorGraphics& Graphics,
+EAssetPictureResult FAssetPictures::DrawOnStage(FEditorGraphics& Graphics,
 	std::string_view AssetPath,
 	WStaticMesh& Mesh,
 	WMaterial* Material,
@@ -583,25 +583,25 @@ bool FAssetPictures::DrawOnStage(FEditorGraphics& Graphics,
 	return DrawSubject(Graphics, AssetPath, *Subject, Size, OutPicture, OutError);
 }
 
-bool FAssetPictures::DrawModel(
+EAssetPictureResult FAssetPictures::DrawModel(
 	FEditorGraphics& Graphics, const std::string& File, int32 Size, FImage& OutPicture, std::string& OutError)
 {
 	if (FAssetManager::GetContentDirectory().empty())
 	{
 		OutError = DescribeLoadFailure("there is no content directory");
-		return false;
+		return EAssetPictureResult::Failed;
 	}
 	std::string Error;
 	WEntity* const Model = FGltfImporter::Import(FAssetManager::GetPathOfAssetFile(File), GetStage(), Error);
 	if (Model == nullptr)
 	{
 		OutError = std::format("The model was not shown: {}.", Error);
-		return false;
+		return EAssetPictureResult::Failed;
 	}
 	return DrawSubject(Graphics, File, *Model, Size, OutPicture, OutError);
 }
 
-bool FAssetPictures::DrawPrefab(FEditorGraphics& Graphics,
+EAssetPictureResult FAssetPictures::DrawPrefab(FEditorGraphics& Graphics,
 	std::string_view AssetPath,
 	const WPrefab& ShownPrefab,
 	int32 Size,
@@ -615,12 +615,12 @@ bool FAssetPictures::DrawPrefab(FEditorGraphics& Graphics,
 	if (Root == nullptr)
 	{
 		OutError = std::format("The prefab was not shown: {}.", Error);
-		return false;
+		return EAssetPictureResult::Failed;
 	}
 	return DrawSubject(Graphics, AssetPath, *Root, Size, OutPicture, OutError);
 }
 
-bool FAssetPictures::DrawSubject(FEditorGraphics& Graphics,
+EAssetPictureResult FAssetPictures::DrawSubject(FEditorGraphics& Graphics,
 	std::string_view AssetPath,
 	WEntity& Subject,
 	int32 Size,
@@ -629,17 +629,19 @@ bool FAssetPictures::DrawSubject(FEditorGraphics& Graphics,
 {
 	FBox Bounds;
 	FEntityMeshBounds::Add(Subject, Bounds);
-	bool bIsDrawn = false;
+	EAssetPictureResult Result = EAssetPictureResult::Failed;
 	if (Bounds.bIsEmpty)
 	{
+		// Nothing of it has a mesh, which is no fault of the asset, as of a prefab of a light alone.
 		OutError = std::format("\"{}\" shows nothing: it has no triangles.", AssetPath);
+		Result = EAssetPictureResult::ShowsNothing;
 	}
 	else
 	{
 		const FVector Center = Bounds.GetCenter();
 		std::string Error;
 		// The stage hides nothing: it is never edited, so nothing is in the way on it.
-		bIsDrawn = Graphics.DrawPicture(GetStage(),
+		const bool bIsDrawn = Graphics.DrawPicture(GetStage(),
 			MakeStageView(Center, FindReach(Subject, Center)),
 			ESceneViewMode::Lit,
 			{},
@@ -647,7 +649,11 @@ bool FAssetPictures::DrawSubject(FEditorGraphics& Graphics,
 			Size,
 			OutPicture,
 			Error);
-		if (!bIsDrawn)
+		if (bIsDrawn)
+		{
+			Result = EAssetPictureResult::Drawn;
+		}
+		else
 		{
 			OutError = std::format("No picture could be drawn: {}.", Error);
 		}
@@ -655,5 +661,5 @@ bool FAssetPictures::DrawSubject(FEditorGraphics& Graphics,
 	// Each picture shows its own subject and nothing else, and what the subject was made of is let go of soon.
 	Subject.Destroy();
 	FGarbageCollector::RequestCollection();
-	return bIsDrawn;
+	return Result;
 }

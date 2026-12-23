@@ -4,6 +4,7 @@
 #include "Assets/AssetManager.h"
 #include "Assets/AssetPackage.h"
 #include "Assets/AssetPath.h"
+#include "Assets/AssetPictureResult.h"
 #include "Assets/AssetPictures.h"
 #include "Assets/AssetReferenceContext.h"
 #include "Assets/ContentIndex.h"
@@ -1131,7 +1132,10 @@ namespace
 		}
 
 		FImage Picture;
-		if (!Editor.GetAssetPictures().Draw(Editor.GetGraphics(), AssetPath, static_cast<int32>(Size), Picture, Error))
+		const EAssetPictureResult Result =
+			Editor.GetAssetPictures().Draw(Editor.GetGraphics(), AssetPath, static_cast<int32>(Size), Picture, Error);
+		// An agent that asks for a picture and gets none is told why, also where the asset shows nothing.
+		if (Result != EAssetPictureResult::Drawn)
 		{
 			return FCommandResult::Failure(std::move(Error));
 		}

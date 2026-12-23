@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Assets/AssetPictureResult.h"
 #include "Object/WeakObjectPtr.h"
 
 #include <string>
@@ -63,13 +64,15 @@ public:
 	 * @param Size How large the picture is at most either way, from 1 to MaxSize pixels; another size is a fatal
 	 * error. A material, a mesh, a model and a copy of a prefab are drawn this size, square; a picture and an
 	 * environment keep their proportions; a sound is this wide and half as high, a pixel at least.
-	 * @param OutPicture Receives the picture, its pixels sRGB-encoded. Unchanged on failure.
-	 * @param OutError Receives the reason on failure, a whole sentence: the asset cannot be loaded, it is a file of
-	 * several assets that is no model, it is of a class that has no picture, it shows nothing, or it could not be
-	 * drawn, as on a machine without Vulkan 1.3 or beside another render device.
-	 * @return True if the picture was drawn.
+	 * @param OutPicture Receives the picture, its pixels sRGB-encoded. Unchanged where none is drawn.
+	 * @param OutError Receives, where no picture is drawn, a whole sentence that says why: the asset shows nothing, as
+	 * a prefab of a light alone, or it cannot be loaded, it is a file of several assets that is no model, it is of a
+	 * class that has no picture, or it could not be drawn, as on a machine without Vulkan 1.3 or beside another render
+	 * device.
+	 * @return Drawn if the picture was drawn; ShowsNothing if nothing of what was put on the stage for the asset has a
+	 * mesh, which is no fault of the asset; Failed otherwise.
 	 */
-	EDITOR_API bool Draw(
+	EDITOR_API EAssetPictureResult Draw(
 		FEditorGraphics& Graphics, std::string_view AssetPath, int32 Size, FImage& OutPicture, std::string& OutError);
 
 	/**
@@ -87,7 +90,7 @@ private:
 	WScene& GetStage();
 
 	/** Draws a material on a ball, or a mesh in grey, on the stage. */
-	bool DrawOnStage(FEditorGraphics& Graphics,
+	EAssetPictureResult DrawOnStage(FEditorGraphics& Graphics,
 		std::string_view AssetPath,
 		WStaticMesh& Mesh,
 		WMaterial* Material,
@@ -96,19 +99,22 @@ private:
 		std::string& OutError);
 
 	/** Draws a whole model on the stage, placed as Asset.Place places it. */
-	bool DrawModel(
+	EAssetPictureResult DrawModel(
 		FEditorGraphics& Graphics, const std::string& File, int32 Size, FImage& OutPicture, std::string& OutError);
 
 	/** Draws a copy of a prefab on the stage, spawned at the identity, which is destroyed after the picture. */
-	bool DrawPrefab(FEditorGraphics& Graphics,
+	EAssetPictureResult DrawPrefab(FEditorGraphics& Graphics,
 		std::string_view AssetPath,
 		const WPrefab& ShownPrefab,
 		int32 Size,
 		FImage& OutPicture,
 		std::string& OutError);
 
-	/** Draws what an entity of the stage shows, with what is below it, and destroys the entity. */
-	bool DrawSubject(FEditorGraphics& Graphics,
+	/**
+	 * Draws what an entity of the stage shows, with what is below it, and destroys the entity: ShowsNothing where none
+	 * of them has a mesh.
+	 */
+	EAssetPictureResult DrawSubject(FEditorGraphics& Graphics,
 		std::string_view AssetPath,
 		WEntity& Subject,
 		int32 Size,

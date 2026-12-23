@@ -988,6 +988,15 @@ void FContentBrowser::DrawTile(FUiFrame& Frame, const FTile& Tile)
 			Frame.Items.NameLastItem(ItemName + "/Tooltip/Unreadable");
 			ImGui::PopTextWrapPos();
 		}
+		// An asset that shows nothing, as a prefab of a light alone, has nothing wrong with it: its tile is as before a
+		// picture is drawn, and the tooltip says why none comes.
+		if (!Picture.NothingToShow.empty())
+		{
+			ImGui::PushTextWrapPos(ImGui::GetFontSize() * TooltipWidth);
+			ImGui::TextDisabled("%s", Picture.NothingToShow.c_str());
+			Frame.Items.NameLastItem(ItemName + "/Tooltip/NothingToShow");
+			ImGui::PopTextWrapPos();
+		}
 		ImGui::EndTooltip();
 	}
 

@@ -24,7 +24,10 @@ class WTexture;
  * A tile or a tab in sight asks for its picture in every frame (Find). What is asked for is made one picture in each
  * frame (MakeNext), in the order in which it was asked for, so that a folder of many assets holds the window up for one
  * picture at a time; a picture that is no longer asked for by the time its turn comes is not made. A picture that
- * cannot be made is not tried again for the same state of its asset, and why is logged once, as a warning.
+ * cannot be made is not tried again for the same state of its asset, and why is logged once, as a warning. An asset
+ * that shows nothing, as a prefab of a light alone (EAssetPictureResult::ShowsNothing), has no picture, and nothing is
+ * wrong with it: that is found once for its state, as a picture that cannot be made is, counts as made, keeps no
+ * texture and logs nothing.
  *
  * A picture is of an asset in one state, at one size, and another is made when the state or the size is another;
  * until it is, the tile shows the one it showed. The state is what the picture is drawn from. For an asset that is
@@ -93,6 +96,12 @@ public:
 		/** Why the picture that was asked for cannot be made, as whole sentences; empty if it can, or is not known yet.
 		 */
 		std::string Error;
+
+		/**
+		 * The sentence that says that the asset of the picture that was asked for shows nothing, which is no fault of
+		 * the asset; empty if it shows something, or is not known yet. Error is empty while this is set.
+		 */
+		std::string NothingToShow;
 	};
 
 	/**
@@ -165,8 +174,11 @@ private:
 		 */
 		TWeakObjectPtr<WTexture> Texture;
 
-		/** Why the picture of MadeKey could not be made; empty if it was. */
+		/** Why the picture of MadeKey could not be made; empty if it was, or if its asset shows nothing. */
 		std::string Error;
+
+		/** The sentence that says that the asset of MadeKey shows nothing; empty if it shows something. */
+		std::string NothingToShow;
 
 		/** The key that a picture was last made for, or found not to be makeable for, as it was asked for. */
 		FKey MadeKey;
@@ -184,10 +196,13 @@ private:
 		/** The frame in which the picture was asked for last. */
 		int64 AskedFrame = 0;
 
-		/** Returns true if a picture was made for a key, or found not to be makeable. */
+		/** Returns true if a picture was made for a key, or found not to be makeable or to show nothing. */
 		bool WasMade() const;
 
-		/** Returns true if a picture was made for a key, or found not to be makeable, and that is the key. */
+		/**
+		 * Returns true if a picture was made for a key, or found not to be makeable or to show nothing, and that is the
+		 * key.
+		 */
 		bool IsMadeFor(const FKey& Key) const;
 
 		/** Returns true if the key that was asked for last is not one that a picture was made for. */

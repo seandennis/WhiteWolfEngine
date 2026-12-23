@@ -3,6 +3,7 @@
 #include "Assets/AssetManager.h"
 #include "Assets/AssetPackage.h"
 #include "Assets/AssetPath.h"
+#include "Assets/AssetPictureResult.h"
 #include "Assets/AssetPictures.h"
 #include "Assets/EditedAssets.h"
 #include "Core/FileStamp.h"
@@ -70,7 +71,7 @@ FUiThumbnails::~FUiThumbnails()
 
 bool FUiThumbnails::FPicture::WasMade() const
 {
-	return Texture.IsValid() || !Error.empty();
+	return Texture.IsValid() || !Error.empty() || !NothingToShow.empty();
 }
 
 bool FUiThumbnails::FPicture::IsMadeFor(const FKey& Key) const
@@ -157,12 +158,14 @@ FUiThumbnails::FFound FUiThumbnails::Find(const FEditor& Editor, const FRequest&
 	}
 	Picture.AskedFrame = FrameNumber;
 
-	// The picture that is there is shown until the one of the key is made; a picture that could not be made says why.
+	// The picture that is there is shown until the one of the key is made; a picture that could not be made says why,
+	// and one of an asset that shows nothing says that.
 	FFound Found;
 	Found.Texture = Picture.Texture.Get();
 	if (Picture.IsMadeFor(Key))
 	{
 		Found.Error = Picture.Error;
+		Found.NothingToShow = Picture.NothingToShow;
 	}
 	return Found;
 }
@@ -191,14 +194,17 @@ void FUiThumbnails::MakeNext(FEditor& Editor)
 	const FFileStamp StampBeforeDrawing = ReadFileStamp(Key.AssetPath);
 	FImage Image;
 	std::string Error;
-	const bool bIsDrawn = Editor.GetAssetPictures().Draw(Editor.GetGraphics(), Key.AssetPath, Key.Size, Image, Error);
+	const EAssetPictureResult Result =
+		Editor.GetAssetPictures().Draw(Editor.GetGraphics(), Key.AssetPath, Key.Size, Image, Error);
 	GiveUp(*Next);
 	Next->MadeKey = Key;
 	// The picture is of what it was drawn from too, which the asset has for as long as what was loaded stays loaded,
 	// and which the tile asks with once the content is read again, and is not drawn again for it.
 	Next->DrawnKey = Key;
 	Next->DrawnKey.FileStamp = FindLoadedStamp(Key.AssetPath).value_or(StampBeforeDrawing);
-	if (bIsDrawn)
+	Next->Error.clear();
+	Next->NothingToShow.clear();
+	if (Result == EAssetPictureResult::Drawn)
 	{
 		WTexture* const Texture = NewObject<WTexture>();
 		Texture->WrapU = ETextureWrap::ClampToEdge;
@@ -208,8 +214,13 @@ void FUiThumbnails::MakeNext(FEditor& Editor)
 		// Nothing refers to the texture but this, so this is what keeps it.
 		Texture->AddToRoot();
 		Next->Texture = Texture;
-		Next->Error.clear();
 		KeptPixelCount += CountPixels(*Next);
+	}
+	else if (Result == EAssetPictureResult::ShowsNothing)
+	{
+		// Nothing is wrong with an asset that shows nothing, as a prefab of a light alone: it has no picture, and that
+		// is no warning. Not tried again for this key either.
+		Next->NothingToShow = std::move(Error);
 	}
 	else
 	{

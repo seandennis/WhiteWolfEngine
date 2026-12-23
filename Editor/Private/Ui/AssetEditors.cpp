@@ -304,21 +304,26 @@ void FAssetEditors::DrawPicture(FUiFrame& Frame, const FTab& Tab, float Side)
 		FUiPictures::DrawInSquare(Frame, DrawList, *Picture.Texture, Corner, SquareSide);
 		Frame.Items.NamePart(Tab.ItemName + "/Picture", Square);
 	}
-	else if (!Picture.Error.empty())
+	else if (!Picture.Error.empty() || !Picture.NothingToShow.empty())
 	{
-		// Why there is no picture, where it would be.
+		// Why there is no picture, where it would be: in the colour of errors where it cannot be drawn, and in that of
+		// what is disabled where the asset shows nothing, as a prefab of a light alone, which is no fault of the asset.
+		const bool bIsUnreadable = !Picture.Error.empty();
+		const std::string& Sentence = bIsUnreadable ? Picture.Error : Picture.NothingToShow;
 		const FColor ErrorColor = FUiTheme::GetErrorColor();
+		const ImU32 Color = bIsUnreadable ? IM_COL32(ErrorColor.R, ErrorColor.G, ErrorColor.B, ErrorColor.A)
+										  : ImGui::GetColorU32(ImGuiCol_TextDisabled);
 		const float Padding = ImGui::GetStyle().FramePadding.x;
 		DrawList.PushClipRect(Corner, SquareMax, true);
 		DrawList.AddText(ImGui::GetFont(),
 			ImGui::GetFontSize(),
 			ImVec2(Corner.x + Padding, Corner.y + Padding),
-			IM_COL32(ErrorColor.R, ErrorColor.G, ErrorColor.B, ErrorColor.A),
-			Picture.Error.data(),
-			Picture.Error.data() + Picture.Error.size(),
+			Color,
+			Sentence.data(),
+			Sentence.data() + Sentence.size(),
 			std::max(SquareSide - Padding * 2.0f, MinPictureSide));
 		DrawList.PopClipRect();
-		Frame.Items.NamePart(Tab.ItemName + "/Unreadable", Square);
+		Frame.Items.NamePart(Tab.ItemName + (bIsUnreadable ? "/Unreadable" : "/NothingToShow"), Square);
 	}
 }
 

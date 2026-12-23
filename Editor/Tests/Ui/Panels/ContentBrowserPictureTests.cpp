@@ -1,5 +1,6 @@
 #include "Assets/AssetManager.h"
 #include "Assets/AssetPackage.h"
+#include "Assets/AssetPictureResult.h"
 #include "Assets/AssetPictures.h"
 #include "Assets/TestAssets.h"
 #include "Core/FileHelper.h"
@@ -17,6 +18,7 @@
 #include "Rendering/ImageFile.h"
 #include "Rendering/Material.h"
 #include "Rendering/TestGltfFiles.h"
+#include "Rendering/TestRendering.h"
 #include "Rendering/Texture.h"
 #include "TestEditorObjects.h"
 #include "TestSupport/ScopedTempDirectory.h"
@@ -615,6 +617,50 @@ TEST_SUITE("FContentBrowserPanel pictures")
 		CHECK(CountMessagesBeginningWith(Test.Capture, "LogScene", "Spawning prefab: ") == 1);
 	}
 
+	TEST_CASE(
+		"A prefab that shows nothing has a tile as before its picture, says why in its tooltip, and warns of nothing")
+	{
+		FContentBrowserTest Test;
+		Test.WriteText("Lamp.wwprefab", R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [
+			{"Id": 1, "Properties": {"Name": "Lamp"}, "Components": [{"Id": 2, "Class": "WPointLightComponent"}]}]})");
+		Test.ReturnFromAnotherProgram();
+		const std::string Tile = "ContentBrowser/Tile/Lamp.wwprefab";
+
+		// The count of the pictures ends: what shows nothing is made once, as a picture is.
+		DrawUntilPicturesAreDrawn(Test);
+
+		CHECK_FALSE(Test.HasItem(Tile + "/Picture"));
+		CHECK_FALSE(Test.HasItem(Tile + "/Unreadable"));
+		Test.MoveMouse(Test.RequireItem(Tile).GetCenter());
+		Test.DrawFrames(TileRestingFrameCount);
+		CHECK(Test.HasItem(Tile + "/Tooltip/NothingToShow"));
+		CHECK_FALSE(Test.HasItem(Tile + "/Tooltip/Unreadable"));
+		for (int32 Frame = 0; Frame < 30; ++Frame)
+		{
+			Test.DrawFrame();
+			CHECK_FALSE(Test.HasItem(PicturesTask));
+		}
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("The tooltip of a prefab that shows nothing says so in the colour of what is disabled")
+	{
+		FContentBrowserTest Test;
+		Test.WriteText("Lamp.wwprefab", R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [
+			{"Id": 1, "Properties": {"Name": "Lamp"}, "Components": [{"Id": 2, "Class": "WPointLightComponent"}]}]})");
+		Test.ReturnFromAnotherProgram();
+		const std::string Tile = "ContentBrowser/Tile/Lamp.wwprefab";
+		DrawUntilPicturesAreDrawn(Test);
+		Test.MoveMouse(Test.RequireItem(Tile).GetCenter());
+		Test.DrawFrames(TileRestingFrameCount);
+		REQUIRE(Test.HasItem(Tile + "/Tooltip/NothingToShow"));
+
+		// The word of the kind is written in the colour of what is disabled, and the name of the file in that of text.
+		const FColor DisabledColor = ReadTextColor(Test, Tile + "/Tooltip/Kind");
+		REQUIRE_FALSE(IsWithinOne(DisabledColor, ReadTextColor(Test, Tile + "/Tooltip")));
+		CHECK(IsWithinOne(ReadTextColor(Test, Tile + "/Tooltip/NothingToShow"), DisabledColor));
+	}
+
 	TEST_CASE("Materials that are changed over many frames are drawn again once, when the change is done")
 	{
 		FContentBrowserTest Test;
@@ -1082,7 +1128,8 @@ TEST_SUITE("FContentBrowserPanel pictures")
 		FImage Stage;
 		std::string Error;
 		REQUIRE(
-			Test.Editor.GetAssetPictures().Draw(Test.Editor.GetGraphics(), FAssetManager::CubeShape, 16, Stage, Error));
+			Test.Editor.GetAssetPictures().Draw(
+				Test.Editor.GetGraphics(), FAssetManager::CubeShape, 16, Stage, Error) == EAssetPictureResult::Drawn);
 		Test.Ui.reset();
 		CollectGarbage();
 		const int32 ObjectCount = FGarbageCollector::GetObjectCount();

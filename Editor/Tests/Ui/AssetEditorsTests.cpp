@@ -17,6 +17,7 @@
 #include "Object/WeakObjectPtr.h"
 #include "Rendering/Image.h"
 #include "Rendering/Material.h"
+#include "Rendering/TestRendering.h"
 #include "Scene/Entity.h"
 #include "Scene/Scene.h"
 #include "TestEditorObjects.h"
@@ -425,6 +426,53 @@ TEST_SUITE("FAssetEditors")
 		CHECK(FUiText::MakeClassLabel("WPrefab") == "Prefab");
 		CHECK(Kind.GetWidth() == doctest::Approx(Test.RequireItem(FolderTile + "/Tooltip").GetWidth()));
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("The editor of a prefab that shows nothing says so where its picture would be, and is no error")
+	{
+		FBrickTest Test;
+		Test.WriteText("Lamp.wwprefab", R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [
+			{"Id": 1, "Properties": {"Name": "Lamp"}, "Components": [{"Id": 2, "Class": "WPointLightComponent"}]}]})");
+		Test.Refresh();
+		const std::string LampPath = "Lamp.wwprefab";
+
+		OpenEditor(Test, LampPath);
+		const std::string NothingToShow = PartOf(LampPath, "NothingToShow");
+		constexpr int32 MaxFrameCount = 200;
+		for (int32 Frame = 0; Frame < MaxFrameCount && !Test.HasItem(NothingToShow); ++Frame)
+		{
+			Test.DrawFrame();
+		}
+
+		CHECK(Test.HasItem(NothingToShow));
+		CHECK_FALSE(Test.HasItem(PartOf(LampPath, "Unreadable")));
+		CHECK_FALSE(Test.HasItem(PartOf(LampPath, "Picture")));
+		CHECK_FALSE(Test.HasItem(PartOf(LampPath, "Error")));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("The editor of a prefab that shows nothing says so in the colour of what is disabled")
+	{
+		FBrickTest Test;
+		Test.WriteText("Lamp.wwprefab", R"({"Format": "WhiteWolfPrefab", "Version": 2, "Entities": [
+			{"Id": 1, "Properties": {"Name": "Lamp"}, "Components": [{"Id": 2, "Class": "WPointLightComponent"}]}]})");
+		Test.Refresh();
+		const std::string LampPath = "Lamp.wwprefab";
+		OpenEditor(Test, LampPath);
+		// Off the tile, whose tooltip would come up over the tab.
+		MoveMouseIntoEditor(Test, LampPath);
+		const std::string NothingToShow = PartOf(LampPath, "NothingToShow");
+		constexpr int32 MaxFrameCount = 200;
+		for (int32 Frame = 0; Frame < MaxFrameCount && !Test.HasItem(NothingToShow); ++Frame)
+		{
+			Test.DrawFrame();
+		}
+		REQUIRE(Test.HasItem(NothingToShow));
+
+		// The path of the asset is written in the colour of what is disabled, and what the asset is in that of text.
+		const FColor DisabledColor = ReadTextColor(Test, PartOf(LampPath, "Path"));
+		REQUIRE_FALSE(IsWithinOne(DisabledColor, ReadTextColor(Test, PartOf(LampPath, "Class"))));
+		CHECK(IsWithinOne(ReadTextColor(Test, NothingToShow), DisabledColor));
 	}
 
 	TEST_CASE("An asset has one tab, which comes in front when the asset is opened again")
