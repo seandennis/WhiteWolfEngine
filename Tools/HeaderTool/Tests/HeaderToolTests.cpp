@@ -1,5 +1,6 @@
 #include "HeaderTool.h"
 
+#include "Platform/NativeLibrary.h"
 #include "TestSupport/ScopedTempDirectory.h"
 
 #include <doctest/doctest.h>
@@ -55,6 +56,41 @@ namespace
 		Result.ExitCode = FHeaderTool::Run(Arguments, ErrorStream);
 		Result.Errors = ErrorStream.str();
 		return Result;
+	}
+
+	/** A header that declares a reflected class of a name and nothing else. */
+	std::string MakeClassHeader(const std::string& ClassName)
+	{
+		return "WCLASS()\nclass " + ClassName + " : public WObject\n{\n\tWW_DECLARE_CLASS(" + ClassName +
+			", WObject)\n};\n";
+	}
+
+	/** Gives a file a write time an hour ago, which a second write could not come to by accident, and returns it. */
+	std::filesystem::file_time_type MakeOld(const std::filesystem::path& Path)
+	{
+		const std::filesystem::file_time_type OldTime = std::filesystem::last_write_time(Path) - std::chrono::hours(1);
+		std::filesystem::last_write_time(Path, OldTime);
+		return OldTime;
+	}
+
+	/** Has the tool write the interface hash of the headers below some directories, and returns the file's text. */
+	std::string HashInterface(const std::filesystem::path& HashFile, const std::vector<std::filesystem::path>& Roots)
+	{
+		std::vector<std::string> Arguments{"--interface-hash", HashFile.string()};
+		for (const std::filesystem::path& Root : Roots)
+		{
+			Arguments.emplace_back("--root");
+			Arguments.push_back(Root.string());
+		}
+		const FToolRun Run = RunTool(Arguments);
+		REQUIRE(Run.ExitCode == 0);
+		REQUIRE(Run.Errors.empty());
+		return ReadTextFile(HashFile);
+	}
+
+	bool IsInterfaceHash(std::string_view Text)
+	{
+		return Text.size() == 16 && Text.find_first_not_of("0123456789abcdef") == std::string_view::npos;
 	}
 }
 
@@ -184,6 +220,8 @@ TEST_SUITE("FHeaderTool")
 		const FScopedTempDirectory TempDirectory;
 		const std::string Root = TempDirectory.GetPath().string();
 		const std::string Output = (TempDirectory.GetPath() / "Out.cpp").string();
+		const std::string Classes = (TempDirectory.GetPath() / "Out.classes.json").string();
+		const std::string Hash = (TempDirectory.GetPath() / "Out.wwinterface").string();
 
 		for (const std::vector<std::string>& Arguments : std::vector<std::vector<std::string>>{
 				 {},
@@ -192,13 +230,43 @@ TEST_SUITE("FHeaderTool")
 				 {"--output", Output, "--root"},
 				 {"--output", Output, "--root", Root, "--verbose"},
 				 {"Door.h"},
+				 {"--classes", Classes, "--root", Root},
+				 {"--output", Output, "--root", Root, "--classes"},
+				 {"--interface-hash", Hash},
+				 {"--root", Root, "--interface-hash"},
+				 {"--interface-hash", Hash, "--root", Root, "--output", Output},
+				 {"--interface-hash", Hash, "--root", Root, "--classes", Classes},
 			 })
 		{
 			const FToolRun Run = RunTool(Arguments);
 
 			CHECK(Run.ExitCode == 2);
 			CHECK(Run.Errors.find("usage: WhiteWolfHeaderTool") != std::string::npos);
+			CHECK(std::filesystem::is_empty(TempDirectory.GetPath()));
 		}
+	}
+
+	TEST_CASE("Wrong arguments are reported with a sentence that says which are wrong")
+	{
+		const FScopedTempDirectory TempDirectory;
+		const std::string Root = TempDirectory.GetPath().string();
+		const std::string Output = (TempDirectory.GetPath() / "Out.cpp").string();
+		const std::string Classes = (TempDirectory.GetPath() / "Out.classes.json").string();
+		const std::string Hash = (TempDirectory.GetPath() / "Out.wwinterface").string();
+
+		const std::string Together = "error: --interface-hash is given without --output and --classes\nusage: ";
+		CHECK(RunTool({"--interface-hash", Hash, "--root", Root, "--output", Output}).Errors.starts_with(Together));
+		CHECK(RunTool({"--interface-hash", Hash, "--root", Root, "--classes", Classes}).Errors.starts_with(Together));
+		// Also where the arguments lack a root as well.
+		CHECK(RunTool({"--interface-hash", Hash, "--output", Output}).Errors.starts_with(Together));
+
+		const std::string Missing =
+			"error: --output or --interface-hash, and at least one --root, are required\nusage: ";
+		CHECK(RunTool({}).Errors.starts_with(Missing));
+		CHECK(RunTool({"--output", Output}).Errors.starts_with(Missing));
+		CHECK(RunTool({"--interface-hash", Hash}).Errors.starts_with(Missing));
+		CHECK(RunTool({"--root", Root}).Errors.starts_with(Missing));
+		CHECK(RunTool({"--classes", Classes, "--root", Root}).Errors.starts_with(Missing));
 	}
 
 	TEST_CASE("A root that does not exist is an error")
@@ -232,6 +300,276 @@ TEST_SUITE("FHeaderTool")
 		CHECK(Generated.find("#include \"Gr\xC3\xB6\xC3\x9F"
 							 "e\xE5\x8B\x87/Door.h\"\n") != std::string::npos);
 		CHECK(Generated.find("#include \"Wolf\xF0\x9F\x90\xBA.h\"\n") != std::string::npos);
+	}
+
+	TEST_CASE("The classes file names the reflected classes in the order in which the source file registers them")
+	{
+		const FScopedTempDirectory TempDirectory;
+		const std::filesystem::path Public = TempDirectory.GetPath() / "Public";
+		const std::filesystem::path Private = TempDirectory.GetPath() / "Private";
+		const std::filesystem::path Output = TempDirectory.GetPath() / "Module.generated.cpp";
+		const std::filesystem::path Classes = TempDirectory.GetPath() / "Build" / "Module.classes.json";
+		// The order is that of the roots and of the headers in each, not that of the names.
+		WriteTextFile(Public / "Door.h", MakeClassHeader("WZebra"));
+		WriteTextFile(Public / "Plain.h", "#pragma once\nstruct FPlain {};\n");
+		WriteTextFile(Private / "Hinge.h", MakeClassHeader("WMango") + MakeClassHeader("WApple"));
+
+		const FToolRun Run = RunTool({"--output",
+			Output.string(),
+			"--classes",
+			Classes.string(),
+			"--root",
+			Public.string(),
+			"--root",
+			Private.string()});
+
+		CHECK(Run.ExitCode == 0);
+		CHECK(Run.Errors.empty());
+		CHECK(ReadTextFile(Classes) == "{\"Classes\": [\"WZebra\", \"WMango\", \"WApple\"]}\n");
+		const std::string Generated = ReadTextFile(Output);
+		const std::size_t Zebra = Generated.find("WW_IMPLEMENT_CLASS(WZebra)");
+		const std::size_t Mango = Generated.find("WW_IMPLEMENT_CLASS(WMango)");
+		const std::size_t Apple = Generated.find("WW_IMPLEMENT_CLASS(WApple)");
+		REQUIRE(Apple != std::string::npos);
+		CHECK(Zebra < Mango);
+		CHECK(Mango < Apple);
+	}
+
+	TEST_CASE("The classes file of a module without reflected classes has an empty list")
+	{
+		const FScopedTempDirectory TempDirectory;
+		const std::filesystem::path Root = TempDirectory.GetPath() / "Public";
+		const std::filesystem::path Output = TempDirectory.GetPath() / "Module.generated.cpp";
+		const std::filesystem::path Classes = TempDirectory.GetPath() / "Module.classes.json";
+		std::filesystem::create_directories(Root);
+
+		REQUIRE(
+			RunTool({"--output", Output.string(), "--classes", Classes.string(), "--root", Root.string()}).ExitCode ==
+			0);
+
+		CHECK(ReadTextFile(Classes) == "{\"Classes\": []}\n");
+	}
+
+	TEST_CASE("The classes file is written again only when the classes change")
+	{
+		const FScopedTempDirectory TempDirectory;
+		const std::filesystem::path Root = TempDirectory.GetPath() / "Public";
+		const std::filesystem::path Output = TempDirectory.GetPath() / "Module.generated.cpp";
+		const std::filesystem::path Classes = TempDirectory.GetPath() / "Module.classes.json";
+		WriteTextFile(Root / "Door.h", DoorHeader);
+		const std::vector<std::string> Arguments{
+			"--output", Output.string(), "--classes", Classes.string(), "--root", Root.string()};
+		REQUIRE(RunTool(Arguments).ExitCode == 0);
+		const std::filesystem::file_time_type OldTime = MakeOld(Classes);
+
+		REQUIRE(RunTool(Arguments).ExitCode == 0);
+		CHECK(std::filesystem::last_write_time(Classes) == OldTime);
+
+		// Another property is another source file, and the same classes.
+		std::string ChangedHeader(DoorHeader);
+		ChangedHeader.insert(ChangedHeader.find("};"), "\tWPROPERTY()\n\tfloat Width = 1.0f;\n");
+		WriteTextFile(Root / "Door.h", ChangedHeader);
+		REQUIRE(RunTool(Arguments).ExitCode == 0);
+		CHECK(ReadTextFile(Output).find("&WDoor::Width") != std::string::npos);
+		CHECK(std::filesystem::last_write_time(Classes) == OldTime);
+
+		WriteTextFile(Root / "Door.h", ChangedHeader + MakeClassHeader("WHinge"));
+		REQUIRE(RunTool(Arguments).ExitCode == 0);
+		CHECK(std::filesystem::last_write_time(Classes) != OldTime);
+		CHECK(ReadTextFile(Classes) == "{\"Classes\": [\"WDoor\", \"WHinge\"]}\n");
+	}
+
+	TEST_CASE("A header with an error leaves the classes file as it was")
+	{
+		const FScopedTempDirectory TempDirectory;
+		const std::filesystem::path Root = TempDirectory.GetPath() / "Public";
+		const std::filesystem::path Output = TempDirectory.GetPath() / "Module.generated.cpp";
+		const std::filesystem::path Classes = TempDirectory.GetPath() / "Module.classes.json";
+		WriteTextFile(Root / "Door.h", DoorHeader);
+		WriteTextFile(Root / "Second.h", MakeClassHeader("WDoor"));
+		WriteTextFile(Classes, "before");
+
+		const FToolRun Run =
+			RunTool({"--output", Output.string(), "--classes", Classes.string(), "--root", Root.string()});
+
+		CHECK(Run.ExitCode == 1);
+		CHECK(ReadTextFile(Classes) == "before");
+		CHECK_FALSE(std::filesystem::exists(Output));
+	}
+
+	TEST_CASE("A file that cannot be written is an error that names it")
+	{
+		const FScopedTempDirectory TempDirectory;
+		const std::filesystem::path Root = TempDirectory.GetPath() / "Public";
+		const std::filesystem::path Output = TempDirectory.GetPath() / "Module.generated.cpp";
+		// No file can be written where a directory is.
+		const std::filesystem::path Taken = TempDirectory.GetPath() / "Taken";
+		std::filesystem::create_directories(Taken);
+		WriteTextFile(Root / "Door.h", DoorHeader);
+
+		for (const std::vector<std::string>& Arguments : std::vector<std::vector<std::string>>{
+				 {"--output", Taken.string(), "--root", Root.string()},
+				 {"--output", Output.string(), "--classes", Taken.string(), "--root", Root.string()},
+				 {"--interface-hash", Taken.string(), "--root", Root.string()},
+			 })
+		{
+			const FToolRun Run = RunTool(Arguments);
+
+			CHECK(Run.ExitCode == 2);
+			CHECK(Run.Errors.starts_with("error: cannot write '"));
+			CHECK(Run.Errors.ends_with("/Taken'\n"));
+		}
+	}
+
+	TEST_CASE("The interface hash of the same headers is the same 16 digits, wherever the headers are")
+	{
+		const FScopedTempDirectory TempDirectory;
+		const std::filesystem::path HashFile = TempDirectory.GetPath() / "Build" / "Module.wwinterface";
+		for (const char* const Copy : {"First", "Second"})
+		{
+			WriteTextFile(TempDirectory.GetPath() / Copy / "Public" / "Scene" / "Door.h", DoorHeader);
+			WriteTextFile(TempDirectory.GetPath() / Copy / "Generated" / "Wheel.h", "#pragma once\n");
+		}
+		const std::filesystem::path First = TempDirectory.GetPath() / "First";
+		const std::filesystem::path Second = TempDirectory.GetPath() / "Second";
+
+		const std::string Hash = HashInterface(HashFile, {First / "Public", First / "Generated"});
+
+		CHECK(IsInterfaceHash(Hash));
+		CHECK(HashInterface(HashFile, {First / "Public", First / "Generated"}) == Hash);
+		CHECK(HashInterface(HashFile, {Second / "Public", Second / "Generated"}) == Hash);
+	}
+
+	TEST_CASE("The interface hash changes with a byte, a name, a place and the number of the headers")
+	{
+		const FScopedTempDirectory TempDirectory;
+		const std::filesystem::path Public = TempDirectory.GetPath() / "Public";
+		const std::filesystem::path Generated = TempDirectory.GetPath() / "Generated";
+		const std::filesystem::path HashFile = TempDirectory.GetPath() / "Module.wwinterface";
+		WriteTextFile(Public / "Door.h", "#pragma once\n// Door\n");
+		WriteTextFile(Public / "Hinge.h", "#pragma once\n// Hinge\n");
+		WriteTextFile(Generated / "Wheel.h", "#pragma once\n// Wheel\n");
+		const std::string Hash = HashInterface(HashFile, {Public, Generated});
+
+		SUBCASE("a byte of a header")
+		{
+			WriteTextFile(Public / "Hinge.h", "#pragma once\n// Hange\n");
+			CHECK(HashInterface(HashFile, {Public, Generated}) != Hash);
+		}
+		// The headers are in the same order after a header is renamed or moved, with the same bytes.
+		SUBCASE("the name of a header")
+		{
+			std::filesystem::rename(Public / "Hinge.h", Public / "Hinges.h");
+			CHECK(HashInterface(HashFile, {Public, Generated}) != Hash);
+		}
+		SUBCASE("the root that a header is below")
+		{
+			std::filesystem::rename(Public / "Hinge.h", Generated / "Hinge.h");
+			CHECK(HashInterface(HashFile, {Public, Generated}) != Hash);
+		}
+		SUBCASE("the order of the roots")
+		{
+			CHECK(HashInterface(HashFile, {Generated, Public}) != Hash);
+		}
+		SUBCASE("a header more")
+		{
+			WriteTextFile(Public / "Wolf.h", "");
+			CHECK(HashInterface(HashFile, {Public, Generated}) != Hash);
+		}
+		SUBCASE("a header less")
+		{
+			std::filesystem::remove(Public / "Hinge.h");
+			CHECK(HashInterface(HashFile, {Public, Generated}) != Hash);
+		}
+		SUBCASE("a header that holds the name and the bytes of the one after it")
+		{
+			std::filesystem::remove(Public / "Hinge.h");
+			WriteTextFile(Public / "Door.h", "#pragma once\n// Door\n0/Hinge.h#pragma once\n// Hinge\n");
+			CHECK(HashInterface(HashFile, {Public, Generated}) != Hash);
+		}
+		SUBCASE("not with a file that is no header")
+		{
+			WriteTextFile(Public / "Hinge.txt", "Hinge");
+			CHECK(HashInterface(HashFile, {Public, Generated}) == Hash);
+		}
+	}
+
+	TEST_CASE("The interface hash is a 64-bit FNV-1a hash, written with its leading zeros")
+	{
+		const FScopedTempDirectory TempDirectory;
+		const std::filesystem::path Root = TempDirectory.GetPath() / "Public";
+		const std::filesystem::path HashFile = TempDirectory.GetPath() / "Module.wwinterface";
+		std::filesystem::create_directories(Root);
+
+		// What the hash is of nothing at all: its offset basis.
+		CHECK(HashInterface(HashFile, {Root}) == "cbf29ce484222325");
+
+		bool bHasLeadingZero = false;
+		for (int32 Number = 0; Number < 100; ++Number)
+		{
+			WriteTextFile(Root / "Number.h", std::to_string(Number));
+			const std::string Hash = HashInterface(HashFile, {Root});
+
+			// The same worked out here, over the size and the bytes of the header's place and of its text.
+			uint64 Expected = 0xCBF29CE484222325;
+			for (const std::string& Text : {std::string("0/Number.h"), std::to_string(Number)})
+			{
+				const std::string Size{static_cast<char>(Text.size()), 0, 0, 0, 0, 0, 0, 0};
+				for (const char Byte : Size + Text)
+				{
+					Expected = (Expected ^ static_cast<uint8>(Byte)) * 0x100000001B3;
+				}
+			}
+			REQUIRE(IsInterfaceHash(Hash));
+			REQUIRE(std::stoull(Hash, nullptr, 16) == Expected);
+			bHasLeadingZero = bHasLeadingZero || Hash.starts_with('0');
+		}
+		CHECK(bHasLeadingZero);
+	}
+
+	TEST_CASE("The interface file is written again only when the hash changes")
+	{
+		const FScopedTempDirectory TempDirectory;
+		const std::filesystem::path Root = TempDirectory.GetPath() / "Public";
+		const std::filesystem::path HashFile = TempDirectory.GetPath() / "Module.wwinterface";
+		WriteTextFile(Root / "Door.h", DoorHeader);
+		HashInterface(HashFile, {Root});
+		const std::filesystem::file_time_type OldTime = MakeOld(HashFile);
+
+		HashInterface(HashFile, {Root});
+		CHECK(std::filesystem::last_write_time(HashFile) == OldTime);
+
+		WriteTextFile(Root / "Door.h", std::string(DoorHeader) + "\n");
+		HashInterface(HashFile, {Root});
+		CHECK(std::filesystem::last_write_time(HashFile) != OldTime);
+	}
+
+	TEST_CASE("The interface hash of a root that does not exist is an error, and the file stays as it was")
+	{
+		const FScopedTempDirectory TempDirectory;
+		const std::filesystem::path Root = TempDirectory.GetPath() / "Public";
+		const std::filesystem::path Missing = TempDirectory.GetPath() / "DoesNotExist";
+		const std::filesystem::path HashFile = TempDirectory.GetPath() / "Module.wwinterface";
+		WriteTextFile(Root / "Door.h", DoorHeader);
+		WriteTextFile(HashFile, "before");
+
+		const FToolRun Run =
+			RunTool({"--interface-hash", HashFile.string(), "--root", Root.string(), "--root", Missing.string()});
+
+		CHECK(Run.ExitCode == 2);
+		CHECK(Run.Errors.starts_with("error: cannot read the directory '"));
+		CHECK(Run.Errors.find("/DoesNotExist': ") != std::string::npos);
+		CHECK(ReadTextFile(HashFile) == "before");
+	}
+
+	TEST_CASE("The build writes the interface hash of the engine's headers beside the engine's library")
+	{
+		const FScopedTempDirectory TempDirectory;
+		const std::filesystem::path HashFile = TempDirectory.GetPath() / "Engine.wwinterface";
+		const std::filesystem::path BuiltFile =
+			FNativeLibrary::GetEngineLibraryPath().parent_path() / "WhiteWolfEngine.wwinterface";
+
+		CHECK(ReadTextFile(BuiltFile) == HashInterface(HashFile, {WW_ENGINE_PUBLIC_DIRECTORY}));
 	}
 
 #if defined(_WIN32)

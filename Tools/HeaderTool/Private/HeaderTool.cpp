@@ -2,6 +2,7 @@
 
 #include "CodeGenerator.h"
 #include "HeaderParser.h"
+#include "InterfaceHash.h"
 #include "ReflectedHeader.h"
 #include "ToolFiles.h"
 
@@ -23,11 +24,16 @@ namespace
 	/** The files the tool reads. */
 	constexpr std::string_view HeaderExtensions[] = {".h"};
 
-	constexpr std::string_view Usage = "usage: WhiteWolfHeaderTool --output <file> --root <dir> [--root <dir>...]";
+	constexpr std::string_view Usage =
+		"usage: WhiteWolfHeaderTool --output <file> [--classes <file>] --root <dir> [--root <dir>...]\n"
+		"       WhiteWolfHeaderTool --interface-hash <file> --root <dir> [--root <dir>...]";
 
+	/** What the tool is asked to do. A file that is not to be written has no path. */
 	struct FArguments
 	{
 		std::filesystem::path OutputFile;
+		std::filesystem::path ClassesFile;
+		std::filesystem::path InterfaceHashFile;
 		std::vector<std::filesystem::path> Roots;
 	};
 
@@ -36,7 +42,8 @@ namespace
 		for (std::size_t Index = 0; Index < Arguments.size(); ++Index)
 		{
 			const std::string& Option = Arguments[Index];
-			const bool bIsKnownOption = Option == "--output" || Option == "--root";
+			const bool bIsKnownOption =
+				Option == "--output" || Option == "--classes" || Option == "--interface-hash" || Option == "--root";
 			if (!bIsKnownOption)
 			{
 				ErrorStream << std::format("error: unknown argument '{}'\n{}\n", Option, Usage);
@@ -53,19 +60,75 @@ namespace
 			{
 				OutArguments.OutputFile = Arguments[Index];
 			}
+			else if (Option == "--classes")
+			{
+				OutArguments.ClassesFile = Arguments[Index];
+			}
+			else if (Option == "--interface-hash")
+			{
+				OutArguments.InterfaceHashFile = Arguments[Index];
+			}
 			else
 			{
 				OutArguments.Roots.emplace_back(Arguments[Index]);
 			}
 		}
 
-		if (OutArguments.OutputFile.empty() || OutArguments.Roots.empty())
+		const bool bWritesModule = !OutArguments.OutputFile.empty() || !OutArguments.ClassesFile.empty();
+		if (bWritesModule && !OutArguments.InterfaceHashFile.empty())
 		{
-			ErrorStream << std::format("error: --output and at least one --root are required\n{}\n", Usage);
+			ErrorStream << std::format("error: --interface-hash is given without --output and --classes\n{}\n", Usage);
+			return false;
+		}
+		const bool bHasOutput = !OutArguments.OutputFile.empty() || !OutArguments.InterfaceHashFile.empty();
+		if (!bHasOutput || OutArguments.Roots.empty())
+		{
+			ErrorStream << std::format(
+				"error: --output or --interface-hash, and at least one --root, are required\n{}\n", Usage);
 			return false;
 		}
 
 		return true;
+	}
+
+	/** Writes a file that the build uses, and reports a file that cannot be written. */
+	bool WriteOutputFile(const std::filesystem::path& Path, std::string_view Text, std::ostream& ErrorStream)
+	{
+		if (!FToolFiles::WriteTextFileIfChanged(Path, Text))
+		{
+			ErrorStream << std::format("error: cannot write '{}'\n", FToolFiles::ToUtf8(Path));
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * Returns the names of the reflected classes as JSON, in the order in which the generated code registers them. A
+	 * name is letters, digits and underscores, which stand in JSON for themselves.
+	 */
+	std::string MakeClassesText(const std::vector<FReflectedHeader>& Headers)
+	{
+		std::string Names;
+		for (const FReflectedHeader& Header : Headers)
+		{
+			for (const FReflectedClass& Class : Header.Classes)
+			{
+				Names += std::format("{}\"{}\"", Names.empty() ? "" : ", ", Class.Name);
+			}
+		}
+		return std::format("{{\"Classes\": [{}]}}\n", Names);
+	}
+
+	int32 WriteInterfaceHash(const FArguments& Options, std::ostream& ErrorStream)
+	{
+		std::string Hash;
+		std::string HashError;
+		if (!FInterfaceHash::Compute(Options.Roots, Hash, HashError))
+		{
+			ErrorStream << std::format("error: {}\n", HashError);
+			return ExitUsageError;
+		}
+		return WriteOutputFile(Options.InterfaceHashFile, Hash, ErrorStream) ? ExitSuccess : ExitUsageError;
 	}
 }
 
@@ -75,6 +138,10 @@ int32 FHeaderTool::Run(std::span<const std::string> Arguments, std::ostream& Err
 	if (!ParseArguments(Arguments, Options, ErrorStream))
 	{
 		return ExitUsageError;
+	}
+	if (!Options.InterfaceHashFile.empty())
+	{
+		return WriteInterfaceHash(Options, ErrorStream);
 	}
 
 	std::vector<FReflectedHeader> Headers;
@@ -139,9 +206,13 @@ int32 FHeaderTool::Run(std::span<const std::string> Arguments, std::ostream& Err
 		return ExitHeaderError;
 	}
 
-	if (!FToolFiles::WriteTextFileIfChanged(Options.OutputFile, FCodeGenerator::Generate(Headers)))
+	if (!WriteOutputFile(Options.OutputFile, FCodeGenerator::Generate(Headers), ErrorStream))
 	{
-		ErrorStream << std::format("error: cannot write '{}'\n", FToolFiles::ToUtf8(Options.OutputFile));
+		return ExitUsageError;
+	}
+	const bool bWritesClasses = !Options.ClassesFile.empty();
+	if (bWritesClasses && !WriteOutputFile(Options.ClassesFile, MakeClassesText(Headers), ErrorStream))
+	{
 		return ExitUsageError;
 	}
 

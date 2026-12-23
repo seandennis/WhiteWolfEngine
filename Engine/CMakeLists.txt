@@ -16,6 +16,19 @@ endif()
 # The engine's shaders are compiled while it is built and become part of the DLL.
 ww_add_shaders(Engine ROOT "${CMAKE_CURRENT_SOURCE_DIR}/Shaders")
 
+# The engine's interface: a hash of its public headers, which the build writes beside the library, so
+# that a module which was compiled against other headers can be told from one that fits this library
+# (D-136). The header tool works it out on every build and writes the file only when it has changed.
+ww_get_binary_directory(engine_binary_directory)
+set(engine_interface_file "${engine_binary_directory}/WhiteWolfEngine.wwinterface")
+add_custom_target(EngineInterface
+    COMMAND WhiteWolfHeaderTool --interface-hash "${engine_interface_file}" --root "${CMAKE_CURRENT_SOURCE_DIR}/Public"
+    BYPRODUCTS "${engine_interface_file}"
+    COMMENT "Hashing the public headers of Engine"
+    VERBATIM)
+set_target_properties(EngineInterface PROPERTIES FOLDER "Generated")
+add_dependencies(Engine EngineInterface)
+
 # The engine version comes from the top-level project() call and nowhere else.
 set_source_files_properties(Private/Core/EngineVersion.cpp PROPERTIES
     COMPILE_DEFINITIONS

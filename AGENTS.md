@@ -65,7 +65,7 @@ Development cross-checks on Linux use the same pattern with these presets:
 | `linux-clang-debug` | Clang with warnings as errors |
 | `linux-sanitize` | GCC with AddressSanitizer, LeakSanitizer and UBSan; any report fails the test run |
 
-Build output goes to `Build/<configure preset>/`. Executables and DLLs are in `Build/<configure preset>/Binaries/<Config>/`. Nothing under `Build/` is committed.
+Build output goes to `Build/<configure preset>/`. Executables and DLLs are in `Build/<configure preset>/Binaries/<Config>/`, and beside the engine's library `WhiteWolfEngine.wwinterface`, a hash of the headers in `Engine/Public/` that every build brings up to date, by which a module that was compiled against other headers can be told (D-136). Nothing under `Build/` is committed.
 
 The editor is `Build\windows\Binaries\Debug\WhiteWolfEditor.exe` (or `Release`). Started without an option it opens its window and asks which project to work on. `WhiteWolfEditor --screenshot Editor.png` draws the same window without opening one, on a machine with or without a display, and saves the picture: use it to look at what the editor shows. The picture is of the editor before a project is opened, without the window that asks for one.
 
@@ -383,7 +383,7 @@ Tools/
   GitHooks/pre-commit     Optional hook that runs the format check
   HeaderTool/             WhiteWolfHeaderTool: generates reflection code from WCLASS(), WPROPERTY(), WFUNCTION()
     Main.cpp              Entry point
-    Private/              Tokenizer, header parser, code generator
+    Private/              Tokenizer, header parser, code generator, and FInterfaceHash, a hash of a module's headers
     Tests/                Unit tests (HeaderToolTests executable)
   ShaderCompiler/         WhiteWolfShaderCompiler: compiles GLSL shaders to SPIR-V and writes them as C++ source
     Main.cpp              Entry point
@@ -521,6 +521,8 @@ That is all: nothing about reflection is written in `Door.cpp`. The build runs `
 - `WPROPERTY()` goes before a non-static member variable. Specifiers: `Transient` (not saved), `BlueprintReadOnly`, `BlueprintReadWrite`, `Category = "Name"`.
 - `WFUNCTION()` goes before a member function that is not static, not a template and not overloaded. Every parameter needs a name. Specifiers: `BlueprintCallable`, `BlueprintPure`, `Category = "Name"`.
 - Members may be private. Unknown specifiers are errors, so a typing mistake cannot pass silently.
+
+With `--classes <file>` the tool also writes the names of the classes that it registers, as JSON, in their order, and `--interface-hash <file>` is a run of its own that writes a hash of the headers below its roots (D-136). Every file that it writes is left alone while its text would be the same.
 
 A member can be a property if it is a `bool`, a fixed-width integer, `float`, `double`, `std::string`, `FVector`, `FVector3f`, `FQuat`, `FTransform`, `FLinearColor`, `FWorldSector` (saved as three integers, D-130), an enum that a `TEnumNames` gives names to, a `TObjectPtr`, a `TWeakObjectPtr` or a `std::vector` of any of these; any other type is a compile error in the generated file. A function's parameters and return value must be property types or pointers to `WObject` classes. Every property converts to and from JSON (`ExportJson`, `ImportJson`), which is what saving, loading and the agent interface use; a value that cannot be read leaves the property as it was, a list whole. `FObjectProperties` is all the saved properties of an object at once: `GetSaved` lists them, base classes first, and `Export` and `Import` write and read them as one JSON object, which is what a scene file holds of each of its objects.
 
