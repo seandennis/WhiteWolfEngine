@@ -64,6 +64,11 @@ TEST_SUITE("FProject")
 		CHECK(Project->GetFile() == ProjectDirectory / "My Tetris.wwproject");
 		CHECK(Project->GetDirectory() == ProjectDirectory);
 		CHECK(Project->GetContentDirectory() == ProjectDirectory / "Content");
+		CHECK(Project->GetSourceDirectory() == ProjectDirectory / "Source");
+		CHECK(Project->GetIntermediateDirectory() == ProjectDirectory / "Intermediate");
+		// A project has scripts once somebody writes one, and what is made from them once they are built.
+		CHECK_FALSE(std::filesystem::exists(Project->GetSourceDirectory()));
+		CHECK_FALSE(std::filesystem::exists(Project->GetIntermediateDirectory()));
 		CHECK(std::filesystem::is_regular_file(Project->GetFile()));
 		CHECK(std::filesystem::is_directory(Project->GetContentDirectory()));
 

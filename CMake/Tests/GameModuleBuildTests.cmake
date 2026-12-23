@@ -5,9 +5,9 @@
 #
 # The top-level CMakeLists.txt gives the values of the build, by which GameModule.json and the stamps of
 # the test modules (Engine/TestGameModules/) are checked. WriteGameModuleStamp.cmake is then run as a
-# script on files that the test lays out in <OUTPUT>/GameModuleBuild, and ww_add_game_module is called
-# with what it refuses. Everything that is not as it should be is named in one message. Nothing is
-# compiled.
+# script on files that the test lays out in <OUTPUT>/GameModuleBuild, ww_add_game_module is called with
+# what it refuses, and CMake/GameModule is configured with what it refuses. Everything that is not as it
+# should be is named in one message. Nothing is compiled.
 cmake_minimum_required(VERSION 3.25)
 
 # Everything that the entry gives is asked for before anything is written, also what decides only whether
@@ -368,6 +368,75 @@ if(IS_MULTI_CONFIG)
     ww_configure_project("${root}/Out")
     ww_expect_refused("OUTPUT_DIRECTORY must have $<CONFIG> in it")
 endif()
+
+# What the project of a game's module (CMake/GameModule) refuses, before it looks for a compiler: a
+# variable left out, a path that is not whole, a file that is not what the engine's build writes, and a
+# file or a directory that it needs and that is not there.
+file(WRITE "${root}/Build.json" "${build}")
+set(all_module_arguments
+    "-DWW_GAME_MODULE_BUILD=${root}/Build.json"
+    "-DWW_GAME_SOURCE_DIRECTORY=${root}/Source"
+    "-DWW_GAME_OUTPUT_DIRECTORY=${root}/Out")
+function(ww_expect_module_refused words)
+    file(REMOVE_RECURSE "${root}/ModuleBuild")
+    ww_run_cmake(-G "${GENERATOR}" "-DCMAKE_MAKE_PROGRAM=${MAKE_PROGRAM}" ${module_arguments} ${ARGN}
+        -S "${source_directory}/CMake/GameModule" -B "${root}/ModuleBuild")
+    ww_expect_refused("${words}")
+    if(EXISTS "${root}/Out")
+        list(APPEND problems "something was built that should have been refused with \"${words}\"")
+    endif()
+    set(problems "${problems}" PARENT_SCOPE)
+endfunction()
+foreach(name IN ITEMS MODULE_BUILD SOURCE_DIRECTORY OUTPUT_DIRECTORY)
+    set(module_arguments ${all_module_arguments})
+    list(FILTER module_arguments EXCLUDE REGEX "^-DWW_GAME_${name}=")
+    ww_expect_module_refused("needs WW_GAME_${name}.")
+    ww_expect_module_refused("needs a whole path as WW_GAME_${name}: Some/Path" "-DWW_GAME_${name}=Some/Path")
+endforeach()
+set(module_arguments ${all_module_arguments})
+ww_expect_module_refused("There is no file ${root}/Missing" "-DWW_GAME_MODULE_BUILD=${root}/Missing")
+ww_expect_module_refused("There is no file ${root}/Source" "-DWW_GAME_MODULE_BUILD=${root}/Source")
+foreach(text IN ITEMS "" "[]" "{\"Version\": 1}" "{\"Format\": \"WhiteWolfGameModule\", \"Version\": 1}")
+    file(WRITE "${root}/Build.json" "${text}")
+    ww_expect_module_refused("\"Format\" must be \"WhiteWolfGameModuleBuild\"")
+endforeach()
+foreach(version IN ITEMS "" ", \"Version\": 2")
+    file(WRITE "${root}/Build.json" "{\"Format\": \"WhiteWolfGameModuleBuild\"${version}}")
+    ww_expect_module_refused("The \"Version\" of ${root}/Build.json must be 1")
+endforeach()
+# What follows needs the values of GameModule.json, most of it to take one out or to change one. Where its
+# text is no JSON object, CMake would end the script there in its own words, with nothing of the list. An
+# object is equal to the empty one or has a first member.
+string(JSON is_empty_object ERROR_VARIABLE json_error EQUAL "${build}" "{}")
+if(NOT json_error AND NOT is_empty_object)
+    string(JSON first_member ERROR_VARIABLE json_error MEMBER "${build}" 0)
+endif()
+if(json_error)
+    list(APPEND problems "GameModule.json is no JSON object, so nothing after this that needs its values was tried")
+    ww_report_problems()
+endif()
+foreach(key IN ITEMS Configuration Sanitizers EngineSourceDirectory EngineLibrary EngineImportLibrary HeaderTool
+    GlmIncludeDirectory EngineInterface)
+    string(JSON changed_build REMOVE "${build}" ${key})
+    file(WRITE "${root}/Build.json" "${changed_build}")
+    ww_expect_module_refused("${root}/Build.json has no \"${key}\"")
+endforeach()
+foreach(key IN ITEMS EngineLibrary EngineImportLibrary HeaderTool EngineInterface)
+    string(JSON changed_build SET "${build}" ${key} "\"${root}/Missing\"")
+    file(WRITE "${root}/Build.json" "${changed_build}")
+    ww_expect_module_refused("The \"${key}\" of ${root}/Build.json, ${root}/Missing, is not there: build the engine.")
+endforeach()
+# The engine's headers are looked for in the directory that has them, and a file is no directory.
+string(JSON changed_build SET "${build}" EngineSourceDirectory "\"${root}\"")
+file(WRITE "${root}/Build.json" "${changed_build}")
+ww_expect_module_refused("The directory ${root}/Engine/Public, which ${root}/Build.json needs, is not there")
+string(JSON changed_build SET "${build}" GlmIncludeDirectory "\"${root}/Build.json\"")
+file(WRITE "${root}/Build.json" "${changed_build}")
+ww_expect_module_refused("The directory ${root}/Build.json, which ${root}/Build.json needs, is not there")
+file(WRITE "${root}/Build.json" "${build}")
+ww_expect_module_refused("There is no directory ${root}/Missing, which should have the scripts"
+    "-DWW_GAME_SOURCE_DIRECTORY=${root}/Missing")
+
 if(problems)
     ww_report_problems()
 endif()

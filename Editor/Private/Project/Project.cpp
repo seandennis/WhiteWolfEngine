@@ -312,6 +312,16 @@ std::filesystem::path FProject::GetContentDirectory() const
 	return GetDirectory() / FFileHelper::PathFromUtf8(ContentDirectoryName);
 }
 
+std::filesystem::path FProject::GetSourceDirectory() const
+{
+	return GetDirectory() / FFileHelper::PathFromUtf8(SourceDirectoryName);
+}
+
+std::filesystem::path FProject::GetIntermediateDirectory() const
+{
+	return GetDirectory() / FFileHelper::PathFromUtf8(IntermediateDirectoryName);
+}
+
 void FProject::SetPlugins(std::vector<std::string> Names)
 {
 	for (const std::string& Plugin : Names)

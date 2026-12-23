@@ -68,8 +68,8 @@ if(WW_BUILD_TESTS)
             -P "${CMAKE_CURRENT_SOURCE_DIR}/CMake/Tests/StalePluginDescriptorsTests.cmake")
 
     # What a build of a game module is made from and what it makes: the files that this build has left are
-    # checked, WriteGameModuleStamp.cmake is run as a script, and ww_add_game_module is given what it
-    # refuses (D-136). The whole build comes first.
+    # checked, WriteGameModuleStamp.cmake is run as a script, and ww_add_game_module and CMake/GameModule
+    # are given what they refuse (D-136). The whole build comes first.
     ww_get_binary_directory(binary_directory)
     get_property(is_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
     add_test(NAME CMake.BuildsGameModules

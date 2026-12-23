@@ -84,7 +84,7 @@ The tool `Editor.ListCommands` describes all the others. A session usually begin
 | `Engine/` | The core engine module, `WhiteWolfEngine.dll`: `Public/` headers, `Private/` sources, `Tests/` unit tests |
 | `Editor/` | The editor module, `WhiteWolfEditorCore.dll`: the editor's commands, which need no window, and its user interface |
 | `Plugins/` | The optional plugins, each a library of its own: `ChronoPhysics/`, physics on Project Chrono |
-| `CMake/` | Build helpers: compiler settings, module declaration, pinned dependencies |
+| `CMake/` | Build helpers: compiler settings, module declaration, pinned dependencies, the build of a game's scripts |
 | `Tools/` | Development tools: the reflection header tool, the shader compiler, source formatting, git hooks |
 | `docs/DECISIONS.md` | Every design and tooling decision, with its reasons |
 | `AGENTS.md` | Build and test commands, code style, directory layout and the pre-commit review checklist |

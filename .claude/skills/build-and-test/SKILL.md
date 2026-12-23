@@ -62,6 +62,12 @@ Build\windows\Binaries\Debug\EngineTests.exe --success          # also print pas
 
 On Linux the executables are at `Build/<configure preset>/Binaries/<Config>/EngineTests`.
 
+One entry runs the compiler, on the scripts of a project that it makes (D-136). It takes about half a minute and is run by itself after a change of `CMake/GameModule`, of `ww_add_game_module` or of the editor's `FScriptBuildCommands`:
+
+```
+ctest --preset windows-debug -R EditorTests.CompilesAGameModule --output-on-failure
+```
+
 New source files need no CMake edit. On Windows, the build that first notices a new file writes the Visual Studio projects again but may not compile the file in that same run: build a second time, or run `cmake --preset windows` before building.
 
 ## 4. Diagnose failures
@@ -82,6 +88,8 @@ New source files need no CMake edit. On Windows, the build that first notices a 
 | A test fails with `the test game modules are not built` | They were not built in this configuration: only a part of the build was. Build `EngineTests`, which is built after them, or the whole build, not a single library. |
 | A test of `FGameModule` fails with `was built for other headers of the engine`, or `is not the one that its stamp` | The test game modules are older than the engine or its headers, as after only the target `Engine` was built. Build `EngineTests`. |
 | `CMake.BuildsGameModules` fails with another problem | The message names each file and value that is wrong. A value of `GameModule.json` comes from `Engine/CMakeLists.txt`, one of a stamp from `CMake/WriteGameModuleStamp.cmake` and `ww_add_game_module`; the files that the test lays out stay under `Build/<configure preset>/TestOutput/GameModuleBuild/`. |
+| `EditorTests.CompilesAGameModule` fails | The scripts of a project could not be built, or their module not loaded. The message has what the program that failed printed. The files are in the project's `Intermediate/Scripts/` below `Build/<configure preset>/TestOutput/CompilesAGameModule/` until the next run: `Configure.log`; `Build.log`, the build in UTF-8; and with Visual Studio `BuildOutput.log`, the same in the code page of the console, and the only one where MSBuild did not begin. `is not there: build the engine` means that only a part of the build was built: build the whole build. |
+| An `MSBuild.exe`, `cl.exe` or `cmake.exe` still runs after a run of the tests was stopped | On Windows what a test started ends with the test's program, so look first whose it is: another build may be running. End only what you started, by its process id, and never `mspdbsrv.exe`, through which the compilers of other builds may write. |
 | doctest fails to compile with `use of undefined type 'std::basic_ostream'` (MSVC) | A `CHECK` compares a type that doctest prints with `operator<<`, such as `std::string_view`, and the test file does not include `<ostream>`. Include it. |
 | An error of the form `Header.h(12): error: ...` from the step "Generating reflection code" | `WhiteWolfHeaderTool` rejected a `WCLASS()`, `WPROPERTY()` or `WFUNCTION()` declaration. The message says what to change; the rules are in "Objects and garbage collection" in `AGENTS.md`. |
 | A compile error inside `<Module>.generated.cpp` | A reflected member has a type that cannot be reflected, or the header of a class from another module is not included. Fix the declaration in the header; never edit the generated file. |
@@ -95,7 +103,7 @@ New source files need no CMake edit. On Windows, the build that first notices a 
 | `EditorUiTests.cpp` fails with a difference from the reference image | The same for the editor: `Build/<preset>/TestOutput/EditorDefaultLayout.png` against `Editor/Tests/Ui/ReferenceImages/EditorDefaultLayout.png`. A panel that was added, moved or restyled is meant to alter the picture; anything else is a regression of the layout. |
 | A fatal error that begins `Assertion failed:` and ends with `An assertion of Dear ImGui failed` | The editor's user interface used the library wrongly: a window, menu or tree row that was begun and not ended, or the other way round. The message names the library's file and line; the mistake is in `Editor/Private/Ui`. |
 | A test fails with `no plugin named TestPluginBase is available`, `the test libraries are not built`, or the tests of `FProcess` that start the program with `there is no such file` | The plugins and libraries that the tests load, or the program that they start, were not built: only a part of the build was. Build `EngineTests`, which depends on all of them, or `EditorTests`, which depends on the plugins, or the whole build, not a single library. |
-| `EngineTests --no-skip` fails in `The classes of a plugin's library loaded without the manager...` | That test needs a process that has loaded no test plugin's library, and the test that leaks memory on purpose needs one of its own too: each runs by itself through its CTest entry (`ctest --preset windows-debug -R EngineTests.`). Never run all tests with `--no-skip`. |
+| `EngineTests --no-skip` fails in `The classes of a plugin's library loaded without the manager...` | That test needs a process that has loaded no test plugin's library, and the test that leaks memory on purpose needs one of its own too: each runs by itself through its CTest entry (`ctest --preset windows-debug -R EngineTests.`). `EditorTests` has one such test, which runs the compiler. Never run all tests with `--no-skip`. |
 | A test fails with `cannot load the library` | A plugin of the tests, or a library it needs, is missing or was built for another configuration. Build the test executable again; never copy a library beside it by hand. |
 | CTest reports a test as `Timeout` after 2700 seconds | The test hung. A test that loads a plugin can hang while the system loads the library, if code that runs then, such as the registration of a class, loads a library or waits for a thread. Run the test executable by itself with `--test-case` to find the case, and fix the code; do not raise the timeout. |
 | Stale or confusing build state | Delete `Build/<configure preset>/` and run the workflow preset again. |

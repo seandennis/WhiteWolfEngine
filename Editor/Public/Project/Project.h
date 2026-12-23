@@ -11,11 +11,14 @@
 #include <vector>
 
 /**
- * A game project: a directory with a project file and, in its "Content" directory, the game's assets and scenes.
+ * A game project: a directory with a project file, in its "Content" directory the game's assets and scenes, and in its
+ * "Source" directory the game's scripts, if it has any.
  *
  *     MyGame/
  *       MyGame.wwproject     the project file: the project's name and the plugins it enables
  *       Content/             what asset paths are relative to: models, pictures, scenes
+ *       Source/              the scripts, .h and .cpp files in any folders, built into the game module (D-136)
+ *       Intermediate/        what is made from the project and can be made again, which nobody has to keep
  *
  * The project file is JSON text, with the names of the plugins in the order of their names:
  *
@@ -33,6 +36,12 @@ public:
 
 	/** The name of the directory, inside the project's directory, that holds its content. */
 	static constexpr std::string_view ContentDirectoryName = "Content";
+
+	/** The name of the directory, inside the project's directory, that holds its scripts. */
+	static constexpr std::string_view SourceDirectoryName = "Source";
+
+	/** The name of the directory, inside the project's directory, that holds what is made from the project. */
+	static constexpr std::string_view IntermediateDirectoryName = "Intermediate";
 
 	/** The format version this build writes, and the newest one it reads. */
 	static constexpr int32 FormatVersion = 2;
@@ -88,6 +97,15 @@ public:
 
 	/** Returns the directory that asset paths of this project are relative to. */
 	EDITOR_API std::filesystem::path GetContentDirectory() const;
+
+	/** Returns the directory of the project's scripts, whether or not it is there: a new project has none. */
+	EDITOR_API std::filesystem::path GetSourceDirectory() const;
+
+	/**
+	 * Returns the directory of what is made from the project and can be made again, as the build of its scripts,
+	 * whether or not it is there. It is not to be put under source control.
+	 */
+	EDITOR_API std::filesystem::path GetIntermediateDirectory() const;
 
 	/**
 	 * Returns the names of the plugins that the project enables, in the order of their names, whatever the order of

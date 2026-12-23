@@ -30,6 +30,18 @@ if(TARGET EditorTests)
         COMPILE_DEFINITIONS
             "WW_REFERENCE_IMAGE_DIRECTORY=\"${CMAKE_CURRENT_SOURCE_DIR}/Tests/Ui/ReferenceImages\";WW_TEST_OUTPUT_DIRECTORY=\"${CMAKE_BINARY_DIR}/TestOutput\"")
 
+    # Runs the compiler on the scripts of a project, with the commands that FScriptBuildCommands makes,
+    # and loads what it made: a test case by itself, which the run of all tests skips. Its logs stay in
+    # TestOutput/CompilesAGameModule.
+    set_source_files_properties(Tests/Scripts/GameModuleCompileTests.cpp PROPERTIES
+        COMPILE_DEFINITIONS "WW_TEST_OUTPUT_DIRECTORY=\"${CMAKE_BINARY_DIR}/TestOutput\"")
+    add_test(NAME EditorTests.CompilesAGameModule
+        COMMAND EditorTests
+            "--test-case=The scripts of a project are compiled into a module that the engine loads"
+            --no-skip)
+    set_tests_properties(EditorTests.CompilesAGameModule PROPERTIES
+        FAIL_REGULAR_EXPRESSION "Detected memory leaks!;test cases: *0 [|]")
+
     # Starts the executable as an agent would, with messages on its standard input, and checks
     # what it writes to its standard output. The unit tests cover what the server answers; this
     # covers the wiring of the process: the command line, the streams and a clean exit.
