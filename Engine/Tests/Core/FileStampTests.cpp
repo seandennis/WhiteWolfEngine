@@ -60,4 +60,27 @@ TEST_SUITE("FFileStamp")
 		CHECK(Stamp.Size == 0);
 		CHECK(Stamp.WriteTime == std::filesystem::file_time_type());
 	}
+
+	TEST_CASE("GetWriteTimeSeconds is the time since 1970 in whole seconds, the last that had begun")
+	{
+#if defined(_WIN32)
+		// A billion seconds after the beginning of 1970, in the steps of 100 nanoseconds since 1601 of Windows.
+		const std::filesystem::file_time_type Billion{
+			std::filesystem::file_time_type::duration(126'444'736'000'000'000)};
+#else
+		const std::filesystem::file_time_type Billion = std::filesystem::file_time_type::clock::from_sys(
+			std::chrono::sys_seconds(std::chrono::seconds(1'000'000'000)));
+#endif
+		FFileStamp Stamp;
+
+		Stamp.WriteTime = Billion;
+		CHECK(Stamp.GetWriteTimeSeconds() == 1'000'000'000);
+		Stamp.WriteTime = Billion + std::chrono::milliseconds(999);
+		CHECK(Stamp.GetWriteTimeSeconds() == 1'000'000'000);
+		Stamp.WriteTime = Billion - std::chrono::milliseconds(1);
+		CHECK(Stamp.GetWriteTimeSeconds() == 999'999'999);
+		// Before 1970 too, a second that has begun and not the one that is nearer to zero.
+		Stamp.WriteTime = Billion - std::chrono::seconds(1'000'000'000) - std::chrono::milliseconds(1);
+		CHECK(Stamp.GetWriteTimeSeconds() == -1);
+	}
 }

@@ -23,5 +23,11 @@ struct FFileStamp
 	 */
 	ENGINE_API static FFileStamp Read(const std::filesystem::path& File);
 
+	/**
+	 * Returns the time the file was last written in whole seconds since the beginning of 1970 in UTC, without leap
+	 * seconds: what the time of a file is as text, whichever clock the system's file times are of.
+	 */
+	ENGINE_API int64 GetWriteTimeSeconds() const;
+
 	bool operator==(const FFileStamp& Other) const = default;
 };

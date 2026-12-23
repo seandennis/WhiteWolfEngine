@@ -59,6 +59,13 @@ set_source_files_properties(Private/Core/EngineVersion.cpp PROPERTIES
     COMPILE_DEFINITIONS
         "WW_ENGINE_VERSION_MAJOR=${PROJECT_VERSION_MAJOR};WW_ENGINE_VERSION_MINOR=${PROJECT_VERSION_MINOR};WW_ENGINE_VERSION_PATCH=${PROJECT_VERSION_PATCH}")
 
+# With what this engine is built, which a game module has to be built with too: FGameModule holds the stamp
+# of a module against it (D-138). A semicolon between two sanitizers is not to divide the definitions.
+string(REPLACE ";" "\\;" engine_sanitizers "${WW_SANITIZERS}")
+set_source_files_properties(Private/Scripting/GameModule.cpp PROPERTIES
+    COMPILE_DEFINITIONS
+        "WW_ENGINE_COMPILER_ID=\"${CMAKE_CXX_COMPILER_ID}\";WW_ENGINE_COMPILER_VERSION=\"${CMAKE_CXX_COMPILER_VERSION}\";WW_ENGINE_CONFIGURATION=\"$<CONFIG>\";WW_ENGINE_SANITIZERS=\"${engine_sanitizers}\"")
+
 ww_add_module_tests(Engine)
 if(TARGET EngineTests)
     set_source_files_properties(Tests/Core/EngineVersionTests.cpp PROPERTIES
@@ -82,8 +89,11 @@ if(TARGET EngineTests)
     add_subdirectory(TestPrograms)
     add_dependencies(EngineTests ProcessTestProgram)
 
-    # The game modules that the tests are to load by their paths, which nothing links (D-136).
+    # The game modules that the tests load by their paths, which nothing links (D-136). Building the
+    # tests builds them, each with its stamp.
     add_subdirectory(TestGameModules)
+    add_dependencies(EngineTests
+        TestGameModuleFirstStamp TestGameModuleSecondStamp TestGameModuleClashingStamp)
 
     # Proves that the classes of a plugin's library that the system loads without the plugin
     # manager are hidden. The test needs a process that has loaded no test plugin's library yet, so
