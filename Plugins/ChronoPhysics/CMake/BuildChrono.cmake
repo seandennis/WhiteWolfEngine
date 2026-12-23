@@ -11,7 +11,7 @@
 # Chrono is, and the library that a program loads and the file that is linked are copied there. With
 # WW_BINARY_DIRECTORY, which Windows needs, the library that a program loads is also copied there, beside the engine's
 # libraries, and after a build so are its debugging symbols where Chrono's build made them; they are not kept in the
-# install directory, which continuous integration keeps in its cache, because in Debug they are 689 MB.
+# install directory, which continuous integration keeps in its cache, because in Debug they are 836 MB.
 
 foreach(variable WW_CHRONO_BUILD_DIR WW_CHRONO_INSTALL_DIR WW_CHRONO_CONFIGURE_KEY WW_CHRONO_GENERATOR
         WW_CHRONO_CONFIG WW_CHRONO_RUNTIME_FILE WW_CHRONO_LINK_FILE)
