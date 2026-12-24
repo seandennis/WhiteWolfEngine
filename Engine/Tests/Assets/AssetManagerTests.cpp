@@ -511,6 +511,7 @@ TEST_SUITE("FAssetManager")
 		CHECK(FAssetManager::FindLoadedIgnoringCase(FAssetManager::CubeShape) == std::vector<WAsset*>{Cube});
 		CHECK(FAssetManager::FindLoadedIgnoringCase("engine/shapes#Cube").empty());
 	}
+
 	TEST_CASE("FindLoaded finds nothing of a file whose assets were collected")
 	{
 		const FScopedObjectTest ObjectTest;

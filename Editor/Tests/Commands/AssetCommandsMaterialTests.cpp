@@ -420,6 +420,7 @@ TEST_SUITE("Asset commands for materials")
 				"\"Materials/BRICK.wwmaterial\", which is still in use although its file is gone.");
 		}
 	}
+
 	TEST_CASE("Asset.Import of a material file is refused where a material of that path is in use and its file is gone")
 	{
 		FAssetCommandTest Test;

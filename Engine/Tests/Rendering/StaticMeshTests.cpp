@@ -82,6 +82,7 @@ TEST_SUITE("WStaticMesh")
 		CHECK(Mesh->GetBounds().Min == FVector3f(0.0f, 0.0f, 0.0f));
 		CHECK(Mesh->GetBounds().Max == FVector3f(1.0f, 1.0f, 0.0f));
 	}
+
 	TEST_CASE("The geometry version changes with every new geometry and differs between meshes")
 	{
 		const FScopedObjectTest ObjectTest;

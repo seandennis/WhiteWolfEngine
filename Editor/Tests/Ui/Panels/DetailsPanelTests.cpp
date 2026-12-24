@@ -1077,6 +1077,7 @@ TEST_SUITE("FDetailsPanel")
 		CHECK(GetLastStepName(Test) == "Set Scores");
 		CHECK(CountLoggedProblems(Test.Capture) == 0);
 	}
+
 	TEST_CASE("Properties are under the categories they were declared with, which can be closed")
 	{
 		FEditorUiTest Test(SurfaceWidth, SurfaceHeight);
@@ -1406,6 +1407,7 @@ TEST_SUITE("FDetailsPanel")
 		CHECK(GetEntity(Test, Player).GetRelativeTransform().Location.x == 0.0);
 		CHECK(CountLoggedErrors(Test.Capture) == 0);
 	}
+
 	TEST_CASE("An undo while a number is dragged takes back the drag so far, and what follows is another step")
 	{
 		FEditorUiTest Test;

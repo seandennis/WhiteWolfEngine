@@ -87,7 +87,8 @@ function(ww_add_shaders target)
     source_group("Generated" FILES "${generated_source}")
 endfunction()
 
-# ww_add_module(<name>#     [OUTPUT_NAME <file name>]
+# ww_add_module(<name>
+#     [OUTPUT_NAME <file name>]
 #     [PUBLIC_DEPENDENCIES <target>...]
 #     [PRIVATE_DEPENDENCIES <target>...])
 #

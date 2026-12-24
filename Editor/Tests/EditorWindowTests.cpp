@@ -293,6 +293,7 @@ TEST_SUITE("FEditorWindow")
 		CHECK_FALSE(Window.IsMouseCaptured());
 		CHECK(CountLoggedErrors(Test.Capture) == 0);
 	}
+
 	TEST_CASE("Frames are shown in a window in memory only where the graphics driver can show pictures there")
 	{
 		FEditorWindowTest Test;
