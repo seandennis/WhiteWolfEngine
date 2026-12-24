@@ -26,7 +26,8 @@ struct FUiFrame;
  * the history (Asset.SetProperty), and saved with the tab's button (Asset.Save), which writes the file where changes
  * are not saved or the file is gone and can be pressed whenever no game plays; those of an asset that is part of a
  * model are shown and cannot be changed, and a picture, an environment, a sound and a mesh have none. A sound's
- * picture is its waveform (D-128). While a game plays, nothing is changed or saved.
+ * picture is its waveform, below a line that says how long it is, its channels and its rate (FSoundFacts, D-128). While
+ * a game plays, nothing is changed or saved.
  *
  * A new tab is docked where the viewport is, in front of it, and is then the user's to put anywhere a panel can go.
  * An asset has one tab: asked for again, it comes in front. The tab's file stays loaded while the tab is open
@@ -122,7 +123,8 @@ private:
 
 	/**
 	 * Lays out the lines above the picture: what the asset is and its path, and for an asset that the editor can
-	 * change the button that saves it, or else, if it has values, why they cannot be changed.
+	 * change the button that saves it, or else, if it has values, why they cannot be changed; and for a sound how long
+	 * it is, its channels and its rate.
 	 */
 	void DrawHeading(FUiFrame& Frame, const FTab& Tab, const WAsset& Asset, bool bHasValues);
 

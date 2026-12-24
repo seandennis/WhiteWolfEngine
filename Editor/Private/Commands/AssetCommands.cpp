@@ -10,6 +10,8 @@
 #include "Assets/ContentIndex.h"
 #include "Assets/ContentKind.h"
 #include "Assets/EditedAssets.h"
+#include "Assets/SoundFacts.h"
+#include "Audio/Sound.h"
 #include "Commands/AssetPlacement.h"
 #include "Commands/CommandEffect.h"
 #include "Commands/CommandPicture.h"
@@ -783,6 +785,14 @@ namespace
 		Value.SetMember("Unsaved", Editor.GetEditedAssets().HasUnsavedChanges(Asset->GetAssetPath()));
 		Value.SetMember("Properties", FObjectProperties::Export(*Asset, Context));
 		Value.SetMember("Warnings", MakeStringList(Package->GetWarnings()));
+		if (const WSound* const Sound = Cast<WSound>(Asset))
+		{
+			FJsonValue Facts = FJsonValue::MakeObject();
+			Facts.SetMember("Seconds", FSoundFacts::GetSeconds(*Sound));
+			Facts.SetMember("ChannelCount", Sound->GetChannelCount());
+			Facts.SetMember("SampleRate", Sound->GetSampleRate());
+			Value.SetMember("Sound", std::move(Facts));
+		}
 		return FCommandResult::Success(std::move(Value));
 	}
 
@@ -1203,8 +1213,9 @@ void FAssetCommands::Register(FCommandRegistry& Registry)
 			"Returns what an asset is: its path, its class, whether the editor has changes of it that are not saved "
 			"yet (\"Unsaved\"), the values of its saved properties, and what was left out when its file was loaded. "
 			"A texture is given as its asset path, and no texture as null. Any asset can be read: a material that is "
-			"a file of its own, a material of a model, and without a project the shapes that the engine has built "
-			"in.",
+			"a file of its own, a material of a model, and without a project the shapes that the engine has "
+			"built in. For a sound also how long it is in seconds, its channels and "
+			"the samples of each in a second (\"Sound\").",
 			{FCommandParameter::Required("Asset",
 				ECommandArgumentType::String,
 				"The asset's path, as Asset.Describe returns it, for example \"Materials/Brick.wwmaterial\" or "

@@ -5,9 +5,12 @@
 #include "Assets/AssetPath.h"
 #include "Assets/AssetPictures.h"
 #include "Assets/EditedAssets.h"
+#include "Assets/SoundFacts.h"
+#include "Audio/Sound.h"
 #include "Editor.h"
 #include "Math/Color.h"
 #include "Object/Class.h"
+#include "Object/ObjectGlobals.h"
 #include "Project/Project.h"
 #include "Reflection/ObjectProperties.h"
 #include "Reflection/Property.h"
@@ -268,6 +271,12 @@ void FAssetEditors::DrawHeading(FUiFrame& Frame, const FTab& Tab, const WAsset& 
 			"%s", "These values cannot be changed here: only a material that is a file of its own can be.");
 		ImGui::PopStyleColor();
 		Frame.Items.NameLastItem(Tab.ItemName + "/ReadOnly");
+	}
+
+	if (const WSound* const Sound = Cast<WSound>(&Asset))
+	{
+		ImGui::TextDisabled("%s", FSoundFacts::Describe(*Sound).c_str());
+		Frame.Items.NameLastItem(Tab.ItemName + "/Facts");
 	}
 }
 
