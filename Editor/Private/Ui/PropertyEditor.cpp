@@ -25,6 +25,7 @@
 #include "Ui/UiNames.h"
 #include "Ui/UiText.h"
 #include "Ui/UiTheme.h"
+#include "Ui/WholeNumberText.h"
 
 #include <algorithm>
 #include <array>
@@ -34,6 +35,7 @@
 #include <cstdint>
 #include <cstring>
 #include <format>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -70,6 +72,12 @@ namespace
 	 * few enough to take away what adding many small steps leaves behind, as in 0.15000000000000002.
 	 */
 	constexpr int32 DraggedNumberDecimals = 6;
+
+	/**
+	 * The most characters that the text field of a whole number takes, enough for any number of 64 bits: exactly as
+	 * many as the library's own, which opens the field and makes room for its text (ImGui::TempInputScalar).
+	 */
+	constexpr std::size_t MaxWholeNumberTextLength = 31;
 
 	/** How wide the mark at the left edge of a number is, as a part of the height of the letters. */
 	constexpr float PartMarkWidth = 0.15f;
@@ -293,8 +301,79 @@ namespace
 	}
 
 	/**
+	 * Returns the number that a text says, one beyond the range of its type as the end that it is beyond, or nothing if
+	 * the text is no whole number.
+	 */
+	template <std::integral NumberType>
+	std::optional<NumberType> ReadWholeNumber(std::string_view Text)
+	{
+		constexpr NumberType Highest = std::numeric_limits<NumberType>::max();
+		if constexpr (std::signed_integral<NumberType>)
+		{
+			const std::optional<int64> Number =
+				FWholeNumberText::ReadSigned(Text, std::numeric_limits<NumberType>::min(), Highest);
+			return Number.has_value() ? std::optional(static_cast<NumberType>(*Number)) : std::nullopt;
+		}
+		else
+		{
+			const std::optional<uint64> Number = FWholeNumberText::ReadUnsigned(Text, Highest);
+			return Number.has_value() ? std::optional(static_cast<NumberType>(*Number)) : std::nullopt;
+		}
+	}
+
+	/**
+	 * Lays out a whole number to drag or to type. A drag stops at the ends of the number's type, and a number typed
+	 * beyond one is taken as that end; a text that is no whole number, as one with a point, is given to nothing.
+	 *
+	 * @return True if the user changed the number.
+	 */
+	template <std::integral NumberType>
+	bool DragWholeNumber(const char* Id, NumberType& Number, float Speed)
+	{
+		// The library lays out a number that is dragged, and says what makes a text field of it. In the frame in which
+		// the field opens the library hands over nothing of what is typed.
+		const ImGuiID ItemId = ImGui::GetID(Id);
+		if (!ImGui::TempInputIsActive(ItemId))
+		{
+			return ImGui::DragScalar(Id, GetDataType<NumberType>(), &Number, Speed);
+		}
+
+		// The field is laid out here, also in the frame in which the user leaves it, as the library would lay it out,
+		// because the library would read its text with sscanf: that takes the beginning of a text for a number, as the
+		// 2 of "2.9", and what it makes of a number that its type cannot hold is undefined.
+		if (ImGui::GetCurrentWindow()->SkipItems)
+		{
+			return false;
+		}
+		const ImVec2 Corner = ImGui::GetCursorScreenPos();
+		const ImRect Box(Corner, ImVec2(Corner.x + ImGui::CalcItemWidth(), Corner.y + ImGui::GetFrameHeight()));
+		ImGui::ItemSize(Box, ImGui::GetStyle().FramePadding.y);
+		if (!ImGui::ItemAdd(Box, ItemId, nullptr, ImGuiItemFlags_Inputable))
+		{
+			return false;
+		}
+		// The text is handed over once, when the user is done with it, and not with every character.
+		ImGui::GetCurrentContext()->LastItemData.ItemFlags &= ~ImGuiItemFlags_LiveEditOnInputText;
+
+		// The library compares what was typed with the number as it is now: left untouched, the text changes nothing.
+		std::array<char, MaxWholeNumberTextLength + 1> Text{};
+		std::format_to_n(Text.data(), MaxWholeNumberTextLength, "{}", Number);
+		if (!ImGui::TempInputText(Box, ItemId, Id, Text.data(), Text.size(), ImGuiInputTextFlags_AutoSelectAll))
+		{
+			return false;
+		}
+		const std::optional<NumberType> Typed = ReadWholeNumber<NumberType>(Text.data());
+		if (!Typed.has_value() || *Typed == Number)
+		{
+			return false;
+		}
+		Number = *Typed;
+		return true;
+	}
+
+	/**
 	 * Lays out one number of a value that has several, to drag or to type: one with a point as DragNumber does, and
-	 * a whole number as the library does, which keeps it within the range of its type.
+	 * a whole number as DragWholeNumber does.
 	 *
 	 * @return True if the user changed the number.
 	 */
@@ -307,7 +386,7 @@ namespace
 		}
 		else
 		{
-			return ImGui::DragScalar("##Part", GetDataType<NumberType>(), &Number, Speed);
+			return DragWholeNumber("##Part", Number, Speed);
 		}
 	}
 
@@ -474,7 +553,7 @@ namespace
 		}
 		else
 		{
-			bChanged = ImGui::DragScalar("##Value", GetDataType<NumberType>(), &Number, IntegerDragSpeed);
+			bChanged = DragWholeNumber("##Value", Number, IntegerDragSpeed);
 		}
 
 		if (bChanged)
