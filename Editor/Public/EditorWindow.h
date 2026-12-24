@@ -40,14 +40,14 @@ public:
 	/**
 	 * Opens the editor's main window.
 	 *
-	 * @param Editor The editor whose scene the window shows and whose commands its user interface gives.
+	 * @param InEditor The editor whose scene the window shows and whose commands its user interface gives.
 	 * @param OutError Receives the reason on failure.
 	 * @return The window, or null if the platform layer is not running, the window could not be opened, the
 	 * editor's render device could not be opened, as on a machine without a graphics card that the engine can draw
 	 * with, or pictures cannot be shown in the window.
 	 */
 	EDITOR_API static std::unique_ptr<FEditorWindow> Create(
-		FEditor& Editor, const FEditorWindowDescription& Description, std::string& OutError);
+		FEditor& InEditor, const FEditorWindowDescription& Description, std::string& OutError);
 
 	/** Used by Create. */
 	FEditorWindow(FEditor& InEditor,

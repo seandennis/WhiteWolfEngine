@@ -31,47 +31,48 @@ namespace
 }
 
 std::unique_ptr<FEditorWindow> FEditorWindow::Create(
-	FEditor& Editor, const FEditorWindowDescription& Description, std::string& OutError)
+	FEditor& InEditor, const FEditorWindowDescription& Description, std::string& OutError)
 {
 	FWindowDescription WindowDescription;
-	WindowDescription.Title = MakeTitle(Editor);
+	WindowDescription.Title = MakeTitle(InEditor);
 	WindowDescription.Width = Description.Width;
 	WindowDescription.Height = Description.Height;
 	WindowDescription.bMaximized = Description.bMaximized;
-	std::unique_ptr<FWindow> Window = FWindow::Create(WindowDescription, OutError);
-	if (Window == nullptr)
+	std::unique_ptr<FWindow> NewWindow = FWindow::Create(WindowDescription, OutError);
+	if (NewWindow == nullptr)
 	{
 		return nullptr;
 	}
 
 	// The editor's own: the one render device there can be, which other things that draw for the editor share.
-	FRenderDevice* const Device = Editor.GetGraphics().Open(
+	FRenderDevice* const RenderDevice = InEditor.GetGraphics().Open(
 		FRenderDeviceDescription{.bEnableValidation = Description.bValidateRendering}, OutError);
-	if (Device == nullptr)
+	if (RenderDevice == nullptr)
 	{
 		return nullptr;
 	}
 
 	// A window on the desktop has to be able to show what is drawn. One that exists in memory only shows nothing
 	// in any case, so a graphics driver that cannot hand pictures to such a window is no obstacle.
-	std::unique_ptr<FSwapChain> SwapChain;
+	std::unique_ptr<FSwapChain> NewSwapChain;
 	const bool bIsOnDesktop = FPlatform::GetMode() == EPlatformMode::Windowed;
-	if (bIsOnDesktop || FSwapChain::IsSupported(*Device, *Window))
+	if (bIsOnDesktop || FSwapChain::IsSupported(*RenderDevice, *NewWindow))
 	{
-		SwapChain = FSwapChain::Create(*Device, *Window, OutError);
-		if (SwapChain == nullptr)
+		NewSwapChain = FSwapChain::Create(*RenderDevice, *NewWindow, OutError);
+		if (NewSwapChain == nullptr)
 		{
 			return nullptr;
 		}
 	}
 
-	std::unique_ptr<FEditorUi> Ui = FEditorUi::Create(Editor, *Device, OutError);
-	if (Ui == nullptr)
+	std::unique_ptr<FEditorUi> NewUi = FEditorUi::Create(InEditor, *RenderDevice, OutError);
+	if (NewUi == nullptr)
 	{
 		return nullptr;
 	}
 
-	return std::make_unique<FEditorWindow>(Editor, std::move(Window), *Device, std::move(SwapChain), std::move(Ui));
+	return std::make_unique<FEditorWindow>(
+		InEditor, std::move(NewWindow), *RenderDevice, std::move(NewSwapChain), std::move(NewUi));
 }
 
 FEditorWindow::FEditorWindow(FEditor& InEditor,
