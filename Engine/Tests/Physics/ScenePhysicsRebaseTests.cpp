@@ -429,6 +429,69 @@ TEST_SUITE("WScene world origin and physics")
 		CHECK(Capture.GetMessages().empty());
 	}
 
+	TEST_CASE(
+		"A body moved or turned and put back exactly after the origin moved is moved by the next step all the same")
+	{
+		// The limit of D-130 as it is: a body that something had moved when the origin moved is moved by the next step,
+		// though by then its entity is back where the physics has the body.
+		FVector Way(0.0);
+		FQuat Turn(1.0f, 0.0f, 0.0f, 0.0f);
+		SUBCASE("moved")
+		{
+			Way = FVector(0.0, 2.5, 0.0);
+		}
+		SUBCASE("turned")
+		{
+			// A quarter turn about Y, at the same place.
+			Turn = FQuat(std::sqrt(0.5f), 0.0f, std::sqrt(0.5f), 0.0f);
+		}
+		const auto MakeScript = [&Way, &Turn](ERebase Rebase)
+		{
+			FYardScript Script;
+			Script.AfterFrame = [&Way, &Turn, Rebase](WScene& Scene, const FYard& Yard, int64 Frame)
+			{
+				if (Frame != RebaseFrame)
+				{
+					return;
+				}
+				const FTransform Before = Yard.Crate->GetRelativeTransform();
+				FTransform Changed = Before;
+				Changed.Location += Way;
+				Changed.Rotation = glm::normalize(Turn * Before.Rotation);
+				Yard.Crate->SetRelativeTransform(Changed);
+				CHECK(Yard.Crate->GetRelativeTransform() != Before);
+
+				FTransform PutBack = Before;
+				if (Rebase == ERebase::Yes)
+				{
+					CHECK(Scene.SetWorldOrigin(NewOrigin));
+					// Exact, as the crate is on the grid of eighths of a metre.
+					PutBack.Location.x += 1024.0;
+					CHECK(PutBack.Location == FVector(2024.125, 5.25, -2.75));
+				}
+				Yard.Crate->SetRelativeTransform(PutBack);
+			};
+			return Script;
+		};
+
+		const FScopedLogCapture Capture;
+		const std::vector<std::string> Moved = PlayYard(MakeScript(ERebase::Yes));
+		const std::vector<std::string> Still = PlayYard(MakeScript(ERebase::No));
+
+		// In the game not moved nothing is left to do.
+		std::vector<std::string> MovedAfter = GetLinesAfterFrame(Moved, RebaseFrame);
+		const std::vector<std::string> StillAfter = GetLinesAfterFrame(Still, RebaseFrame);
+		CHECK(CountLinesStarting(StillAfter, "MoveBody") == 0);
+		// In the moved one the crate is moved once, by the first call of the next step, to where it is already and
+		// turned as it is already, and nothing else differs.
+		CHECK(CountLinesStarting(MovedAfter, "MoveBody") == 1);
+		REQUIRE(!MovedAfter.empty());
+		CHECK(MovedAfter.front() == "MoveBody 2 (997.125, 5.25, -2.75) (1, 0, 0, 0)");
+		std::erase_if(MovedAfter, [](const std::string& Line) { return Line.starts_with("MoveBody 2 "); });
+		CHECK(MovedAfter == StillAfter);
+		CHECK(Capture.GetMessages().empty());
+	}
+
 	TEST_CASE("A component that is told of a move between frames finds the physics moved with it")
 	{
 		// The carrier casts a ray from the crate's place in the world: as it is told in the moved game, and at the
