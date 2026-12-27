@@ -109,6 +109,20 @@ public:
 	 */
 	static FCommandResult DisablePlugin(FEditor& Editor, const std::string& Name);
 
+	/**
+	 * Script.Create: makes a script in the project's Source directory, a class that derives from WScript, in two files.
+	 * The result says why if it was not made, which the user has to be told and not only the log.
+	 *
+	 * @param Name The name of the class without the W that it begins with, as "Mover".
+	 */
+	static FCommandResult CreateScript(FEditor& Editor, const std::string& Name);
+
+	/**
+	 * Script.Build: begins to build the project's scripts, and waits for nothing: FEditor::Update has what the build
+	 * made loaded. Only with scripts to build, and while no build runs.
+	 */
+	static void BuildScripts(FEditor& Editor);
+
 	/** Scene.List: returns the scene files of the project, or none if no project is open. */
 	static std::vector<std::string> ListScenes(FEditor& Editor);
 

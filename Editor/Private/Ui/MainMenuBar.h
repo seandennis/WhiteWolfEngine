@@ -7,6 +7,7 @@
 #include "Ui/Dialogs/NewFolderDialog.h"
 #include "Ui/Dialogs/NewMaterialDialog.h"
 #include "Ui/Dialogs/NewProjectDialog.h"
+#include "Ui/Dialogs/NewScriptDialog.h"
 #include "Ui/Dialogs/NotSavedDialog.h"
 #include "Ui/Dialogs/OpenProjectDialog.h"
 #include "Ui/Dialogs/OpenSceneDialog.h"
@@ -32,6 +33,8 @@ private:
 	void DrawFileMenu(FUiFrame& Frame);
 	void DrawEditMenu(FUiFrame& Frame);
 	void DrawWindowMenu(FUiFrame& Frame);
+	void DrawToolsMenu(FUiFrame& Frame);
+	void DrawBuildMenu(FUiFrame& Frame);
 	void DrawHelpMenu(FUiFrame& Frame);
 	void DrawAboutWindow(FUiFrame& Frame);
 
@@ -82,4 +85,5 @@ private:
 	FImportDialog ImportDialog;
 	FNotSavedDialog NotSavedDialog;
 	FPluginsDialog PluginsDialog;
+	FNewScriptDialog NewScriptDialog;
 };

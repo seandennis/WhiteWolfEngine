@@ -1303,6 +1303,51 @@ TEST_SUITE("FDetailsPanel")
 		CHECK(ChronoVehicleInk > CountDimmedInk(Test, Row(5, "Missing")));
 	}
 
+	TEST_CASE("A missing component that may be a script says how the scripts are built, while a project is open")
+	{
+		const FScopedTempDirectory Directory;
+		const FScopedTestPlugins Plugins;
+		FEditorUiTest Test(SurfaceWidth, SurfaceHeight);
+		bool bHasProject = true;
+		SUBCASE("With a project")
+		{
+			CreateTestProject(Test.Editor, Directory.GetPath());
+		}
+		SUBCASE("Without one, where scripts cannot be built")
+		{
+			bHasProject = false;
+		}
+		std::string Error;
+		REQUIRE_MESSAGE(FPluginManager::Activate({"TestPluginBase"}, Error), Error);
+		{
+			// The class of the first component is found, that of the second is of a plugin that this build does not
+			// have, and the file names no plugin for that of the third.
+			WScene* const Loaded = FSceneSerializer::LoadFromText(
+				R"({"Format": "WhiteWolfScene", "Version": 1, "NextId": 5, "Entities": [
+					{"Id": 1, "Properties": {"Name": "Car"}, "Components": [
+						{"Id": 2, "Class": "WTestPluginComponent", "Plugin": "TestPluginBase"},
+						{"Id": 3, "Class": "WWheelComponent", "Plugin": "ChronoVehicle"},
+						{"Id": 4, "Class": "WGoneComponent"}]}]})",
+				Error);
+			REQUIRE(Loaded != nullptr);
+			Test.Editor.SetScene(*Loaded, std::filesystem::path());
+		}
+		Test.Editor.SetSelection({1});
+		Test.DrawFrame();
+
+		REQUIRE(Test.HasItem(Row(2, "Count")));
+		REQUIRE(Test.HasItem(Row(3, "Missing")));
+		REQUIRE(Test.HasItem(Row(4, "Missing")));
+		CHECK_FALSE(Test.HasItem(Row(2, "Missing/Build")));
+		CHECK_FALSE(Test.HasItem(Row(3, "Missing/Build")));
+		REQUIRE(Test.HasItem(Row(4, "Missing/Build")) == bHasProject);
+		if (bHasProject)
+		{
+			CHECK(CountDimmedInk(Test, Row(4, "Missing/Build")) > 0);
+			CHECK(Test.RequireItem(Row(4, "Missing/Build")).Top >= Test.RequireItem(Row(4, "Missing")).Bottom);
+		}
+	}
+
 	TEST_CASE("The heading of a component whose class is missing says all of what the file calls the class")
 	{
 		FEditorUiTest Test;

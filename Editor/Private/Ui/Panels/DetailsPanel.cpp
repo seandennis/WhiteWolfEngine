@@ -340,6 +340,17 @@ void FDetailsPanel::DrawComponent(FUiFrame& Frame, const WComponent& Component)
 			ImGui::TextDisabled("%s", Line.c_str());
 			ImGui::PopTextWrapPos();
 			Frame.Items.NameLastItem(std::format("Details/{}/Missing", ComponentId));
+
+			// The engine, whose sentence that is, knows no menus. A class of no plugin may be one of the scripts, and
+			// only those of a project can be built.
+			const bool bMayBeScript = Missing->GetMissingPluginName().empty();
+			if (bMayBeScript && Frame.Editor.GetProject() != nullptr)
+			{
+				ImGui::PushTextWrapPos(0.0f);
+				ImGui::TextDisabled("Build > Build Scripts (Ctrl+Alt+F11) builds the scripts of the project.");
+				ImGui::PopTextWrapPos();
+				Frame.Items.NameLastItem(std::format("Details/{}/Missing/Build", ComponentId));
+			}
 		}
 
 		for (const std::string_view Category : Shown.Categories)

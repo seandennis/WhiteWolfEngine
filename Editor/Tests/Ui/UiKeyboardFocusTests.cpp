@@ -221,6 +221,17 @@ namespace
 			{
 				Test.Type("Props");
 			}},
+		{"New Script",
+			"NewScript/Name",
+			[](FContentBrowserTest& Test)
+			{
+				Test.Click("Menu/Tools");
+				Test.Click("Menu/Tools/New Script...");
+			},
+			[](FContentBrowserTest& Test)
+			{
+				Test.Type("Mover");
+			}},
 		{"Import",
 			"Import/Source",
 			[](FContentBrowserTest& Test) { Test.Click("ContentBrowser/Import"); },
