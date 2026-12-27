@@ -453,14 +453,18 @@ inline void RunRequestedCollection()
  * in the directory above, which the system cannot load.
  *
  * @param Dependencies The JSON text of the descriptor's "Dependencies".
+ * @param Classes The JSON text of its "Classes", as the build adds them, or nothing for a descriptor without them.
  */
-inline void WriteUnloadablePlugin(
-	const std::filesystem::path& Directory, std::string_view Name, std::string_view Dependencies = "[]")
+inline void WriteUnloadablePlugin(const std::filesystem::path& Directory,
+	std::string_view Name,
+	std::string_view Dependencies = "[]",
+	std::string_view Classes = "")
 {
-	const std::string Descriptor = std::format(
-		R"({{"Format": "WhiteWolfPlugin", "Version": 1, "Name": "{}", "PluginVersion": "1.0.0", "Dependencies": {}}})",
+	const std::string Descriptor = std::format(R"({{"Format": "WhiteWolfPlugin", "Version": 1, "Name": "{}", )"
+											   R"("PluginVersion": "1.0.0", "Dependencies": {}{}}})",
 		Name,
-		Dependencies);
+		Dependencies,
+		Classes.empty() ? std::string() : std::format(R"(, "Classes": {})", Classes));
 	std::string Error;
 	REQUIRE_MESSAGE(FFileHelper::SaveStringToFile(
 						Descriptor, Directory / FFileHelper::PathFromUtf8(std::format("{}.wwplugin", Name)), Error),

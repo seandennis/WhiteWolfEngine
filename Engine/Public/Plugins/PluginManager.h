@@ -73,10 +73,12 @@ public:
 	 * @param Names The plugins to make active. Every plugin that one of them depends on must be among them.
 	 * @param OutError Set to what is wrong if a name is not that of an available plugin, a plugin's dependency is
 	 *		  not among the names, a plugin's library has the name of a library that is loaded from another file,
-	 *		  as the same plugin of another build, whose classes would have the names of the loaded ones, or the
-	 *		  system cannot load a library, with its reason. Then the active plugins stay as they were; nothing is
-	 *		  loaded for the first three, and libraries that were loaded before the one that failed stay loaded,
-	 *		  their classes hidden.
+	 *		  as the same plugin of another build, whose classes would have the names of the loaded ones, a class
+	 *		  that the descriptor of a plugin which is not loaded names has the name of a registered class, also of
+	 *		  a hidden one, or of a class of another such plugin among the names, or the system cannot load a
+	 *		  library, with its reason. Then the active plugins stay as they were; nothing is loaded for all but
+	 *		  the last, for which libraries that were loaded before the one that failed stay loaded, their classes
+	 *		  hidden.
 	 * @return True if the named plugins are the active ones.
 	 */
 	ENGINE_API static bool Activate(const std::vector<std::string>& Names, std::string& OutError);

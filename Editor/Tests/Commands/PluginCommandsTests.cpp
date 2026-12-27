@@ -378,6 +378,31 @@ TEST_SUITE("Plugin commands")
 		CHECK_FALSE(FPluginManager::IsLoaded("Unloadable"));
 	}
 
+	TEST_CASE("Plugin.Enable of a plugin with a class whose name is taken fails with the reason and changes nothing")
+	{
+		const FScopedTempDirectory PluginRoot;
+		const std::filesystem::path PluginDirectory = PluginRoot.GetPath() / "Plugins";
+		WriteUnloadablePlugin(PluginDirectory, "Taken", "[]", R"(["WComponent"])");
+		const FScopedTestPlugins Plugins(PluginDirectory);
+		FAssetCommandTest Test;
+		const std::filesystem::path ProjectFile = Test.Editor.GetProject()->GetFile();
+		const std::string Text = ReadFile(ProjectFile);
+		const int64 Revision = Test.Editor.GetContentRevision();
+
+		const FCommandResult Result = Test.Execute("Plugin.Enable", R"({"Name": "Taken"})");
+
+		CHECK_FALSE(Result.HasSucceeded());
+		CHECK(Result.GetError() ==
+			std::format("The plugins of the project were not changed: the plugin Taken cannot be activated: it has a "
+						"class WComponent, and there is a class of that name in {} already.",
+				FPluginManager::GetLibraryFileName("WhiteWolfEngine")));
+		CHECK(ReadFile(ProjectFile) == Text);
+		CHECK(Test.Editor.GetProject()->GetPlugins().empty());
+		CHECK(Test.Editor.GetContentRevision() == Revision);
+		CHECK(FPluginManager::GetActive().empty());
+		CHECK_FALSE(FPluginManager::IsLoaded("Taken"));
+	}
+
 	TEST_CASE("Plugin.Enable fails with the reason where a folder is in place of the project file, and changes nothing")
 	{
 		const FScopedTestPlugins Plugins;
@@ -700,12 +725,13 @@ TEST_SUITE("Plugin commands")
 		// which the editor would log as a warning for the user to see.
 		INFO("Plugin.Enable: ", Enable->Summary);
 		CHECK(Enable->Summary.find("Fails, and changes nothing, if this build has no plugin of that name, letter "
-								   "for letter, if a library cannot be loaded or if the project file cannot be "
-								   "written.") != std::string::npos);
+								   "for letter, if a class of a plugin has a name that is taken, if a library cannot "
+								   "be loaded or if the project file cannot be written.") != std::string::npos);
 		INFO("Plugin.Disable: ", Disable->Summary);
 		CHECK(Disable->Summary.find("Fails, and changes nothing, if the project enables no plugin of that name, "
 									"letter for letter, if another plugin that the project enables depends on it, if "
-									"the library of a plugin that stays enabled cannot be loaded or if the project "
-									"file cannot be written.") != std::string::npos);
+									"a class of a plugin that stays enabled has a name that is taken, if the library "
+									"of a plugin that stays enabled cannot be loaded or if the project file cannot be "
+									"written.") != std::string::npos);
 	}
 }

@@ -49,16 +49,21 @@ namespace
 	/**
 	 * Writes the descriptor of a plugin into a directory of descriptors and, unless told not to, a file of text where
 	 * its library belongs, in the directory above, which the manager takes for the library and the system cannot load.
+	 *
+	 * @param Dependencies The JSON text of the descriptor's "Dependencies".
+	 * @param Classes The JSON text of its "Classes", as the build adds them, or nothing for a descriptor without them.
 	 */
 	void WriteTestPlugin(const std::filesystem::path& Directory,
 		std::string_view Name,
 		std::string_view Dependencies = "[]",
-		ELibraryFile Library = ELibraryFile::Written)
+		ELibraryFile Library = ELibraryFile::Written,
+		std::string_view Classes = "")
 	{
-		const std::string Descriptor = std::format(
-			R"({{"Format": "WhiteWolfPlugin", "Version": 1, "Name": "{}", "PluginVersion": "1.0.0", "Dependencies": {}}})",
+		const std::string Descriptor = std::format(R"({{"Format": "WhiteWolfPlugin", "Version": 1, "Name": "{}", )"
+												   R"("PluginVersion": "1.0.0", "Dependencies": {}{}}})",
 			Name,
-			Dependencies);
+			Dependencies,
+			Classes.empty() ? std::string() : std::format(R"(, "Classes": {})", Classes));
 		std::string Error;
 		REQUIRE_MESSAGE(FFileHelper::SaveStringToFile(
 							Descriptor, Directory / FFileHelper::PathFromUtf8(std::format("{}.wwplugin", Name)), Error),
@@ -626,7 +631,9 @@ TEST_SUITE("FPluginManager")
 		}
 #endif
 		CAPTURE(Name);
-		WriteTestPlugin(PluginDirectory, Name);
+		// Its class is of the name of one that is registered, as that of the same plugin is: what is said is that its
+		// library is named as a loaded one, and not that a name is taken.
+		WriteTestPlugin(PluginDirectory, Name, "[]", ELibraryFile::Written, R"(["WTestPluginComponent"])");
 		// Alpha is loaded first, and its library is a file that the system cannot load.
 		WriteTestPlugin(PluginDirectory, "Alpha");
 		FPluginManager::SetDirectory(PluginDirectory);
@@ -646,6 +653,236 @@ TEST_SUITE("FPluginManager")
 		CHECK(FPluginManager::GetActive().empty());
 		CHECK_FALSE(FPluginManager::IsLoaded(Name));
 		CHECK_FALSE(FPluginManager::IsLoaded("Alpha"));
+	}
+
+	TEST_CASE("A plugin with a class of the name of one of the engine's is refused before anything is loaded")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path PluginDirectory = Directory.GetPath() / "Plugins";
+		// Alpha would be loaded first, and its library is a file that the system cannot load. Bravo is between two
+		// others and names the class between two others: a check that asked for the last plugin or name alone would let
+		// it pass.
+		WriteTestPlugin(PluginDirectory, "Alpha");
+		WriteTestPlugin(
+			PluginDirectory, "Bravo", "[]", ELibraryFile::Written, R"(["WBravoOwn", "WComponent", "WBravoOther"])");
+		WriteTestPlugin(PluginDirectory, "Charlie", "[]", ELibraryFile::Written, R"(["WCharlieOwn"])");
+		const FScopedTestPlugins Plugins(PluginDirectory);
+		REQUIRE(GetAvailableNames() == std::vector<std::string>{"Alpha", "Bravo", "Charlie"});
+		const FScopedLogCapture Capture;
+		std::string Error;
+
+		CHECK_FALSE(FPluginManager::Activate({"Alpha", "Bravo", "Charlie"}, Error));
+
+		CHECK(Error ==
+			std::format("the plugin Bravo cannot be activated: it has a class WComponent, and there is a class of that "
+						"name in {} already",
+				FPluginManager::GetLibraryFileName("WhiteWolfEngine")));
+		CHECK(FPluginManager::GetActive().empty());
+		CHECK_FALSE(FPluginManager::IsLoaded("Alpha"));
+		CHECK_FALSE(FPluginManager::IsLoaded("Bravo"));
+		CHECK_FALSE(FPluginManager::IsLoaded("Charlie"));
+		CHECK(CountLoggedLoads(Capture) == 0);
+	}
+
+	TEST_CASE("A plugin with a class of the name of a hidden one is refused")
+	{
+		const FScopedTestPlugins Plugins;
+		ActivatePlugins({std::string(BaseName)});
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path PluginDirectory = Directory.GetPath() / "Plugins";
+		WriteTestPlugin(PluginDirectory, "Alpha", "[]", ELibraryFile::Written, R"(["WTestPluginComponent"])");
+		FPluginManager::SetDirectory(PluginDirectory);
+		REQUIRE(WClass::FindByName(BaseClassName) == nullptr);
+		const FScopedLogCapture Capture;
+		std::string Error;
+
+		CHECK_FALSE(FPluginManager::Activate({"Alpha"}, Error));
+
+		CHECK(Error ==
+			std::format(
+				"the plugin Alpha cannot be activated: it has a class WTestPluginComponent, and there is a class "
+				"of that name in {} already",
+				FPluginManager::GetLibraryFileName(BaseName)));
+		CHECK(FPluginManager::GetActive().empty());
+		CHECK_FALSE(FPluginManager::IsLoaded("Alpha"));
+		CHECK(CountLoggedLoads(Capture) == 0);
+	}
+
+	TEST_CASE(
+		"A plugin with a class of the name of one that no module registered is refused without the name of a file")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path PluginDirectory = Directory.GetPath() / "Plugins";
+		WriteTestPlugin(PluginDirectory, "Alpha", "[]", ELibraryFile::Written, R"(["WTestTakenByHand"])");
+		const FScopedTestPlugins Plugins(PluginDirectory);
+		// No code returns the class, so it comes from no module.
+		const std::vector<WClass*> Described = {WClass::RegisterNativeClass(DescribeTestClass("WTestTakenByHand"))};
+		const FScopedLogCapture Capture;
+		std::string Error;
+
+		const bool bIsActivated = FPluginManager::Activate({"Alpha"}, Error);
+		WClass::UnregisterClasses(Described);
+
+		CHECK_FALSE(bIsActivated);
+		CHECK(Error ==
+			"the plugin Alpha cannot be activated: it has a class WTestTakenByHand, and there is a class of that name "
+			"already");
+		CHECK(FPluginManager::GetActive().empty());
+		CHECK_FALSE(FPluginManager::IsLoaded("Alpha"));
+		CHECK(CountLoggedLoads(Capture) == 0);
+	}
+
+	TEST_CASE("Of two plugins that are activated together with one class name the one that is loaded later is refused")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path PluginDirectory = Directory.GetPath() / "Plugins";
+		// The plugin that would be loaded first, the one after it, and what is said of the two together, or how it
+		// begins where the system says the rest.
+		std::string First;
+		std::string Second;
+		std::string Expected;
+		bool bIsWholeSentence = true;
+		SUBCASE("In the order of their names, where neither depends on the other")
+		{
+			First = "Alpha";
+			Second = "Bravo";
+			WriteTestPlugin(PluginDirectory, "Alpha", "[]", ELibraryFile::Written, R"(["WTestShared"])");
+			WriteTestPlugin(PluginDirectory, "Bravo", "[]", ELibraryFile::Written, R"(["WTestShared"])");
+			Expected = "the plugin Bravo cannot be activated: it has a class WTestShared, and so has the plugin Alpha, "
+					   "which is to be activated with it";
+		}
+		SUBCASE("In the order of their dependencies, where the first by name depends on the other")
+		{
+			First = "Zulu";
+			Second = "Alpha";
+			WriteTestPlugin(PluginDirectory, "Alpha", R"(["Zulu"])", ELibraryFile::Written, R"(["WTestShared"])");
+			WriteTestPlugin(PluginDirectory, "Zulu", "[]", ELibraryFile::Written, R"(["WTestShared"])");
+			Expected = "the plugin Alpha cannot be activated: it has a class WTestShared, and so has the plugin Zulu, "
+					   "which is to be activated with it";
+		}
+		SUBCASE("Not where the names differ in capitals, which are two names")
+		{
+			First = "Alpha";
+			Second = "Bravo";
+			WriteTestPlugin(PluginDirectory, "Alpha", "[]", ELibraryFile::Written, R"(["WTestShared"])");
+			WriteTestPlugin(PluginDirectory, "Bravo", "[]", ELibraryFile::Written, R"(["WTESTSHARED"])");
+			Expected = "the plugin Alpha cannot be activated: cannot load the library '";
+			bIsWholeSentence = false;
+		}
+		CAPTURE(First);
+		const FScopedTestPlugins Plugins(PluginDirectory);
+		REQUIRE(GetAvailableNames().size() == 2);
+		const FScopedLogCapture Capture;
+		std::string Error;
+
+		CHECK_FALSE(FPluginManager::Activate({First, Second}, Error));
+		INFO("Error: ", Error);
+		if (bIsWholeSentence)
+		{
+			CHECK(Error == Expected);
+		}
+		else
+		{
+			CHECK(Error.starts_with(Expected));
+		}
+
+		// By itself the one that is loaded first takes the name of no class: what is wrong is its library alone.
+		CHECK_FALSE(FPluginManager::Activate({First}, Error));
+		CHECK(Error.starts_with(std::format("the plugin {} cannot be activated: cannot load the library '", First)));
+		CHECK(FPluginManager::GetActive().empty());
+		CHECK_FALSE(FPluginManager::IsLoaded(First));
+		CHECK_FALSE(FPluginManager::IsLoaded(Second));
+		CHECK(CountLoggedLoads(Capture) == 0);
+	}
+
+	TEST_CASE("Of five plugins that are activated together the fourth is refused for a class that the second has too")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path PluginDirectory = Directory.GetPath() / "Plugins";
+		// The two that share the class have a plugin between them, one before both and one after both, and each names
+		// it between two others: a check that held only the last plugin of a call against the others, that held a
+		// plugin against the first or the one before it alone, or that kept the first or the last name of each alone,
+		// would let Delta pass.
+		WriteTestPlugin(PluginDirectory, "Alpha", "[]", ELibraryFile::Written, R"(["WAlphaOwn"])");
+		WriteTestPlugin(
+			PluginDirectory, "Bravo", "[]", ELibraryFile::Written, R"(["WBravoOwn", "WTestShared", "WBravoOther"])");
+		WriteTestPlugin(PluginDirectory, "Charlie", "[]", ELibraryFile::Written, R"(["WCharlieOwn"])");
+		WriteTestPlugin(
+			PluginDirectory, "Delta", "[]", ELibraryFile::Written, R"(["WDeltaOwn", "WTestShared", "WDeltaOther"])");
+		WriteTestPlugin(PluginDirectory, "Echo", "[]", ELibraryFile::Written, R"(["WEchoOwn"])");
+		const FScopedTestPlugins Plugins(PluginDirectory);
+		REQUIRE(GetAvailableNames() == std::vector<std::string>{"Alpha", "Bravo", "Charlie", "Delta", "Echo"});
+		const FScopedLogCapture Capture;
+		std::string Error;
+
+		CHECK_FALSE(FPluginManager::Activate({"Alpha", "Bravo", "Charlie", "Delta", "Echo"}, Error));
+
+		CHECK(Error ==
+			"the plugin Delta cannot be activated: it has a class WTestShared, and so has the plugin Bravo, which is "
+			"to be activated with it");
+		CHECK(FPluginManager::GetActive().empty());
+		CHECK_FALSE(FPluginManager::IsLoaded("Alpha"));
+		CHECK_FALSE(FPluginManager::IsLoaded("Bravo"));
+		CHECK_FALSE(FPluginManager::IsLoaded("Charlie"));
+		CHECK_FALSE(FPluginManager::IsLoaded("Delta"));
+		CHECK_FALSE(FPluginManager::IsLoaded("Echo"));
+		CHECK(CountLoggedLoads(Capture) == 0);
+	}
+
+	TEST_CASE("What a plugin depends on is asked for before the names of its classes")
+	{
+		const FScopedTempDirectory Directory;
+		const std::filesystem::path PluginDirectory = Directory.GetPath() / "Plugins";
+		WriteTestPlugin(PluginDirectory, "Alpha", R"(["Bravo"])", ELibraryFile::Written, R"(["WComponent"])");
+		WriteTestPlugin(PluginDirectory, "Bravo");
+		const FScopedTestPlugins Plugins(PluginDirectory);
+		const FScopedLogCapture Capture;
+		std::string Error;
+
+		CHECK_FALSE(FPluginManager::Activate({"Alpha"}, Error));
+
+		CHECK(Error == "the plugin Alpha depends on Bravo, which is not among the plugins to activate");
+		CHECK(FPluginManager::GetActive().empty());
+		CHECK_FALSE(FPluginManager::IsLoaded("Alpha"));
+		CHECK_FALSE(FPluginManager::IsLoaded("Bravo"));
+		CHECK(CountLoggedLoads(Capture) == 0);
+	}
+
+	// Run by itself, by the CTest entry EngineTests.RefusesATakenClassNameBeforeItLoads, in a process that has not
+	// loaded the library of TestPluginDependent yet: in a run of all tests, others have loaded it, and a library stays
+	// loaded. The case's name is in Engine/CMakeLists.txt, which runs it.
+	TEST_CASE("The active plugins stay where a plugin whose library can be loaded is refused for the name of a class" *
+		doctest::skip())
+	{
+		const FScopedTestPlugins Plugins;
+		REQUIRE_FALSE(FPluginManager::IsLoaded(DependentName));
+		ActivatePlugins({std::string(BaseName)});
+		const FScopedLogCapture Capture;
+		const std::vector<WClass*> Described = {
+			WClass::RegisterNativeClass(DescribeTestClass("WTestPluginDependentComponent"))};
+		std::string Error;
+
+		CHECK_FALSE(FPluginManager::Activate({std::string(BaseName), std::string(DependentName)}, Error));
+
+		CHECK(Error ==
+			"the plugin TestPluginDependent cannot be activated: it has a class WTestPluginDependentComponent, and "
+			"there is a class of that name already");
+		CHECK(FPluginManager::GetActive() == std::vector<std::string>{std::string(BaseName)});
+		CHECK(WClass::FindByName(BaseClassName) != nullptr);
+		CHECK_FALSE(FPluginManager::IsLoaded(DependentName));
+		CHECK(CountLoggedLoads(Capture) == 0);
+
+		// What is loaded already has its own classes registered, which are not in its way.
+		CHECK(FPluginManager::Activate({std::string(BaseName)}, Error));
+		CHECK(FPluginManager::GetActive() == std::vector<std::string>{std::string(BaseName)});
+
+		// The library is one that the system loads: once the name is free, both plugins are active.
+		WClass::UnregisterClasses(Described);
+		ActivatePlugins({std::string(BaseName), std::string(DependentName)});
+		CHECK(
+			FPluginManager::GetActive() == std::vector<std::string>{std::string(BaseName), std::string(DependentName)});
+		CHECK(FPluginManager::IsLoaded(DependentName));
+		CHECK(CountLoggedLoads(Capture) == 1);
 	}
 
 	TEST_CASE("A plugin's library that is loaded is not loaded again from another path of it, as through a link")

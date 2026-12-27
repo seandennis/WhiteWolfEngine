@@ -135,6 +135,16 @@ if(TARGET EngineTests)
     set_tests_properties(EngineTests.RefusesBeforeItLoads PROPERTIES
         FAIL_REGULAR_EXPRESSION "Detected memory leaks!;test cases: *0 [|]")
 
+    # Proves that a plugin with a class whose name is taken is refused before its library is loaded,
+    # with a library that the system can load, and that the plugins that were active stay so. It needs
+    # a process of its own too (D-215).
+    add_test(NAME EngineTests.RefusesATakenClassNameBeforeItLoads
+        COMMAND EngineTests
+            "--test-case=The active plugins stay where a plugin whose library can be loaded is refused for the name of a class"
+            --no-skip)
+    set_tests_properties(EngineTests.RefusesATakenClassNameBeforeItLoads PROPERTIES
+        FAIL_REGULAR_EXPRESSION "Detected memory leaks!;test cases: *0 [|]")
+
     # Proves that leak detection is switched on, by leaking on purpose and requiring the report.
     # Registered only where a leak can be detected: MSVC Debug builds (the debug heap of the C
     # runtime) and GCC or Clang builds with AddressSanitizer (LeakSanitizer).

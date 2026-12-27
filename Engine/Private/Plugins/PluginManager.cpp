@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <format>
+#include <map>
 #include <optional>
 #include <set>
 #include <system_error>
@@ -396,6 +397,53 @@ namespace
 		}
 		return Ordered;
 	}
+
+	/**
+	 * Finds, in the order in which plugins would be loaded, the first class of one that is not loaded yet whose name
+	 * is taken: by a class that is registered, hidden or not, or by a class of a plugin before it that is not loaded
+	 * either. The names are those that the descriptors give, so that no library has to be loaded to ask.
+	 *
+	 * @return The sentence that refuses the plugin, or nothing if no name is taken.
+	 */
+	std::optional<std::string> FindTakenClassName(
+		const FPluginManagerState& State, const std::vector<std::string>& Ordered)
+	{
+		// The plugin that has each class of the plugins before that are not loaded.
+		std::map<std::string, std::string> PluginsOfClasses;
+		for (const std::string& Name : Ordered)
+		{
+			const FAvailablePlugin& Plugin = *FindAvailable(State, Name);
+			if (FNativeLibrary::IsLoaded(Plugin.LibraryFile))
+			{
+				// Its own classes are registered.
+				continue;
+			}
+			for (const std::string& ClassName : Plugin.Descriptor.Classes)
+			{
+				// The registry and not WClass, which hides the classes of plugins that are not active.
+				if (const WClass* const Class = FObjectSystem::Get().FindClass(ClassName))
+				{
+					const std::filesystem::path ModuleFile = Class->GetModuleFile();
+					return std::format("the plugin {} cannot be activated: it has a class {}, and there is a class of "
+									   "that name{} already",
+						Name,
+						ClassName,
+						ModuleFile.empty() ? std::string()
+										   : std::format(" in {}", FFileHelper::PathToUtf8(ModuleFile.filename())));
+				}
+				const auto [Other, bIsFree] = PluginsOfClasses.emplace(ClassName, Name);
+				if (!bIsFree)
+				{
+					return std::format("the plugin {} cannot be activated: it has a class {}, and so has the plugin "
+									   "{}, which is to be activated with it",
+						Name,
+						ClassName,
+						Other->second);
+				}
+			}
+		}
+		return std::nullopt;
+	}
 }
 
 std::filesystem::path FPluginManager::GetDefaultDirectory()
@@ -473,8 +521,8 @@ bool FPluginManager::Activate(const std::vector<std::string>& Names, std::string
 			}
 		}
 		// Another file of the name of a library that is loaded, as the same plugin of another build, would register
-		// classes of the names that the loaded one registered, which ends the process. The system knows the loaded
-		// file itself also by another path of it, as through a link.
+		// classes of the names that the loaded one registered. The system knows the loaded file itself also by another
+		// path of it, as through a link.
 		if (!FNativeLibrary::IsLoaded(Plugin->LibraryFile))
 		{
 			if (const std::optional<std::filesystem::path> ModuleFile = FindModuleNamedAs(Plugin->LibraryFile))
@@ -489,9 +537,18 @@ bool FPluginManager::Activate(const std::vector<std::string>& Names, std::string
 		}
 	}
 
+	// A second class of a name would end the process as its library registers it, so the names are asked for before any
+	// library is loaded.
+	const std::vector<std::string> Ordered = OrderByDependencies(State, Requested);
+	if (std::optional<std::string> TakenName = FindTakenClassName(State, Ordered))
+	{
+		OutError = std::move(*TakenName);
+		return false;
+	}
+
 	// A library that loads before one that fails stays loaded, and its classes are hidden as WClass next looks for
 	// classes, because their plugins are not active.
-	for (const std::string& Name : OrderByDependencies(State, Requested))
+	for (const std::string& Name : Ordered)
 	{
 		const FAvailablePlugin& Plugin = *FindAvailable(State, Name);
 		if (FNativeLibrary::IsLoaded(Plugin.LibraryFile))

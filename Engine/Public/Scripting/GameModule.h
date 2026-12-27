@@ -60,10 +60,11 @@ public:
 	 * cannot be read; a module of another compiler, configuration or set of sanitizers than the engine's, or that was
 	 * built for other headers of the engine than those of WhiteWolfEngine.wwinterface beside the engine's library, and
 	 * every module where that file cannot be read; a library that is not there, or whose size or time is not that of
-	 * the stamp; a class whose name a registered class has, also one of a plugin that is not active; a load directory
-	 * or a copy that cannot be made; a copy that the system cannot load; and, unloaded again, a library of which the
-	 * system does not say which file it is and one whose classes are not those of its stamp. So is every module while
-	 * a collection is in progress (FGarbageCollector::IsCollectionInProgress), in which no class can be unregistered.
+	 * the stamp; a class whose name a registered class has, also one of a plugin that is not active, or that the
+	 * descriptor of an available plugin names; a load directory or a copy that cannot be made; a copy that the system
+	 * cannot load; and, unloaded again, a library of which the system does not say which file it is and one whose
+	 * classes are not those of its stamp. So is every module while a collection is in progress
+	 * (FGarbageCollector::IsCollectionInProgress), in which no class can be unregistered.
 	 *
 	 * It is a fatal error while another module is loaded.
 	 *

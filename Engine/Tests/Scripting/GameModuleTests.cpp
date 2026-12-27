@@ -15,6 +15,7 @@
 #include "Object/TestObjects.h"
 #include "Object/WeakObjectPtr.h"
 #include "Platform/NativeLibrary.h"
+#include "Plugins/PluginDescriptor.h"
 #include "Plugins/PluginManager.h"
 #include "Reflection/Function.h"
 #include "Reflection/ObjectProperties.h"
@@ -138,6 +139,35 @@ namespace
 		std::string Error;
 		const bool bIsWritten = FFileHelper::SaveStringToFile(Text, File, Error);
 		REQUIRE_MESSAGE(bIsWritten, Error);
+	}
+
+	/**
+	 * Writes the descriptor of a plugin that names classes, in the order given, into a directory of descriptors, and a
+	 * file of text where its library belongs, in the directory above, which the system cannot load.
+	 */
+	void WritePluginWithClasses(const std::filesystem::path& Directory,
+		std::string_view PluginName,
+		const std::vector<std::string_view>& ClassNames)
+	{
+		std::string Classes;
+		for (const std::string_view ClassName : ClassNames)
+		{
+			Classes += std::format("{}\"{}\"", Classes.empty() ? "" : ", ", ClassName);
+		}
+		WriteText(Directory / FFileHelper::PathFromUtf8(std::format("{}.wwplugin", PluginName)),
+			std::format(R"({{"Format": "WhiteWolfPlugin", "Version": 1, "Name": "{}", "PluginVersion": "1.0.0", )"
+						R"("Dependencies": [], "Classes": [{}]}})",
+				PluginName,
+				Classes));
+		WriteText(Directory.parent_path() / FFileHelper::PathFromUtf8(FPluginManager::GetLibraryFileName(PluginName)),
+			"This is no library.\n");
+	}
+
+	/** Writes such a plugin that names one class. */
+	void WritePluginWithClass(
+		const std::filesystem::path& Directory, std::string_view PluginName, std::string_view ClassName)
+	{
+		WritePluginWithClasses(Directory, PluginName, {ClassName});
 	}
 
 	std::string ReadText(const std::filesystem::path& File)
@@ -913,6 +943,94 @@ TEST_SUITE("FGameModule")
 		CHECK(Error ==
 			std::format("the game module in '{}' has a class WTestGameMover, and there is a class of that name already",
 				FFileHelper::PathToUtf8(Place.Built)));
+	}
+
+	TEST_CASE(
+		"A plugin with a class of the name of one of the loaded scripts' is refused, and not once they are unloaded")
+	{
+		const FModulePlace Place;
+		const FScopedTempDirectory PluginRoot;
+		const std::filesystem::path PluginDirectory = PluginRoot.GetPath() / "Plugins";
+		WritePluginWithClass(PluginDirectory, "Taken", "WTestGameMover");
+		const FScopedTestPlugins Plugins;
+		std::string Error;
+		{
+			const FScopedGameModule First(Place.Built, Place.Load);
+			FPluginManager::SetDirectory(PluginDirectory);
+
+			CHECK_FALSE(FPluginManager::Activate({"Taken"}, Error));
+
+			CHECK(Error ==
+				std::format(
+					"the plugin Taken cannot be activated: it has a class WTestGameMover, and there is a class of "
+					"that name in {} already",
+					FFileHelper::PathToUtf8(First.Get().GetLoadedFile().filename())));
+			CHECK(FPluginManager::GetActive().empty());
+			CHECK_FALSE(FPluginManager::IsLoaded("Taken"));
+			CHECK(WClass::FindByName("WTestGameMover") != nullptr);
+		}
+
+		// Nothing is in the way but its library, which is none.
+		CHECK_FALSE(FPluginManager::Activate({"Taken"}, Error));
+		CHECK(Error.starts_with("the plugin Taken cannot be activated: cannot load the library '"));
+	}
+
+	TEST_CASE("CheckBuild and Load refuse a module with a class whose name the descriptor of a plugin has")
+	{
+		const FModulePlace Place;
+		const FScopedTempDirectory PluginRoot;
+		const std::filesystem::path PluginDirectory = PluginRoot.GetPath() / "Plugins";
+		// Taken is between two other plugins, whose classes are in no script's way, and names the class that is taken
+		// between two others, and the module has classes before and after that class: a check that asked the first or
+		// the last of any of the three alone would let the module through.
+		const std::vector<std::string_view> TakenClasses = {"WTestTakenBefore", "WTestGameMover", "WTestTakenAfter"};
+		WritePluginWithClass(PluginDirectory, "Another", "WTestAnother");
+		WritePluginWithClasses(PluginDirectory, "Taken", TakenClasses);
+		WritePluginWithClass(PluginDirectory, "Yonder", "WTestYonder");
+		const FScopedTestPlugins Plugins(PluginDirectory);
+		const std::vector<FPluginDescriptor> Available = FPluginManager::GetAvailable();
+		REQUIRE(Available.size() == 3);
+		REQUIRE(Available[1].Name == "Taken");
+		REQUIRE(std::ranges::equal(Available[1].Classes, TakenClasses));
+		const std::vector<std::string> ModuleClasses = FTestGameModules::ReadStamp(Place.Built).Classes;
+		REQUIRE(ModuleClasses.size() > 2);
+		REQUIRE(ModuleClasses.front() != "WTestGameMover");
+		REQUIRE(ModuleClasses.back() != "WTestGameMover");
+		REQUIRE_FALSE(FPluginManager::IsLoaded("Taken"));
+		const std::string Expected = std::format("the game module in '{}' has a class WTestGameMover, and so has the "
+												 "plugin Taken, whether or not it is active",
+			FFileHelper::PathToUtf8(Place.Built));
+
+		CHECK(FindCheckError(Place.Built) == Expected);
+		CHECK(FindLoadError(Place) == Expected);
+
+		// A class that the module does not have, and one of another name, as names in other capitals are.
+		WritePluginWithClass(PluginDirectory, "Taken", "WTestGameNew");
+		FPluginManager::SetDirectory(PluginDirectory);
+		REQUIRE(FPluginManager::GetAvailable().size() == 3);
+		CHECK(FindCheckError(Place.Built).empty());
+		WritePluginWithClass(PluginDirectory, "Taken", "WTESTGAMEMOVER");
+		FPluginManager::SetDirectory(PluginDirectory);
+		REQUIRE(FPluginManager::GetAvailable().size() == 3);
+		CHECK(FindCheckError(Place.Built).empty());
+	}
+
+	TEST_CASE("CheckBuild refuses a class of the module that is to be replaced where a plugin's descriptor names it")
+	{
+		const FModulePlace Place;
+		const FScopedTempDirectory PluginRoot;
+		const std::filesystem::path PluginDirectory = PluginRoot.GetPath() / "Plugins";
+		WritePluginWithClass(PluginDirectory, "Taken", "WTestGameMover");
+		const FScopedTestPlugins Plugins;
+		const FScopedGameModule First(Place.Built, Place.Load);
+		const std::filesystem::path Second = FTestGameModules::GetBuiltDirectory("Second");
+		REQUIRE(FindCheckError(Second, &First.Get()).empty());
+		FPluginManager::SetDirectory(PluginDirectory);
+
+		CHECK(FindCheckError(Second, &First.Get()) ==
+			std::format("the game module in '{}' has a class WTestGameMover, and so has the plugin Taken, whether or "
+						"not it is active",
+				FFileHelper::PathToUtf8(Second)));
 	}
 
 	TEST_CASE("CheckBuild takes the classes of the module that is to be replaced as gone")

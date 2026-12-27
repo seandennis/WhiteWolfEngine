@@ -720,7 +720,8 @@ void FEditor::TakeUpProjectScripts()
 		return;
 	}
 	// A warning and no error, as nothing need have gone wrong: the engine may have been built with other headers or
-	// another compiler since, or the project may have been moved.
+	// another compiler since, the project may have been moved, or a plugin that came to the build may have a class of
+	// the name of one of the scripts'.
 	WW_LOG(
 		LogScripts, Warning, "The scripts that were built last are not loaded, and have to be built again: {}.", Error);
 	ScriptLoadError = std::move(Error);

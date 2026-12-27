@@ -227,6 +227,33 @@ TEST_SUITE("FEditor plugins")
 		CHECK(CountLoggedProblems(Capture) == 1);
 	}
 
+	TEST_CASE("Opening a project whose plugin has a class whose name is taken opens it with an error, and no plugin of "
+			  "it is active")
+	{
+		const FScopedEditorTest EditorTest;
+		const FScopedTempDirectory PluginRoot;
+		const std::filesystem::path PluginDirectory = PluginRoot.GetPath() / "Plugins";
+		WriteUnloadablePlugin(PluginDirectory, "Taken", "[]", R"(["WComponent"])");
+		const FScopedTestPlugins Plugins(PluginDirectory);
+		const FScopedTempDirectory Directory;
+		FEditor Editor;
+		FProject Project = MakeProject(Directory.GetPath(), "Game", {"Taken"});
+		const FScopedLogCapture Capture;
+
+		Editor.SetProject(std::move(Project));
+
+		REQUIRE(Editor.GetProject() != nullptr);
+		CHECK(Editor.GetProject()->GetPlugins() == std::vector<std::string>{"Taken"});
+		CHECK(FPluginManager::GetActive().empty());
+		CHECK_FALSE(FPluginManager::IsLoaded("Taken"));
+		CHECK(FindEditorMessages(Capture, ELogVerbosity::Error) ==
+			std::vector<std::string>{std::format(
+				"No plugin of the project \"Game\" is active: the plugin Taken cannot be activated: it has a class "
+				"WComponent, and there is a class of that name in {} already",
+				FPluginManager::GetLibraryFileName("WhiteWolfEngine"))});
+		CHECK(CountLoggedProblems(Capture) == 1);
+	}
+
 	TEST_CASE("A project whose plugins cannot all be activated leaves none active, not even the last project's")
 	{
 		const FScopedEditorTest EditorTest;

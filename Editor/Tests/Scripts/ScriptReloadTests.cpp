@@ -36,6 +36,7 @@
 #include "TestSupport/FatalErrorException.h"
 #include "TestSupport/ScopedLogCapture.h"
 #include "TestSupport/ScopedTempDirectory.h"
+#include "TestSupport/ScopedTestPlugins.h"
 #include "Ui/ScopedUiFrame.h"
 #include "Ui/TestEditorUi.h"
 #include "Viewport/TestViewportCamera.h"
@@ -909,8 +910,31 @@ TEST_SUITE("FEditor scripts")
 		CHECK(FindProblems(Test.Editor, "LogScripts").empty());
 	}
 
+	TEST_CASE("Scripts that take the name of a class of a plugin are refused, and those that are loaded stay")
+	{
+		const FScopedTempDirectory PluginRoot;
+		const std::filesystem::path PluginDirectory = PluginRoot.GetPath() / "Plugins";
+		WriteUnloadablePlugin(PluginDirectory, "Taken", "[]", R"(["WTestGameNew"])");
+		const FScopedTestPlugins Plugins(PluginDirectory);
+		FScriptReloadTest Test;
+		Test.Load("First");
+		const std::filesystem::path Second = Test.Build.StageModule("Second");
+
+		CHECK(Test.FindRefusal(Second) ==
+			"the game module in '" + ToText(Second) +
+				"' has a class WTestGameNew, and so has the plugin Taken, whether or not it is active");
+
+		CHECK(FGameModule::IsLoaded());
+		CHECK(WClass::FindByName("WTestGameOnlyFirst") != nullptr);
+		CHECK(WClass::FindByName("WTestGameNew") == nullptr);
+	}
+
 	TEST_CASE("What was built last and does not fit is not loaded with the project, with a warning")
 	{
+		// No plugins, until a case has one come to the build.
+		const FScopedTempDirectory PluginRoot;
+		const std::filesystem::path PluginDirectory = PluginRoot.GetPath() / "Plugins";
+		const FScopedTestPlugins Plugins(PluginDirectory);
 		FScriptReloadTest Test;
 		LeaveLastBuild(Test.Build, "First");
 		const std::filesystem::path Built = GetLastBuildDirectory(Test.Build);
@@ -929,6 +953,13 @@ TEST_SUITE("FEditor scripts")
 			Expected = "the game module in '" + ToText(Built) + "' was built from the scripts in '" +
 				*FFileHelper::ConvertPathToUtf8(Test.Build.GetProjectDirectory() / "Before") +
 				"', and those of the project are in '" + ToText(Test.Build.GetProjectDirectory() / "Source") + "'";
+		}
+		SUBCASE("A class of the name of one of a plugin that has come to the build")
+		{
+			WriteUnloadablePlugin(PluginDirectory, "Taken", "[]", R"(["WTestGameOnlyFirst"])");
+			FPluginManager::SetDirectory(PluginDirectory);
+			Expected = "the game module in '" + ToText(Built) +
+				"' has a class WTestGameOnlyFirst, and so has the plugin Taken, whether or not it is active";
 		}
 		Test.Editor.ClearLog();
 		Test.Editor.Update();

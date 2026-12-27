@@ -9,6 +9,7 @@
 #include "Object/Object.h"
 #include "Object/ObjectSystem.h"
 #include "Platform/NativeLibrary.h"
+#include "Plugins/PluginDescriptor.h"
 #include "Plugins/PluginManager.h"
 #include "Scripting/GameModuleStamp.h"
 
@@ -140,30 +141,47 @@ namespace
 
 	/**
 	 * Checks that no registered class has the name of a class of a module, but for the classes of Replaced, which is
-	 * null for none. The registry is asked and not WClass, which hides the classes of plugins that are not active.
+	 * null for none, and that no descriptor of an available plugin names one. The registry is asked and not WClass,
+	 * which hides the classes of plugins that are not active. The descriptors of every available plugin are asked: a
+	 * plugin that names a class of the module could not be activated while the module is loaded, where its library is
+	 * not loaded yet. They are asked for the names of the classes of Replaced too, which go and come back with the
+	 * module.
 	 */
 	bool CheckClassNames(const FGameModuleStamp& Stamp,
 		const std::filesystem::path& Directory,
 		const FGameModule* Replaced,
 		std::string& OutError)
 	{
+		const std::vector<FPluginDescriptor> Plugins = FPluginManager::GetAvailable();
 		for (const std::string& ClassName : Stamp.Classes)
 		{
 			WClass* const Class = FObjectSystem::Get().FindClass(ClassName);
 			const bool bIsReplaced =
 				Replaced != nullptr && std::ranges::find(Replaced->GetClasses(), Class) != Replaced->GetClasses().end();
-			if (Class == nullptr || bIsReplaced)
+			if (Class != nullptr && !bIsReplaced)
 			{
-				continue;
+				const std::filesystem::path OtherModule = Class->GetModuleFile();
+				OutError =
+					std::format("the game module in '{}' has a class {}, and there is a class of that name{} already",
+						FFileHelper::PathToUtf8(Directory),
+						ClassName,
+						OtherModule.empty() ? std::string()
+											: std::format(" in {}", FFileHelper::PathToUtf8(OtherModule.filename())));
+				return false;
 			}
-			const std::filesystem::path OtherModule = Class->GetModuleFile();
-			OutError =
-				std::format("the game module in '{}' has a class {}, and there is a class of that name{} already",
+
+			const auto Plugin = std::ranges::find_if(Plugins,
+				[&ClassName](const FPluginDescriptor& Descriptor)
+				{ return std::ranges::find(Descriptor.Classes, ClassName) != Descriptor.Classes.end(); });
+			if (Plugin != Plugins.end())
+			{
+				OutError = std::format(
+					"the game module in '{}' has a class {}, and so has the plugin {}, whether or not it is active",
 					FFileHelper::PathToUtf8(Directory),
 					ClassName,
-					OtherModule.empty() ? std::string()
-										: std::format(" in {}", FFileHelper::PathToUtf8(OtherModule.filename())));
-			return false;
+					Plugin->Name);
+				return false;
+			}
 		}
 		return true;
 	}
