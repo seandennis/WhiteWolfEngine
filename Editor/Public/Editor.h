@@ -18,6 +18,7 @@
 #include "Rendering/CameraView.h"
 #include "Rendering/SceneViewMode.h"
 #include "Scripts/ScriptBuild.h"
+#include "Scripts/ScriptsState.h"
 #include "Settings/EditorSettings.h"
 #include "Viewport/GizmoSettings.h"
 #include "Viewport/ViewportCamera.h"
@@ -35,6 +36,7 @@ class FInputState;
 class FJsonValue;
 class FPlaySession;
 class WScene;
+struct FScriptSourceList;
 
 /** Log category of the editor. */
 extern EDITOR_API FLogCategory LogEditor;
@@ -80,8 +82,9 @@ extern EDITOR_API FLogCategory LogScripts;
  * editor in its window is.
  *
  * The editor builds the scripts of its project in the background (StartScriptBuild): Update, which is called between
- * two frames of the user interface and between two messages of an agent, looks how far the build has got, and loads the
- * game module that it made in the place of the one that is loaded (LoadGameModule), while the scene stays what it is.
+ * two frames of the user interface and between two messages of an agent, looks how far the build has got
+ * (AdvanceScriptBuild), and loads the game module that it made in the place of the one that is loaded (LoadGameModule),
+ * while the scene stays what it is. A command that waits for a build looks too, and loads nothing.
  *
  * Create and destroy an editor on the main thread.
  */
@@ -475,8 +478,8 @@ public:
 
 	/**
 	 * Begins to build the scripts of the project that is open into its game module (FScriptBuild), in the background:
-	 * Update advances the build, and once it has succeeded loads the module that it made, or leaves it for a later
-	 * call (AreScriptsWaiting). GetScriptBuild gives the build, which says how far it has got.
+	 * Update and AdvanceScriptBuild advance the build, and once it has succeeded, Update loads the module that it made,
+	 * or leaves it for a later call (AreScriptsWaiting). GetScriptBuild gives the build, which says how far it has got.
 	 *
 	 * @param OutError Set to a sentence that says why if no build was begun: no project is open, a build runs already,
 	 *		  or FScriptBuild::Start refuses. The build before is then still the one that GetScriptBuild gives.
@@ -494,7 +497,7 @@ public:
 	 * another time. For tests, which build with a program that stands in for CMake.
 	 *
 	 * @param File The file, as FScriptBuildDescription reads it.
-	 * @param LongestSeconds How long a build may take before Update ends it (FScriptBuild::Start).
+	 * @param LongestSeconds How long a build may take before it is ended (FScriptBuild::Start).
 	 */
 	EDITOR_API void SetScriptBuildDescription(
 		std::filesystem::path File, double LongestSeconds = FScriptBuild::TimeLimitSeconds);
@@ -509,8 +512,36 @@ public:
 	}
 
 	/**
+	 * Looks how far the build of the scripts that runs has got, without waiting for it (FScriptBuild::Update), and
+	 * loads and unloads nothing, so that code which holds objects of the scene may call it, and the user interface
+	 * while it is drawn. Script.Build and Script.GetStatus call it again and again while they wait, and Update calls it
+	 * first. Does nothing while no build runs.
+	 *
+	 * The call that finds that the build has ended writes each of its errors and warnings to the log, as an Error or a
+	 * Warning of LogScripts, and finds the state of the scripts again (GetScriptsState). Where the build succeeded, its
+	 * module waits for Update from then on (AreScriptsWaiting), and the list of the files that it was built from, as
+	 * they were when the build began, is written beside it (D-140), with a warning where it cannot be.
+	 */
+	EDITOR_API void AdvanceScriptBuild();
+
+	/**
+	 * Returns whether the project has scripts to build and whether those that are loaded are out of date, as was found
+	 * last: when a project was opened, a build ended or scripts were loaded or unloaded, and by RefreshScriptsState.
+	 */
+	const FScriptsState& GetScriptsState() const
+	{
+		return ScriptsState;
+	}
+
+	/**
+	 * Finds the state of the scripts again, which walks the project's Source directory: for whoever writes or removes a
+	 * file of the scripts, or has to know what another program has done to them. Never call it in every frame.
+	 */
+	EDITOR_API void RefreshScriptsState();
+
+	/**
 	 * Does what has to be done where no code further up the stack holds an object of the scene: advances a build of the
-	 * scripts, without waiting for it, and once a build has succeeded loads the module that it made (LoadGameModule),
+	 * scripts (AdvanceScriptBuild), and once a build has succeeded loads the module that it made (LoadGameModule),
 	 * or leaves it for a later call (AreScriptsWaiting). After another project was opened (SetProject), it unloads the
 	 * scripts of the one before and loads those that were built last from the new one's, as soon as no game exists, no
 	 * step is open and no build runs. A build that does not fit, as one of before the engine was built again, is not
@@ -761,6 +792,9 @@ private:
 	/** Unloads the scripts of the project before, and has those that were built last wait, if they fit. */
 	void TakeUpProjectScripts();
 
+	/** Reads the list of the files that the module in a directory was built from, with a warning where it cannot be. */
+	void ReadLoadedSources(const std::filesystem::path& BuiltDirectory);
+
 	/** Returns the directory with what was built last from the scripts of the open project; nothing if nothing was. */
 	std::optional<std::filesystem::path> FindLastScriptBuild() const;
 
@@ -870,8 +904,17 @@ private:
 	/** The build of the project's scripts that runs or has ended last; null if there was none. */
 	std::unique_ptr<FScriptBuild> ScriptBuild;
 
+	/** The files that ScriptBuild was begun with; null if there was no build. */
+	std::unique_ptr<FScriptSourceList> BuildSources;
+
 	/** The scripts that are loaded; null while none are. */
 	std::unique_ptr<FGameModule> GameModule;
+
+	/** The files that the scripts that are loaded were built from; null where no scripts are, or nothing says it. */
+	std::unique_ptr<FScriptSourceList> LoadedSources;
+
+	/** See GetScriptsState. */
+	FScriptsState ScriptsState;
 
 	/** The directory with the module that the next Update which can loads; see AreScriptsWaiting. */
 	std::optional<std::filesystem::path> WaitingModuleDirectory;

@@ -97,3 +97,12 @@ private:
 	std::filesystem::path DescriptionFile;
 	FJsonValue Description;
 };
+
+/** Puts a text in the place of the library of a module, with a stamp that is true of it. */
+void SpoilLibrary(const std::filesystem::path& BuiltDirectory);
+
+/** Returns the directory in which a build of a project leaves its module. */
+std::filesystem::path GetLastBuildDirectory(const FScriptBuildTest& Build);
+
+/** Leaves a module of the engine's tests as what was built last from the scripts of a project. */
+void LeaveLastBuild(const FScriptBuildTest& Build, std::string_view Name);

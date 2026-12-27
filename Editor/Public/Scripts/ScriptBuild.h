@@ -16,9 +16,9 @@ class FProject;
  * One build of a project's scripts into its game module, which runs in the background (D-139): CMake configures it,
  * where that is needed, and then builds it (FScriptBuildCommands), each a program of its own.
  *
- * Nothing waits for them: Update asks whether the program that runs has ended, and starts the next. A build that is
- * destroyed while it runs ends its program, with everything that that has started. What it built is loaded by the
- * editor (FEditor::LoadGameModule).
+ * Nothing in here waits for them: Update asks whether the program that runs has ended, and starts the next. A build
+ * that is destroyed while it runs ends its program, with everything that that has started. What it built is loaded by
+ * the editor (FEditor::LoadGameModule).
  *
  * A build has CMake configure only where it has to: where there is no cache of CMake's, where the last configure did
  * not succeed, and where GameModule.json or what the configure is given has changed since, as after the engine was
@@ -39,7 +39,7 @@ public:
 	 * make a file or a directory or to start the program.
 	 *
 	 * @param DescriptionFile The file that says what to build with (FScriptBuildDescription).
-	 * @param LongestSeconds How long the build may take before Update ends it.
+	 * @param LongestSeconds How long the build may take before it is ended, which Update looks at.
 	 * @param OutError Set to the reason if there is nothing to build, as the project's Source directory has no .h and
 	 *		  no .cpp file, if DescriptionFile cannot be read, or if the CMake, the engine's sources, the compiler or
 	 *		  the Visual Studio that it names are not there; and where the system refuses, to its reason.

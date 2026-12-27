@@ -496,7 +496,7 @@ TEST_SUITE("Script commands")
 		const FCommandResult Header = Test.Write("Source/Folder/.h", "");
 		REQUIRE_MESSAGE(Header.HasSucceeded(), Header.GetError());
 		CHECK(WriteTestJson(Test.Execute("Script.List").GetValue()) ==
-			R"({"Files":["Source/.cpp","Source/Folder/.h"],"Classes":[]})");
+			R"({"Files":["Source/.cpp","Source/Folder/.h"],"Classes":[],"Stale":true})");
 
 		const FCommandResult Read = Test.Read("Source/.cpp");
 		REQUIRE_MESSAGE(Read.HasSucceeded(), Read.GetError());
@@ -538,7 +538,7 @@ TEST_SUITE("Script commands")
 			REQUIRE_MESSAGE(Written.HasSucceeded(), Written.GetError());
 			CHECK(Test.GetText("Source/Mover.cpp") == "Old.");
 			CHECK(WriteTestJson(Test.Execute("Script.List").GetValue()) ==
-				R"({"Files":["Source/Mover.cpp","Source/mover.cpp"],"Classes":[]})");
+				R"({"Files":["Source/Mover.cpp","Source/mover.cpp"],"Classes":[],"Stale":true})");
 		}
 	}
 
@@ -577,7 +577,8 @@ TEST_SUITE("Script commands")
 		REQUIRE_MESSAGE(Inside.HasSucceeded(), Inside.GetError());
 		CHECK(WriteTestJson(Inside.GetValue()) == R"({"Text":"In Source."})");
 		// The list goes into no link, so that each file is in it once.
-		CHECK(WriteTestJson(Test.Execute("Script.List").GetValue()) == R"({"Files":["Source/Real/A.h"],"Classes":[]})");
+		CHECK(WriteTestJson(Test.Execute("Script.List").GetValue()) ==
+			R"({"Files":["Source/Real/A.h"],"Classes":[],"Stale":true})");
 	}
 
 	TEST_CASE("Script.Read returns the text of a file as it is")
@@ -654,7 +655,7 @@ TEST_SUITE("Script commands")
 		"Script.List names the files of the scripts in the order of their paths, and no class where none is loaded")
 	{
 		FScriptCommandTest Test;
-		CHECK(WriteTestJson(Test.Execute("Script.List").GetValue()) == R"({"Files":[],"Classes":[]})");
+		CHECK(WriteTestJson(Test.Execute("Script.List").GetValue()) == R"({"Files":[],"Classes":[],"Stale":false})");
 
 		// A name in capitals is a script to a build, though the commands that take a path refuse it.
 		Test.PutFile("Source/Mover.h", "");
@@ -668,13 +669,13 @@ TEST_SUITE("Script commands")
 		Test.PutFile("Other/Else.h", "");
 		CHECK(WriteTestJson(Test.Execute("Script.List").GetValue()) ==
 			R"({"Files":["Source/Door.CPP","Source/Doors/Old.h","Source/Mover.cpp","Source/Mover.h","Source/Zebra.h",)"
-			R"("Source/apple.h"],"Classes":[]})");
+			R"("Source/apple.h"],"Classes":[],"Stale":true})");
 	}
 
 	TEST_CASE("Script.List names the classes of the scripts that are loaded, which stay when a file is deleted")
 	{
 		FLoadedScriptTest Test;
-		CHECK(Test.List() == R"({"Files":["Source/Door.h"],"Classes":[]})");
+		CHECK(Test.List() == R"({"Files":["Source/Door.h"],"Classes":[],"Stale":true})");
 
 		Test.Load("Second");
 		std::string Classes;
@@ -686,10 +687,10 @@ TEST_SUITE("Script commands")
 				Class->GetSuperClass()->GetName());
 		}
 		CHECK(Classes.find(R"({"Name":"WTestGameMover","Base":"WScript"})") != std::string::npos);
-		CHECK(Test.List() == R"({"Files":["Source/Door.h"],"Classes":[)" + Classes + "]}");
+		CHECK(Test.List() == R"({"Files":["Source/Door.h"],"Classes":[)" + Classes + R"(],"Stale":true})");
 
 		REQUIRE(Test.Editor.ExecuteCommand("Script.Delete", MakeArguments({{"File", "Source/Door.h"}})).HasSucceeded());
-		CHECK(Test.List() == R"({"Files":[],"Classes":[)" + Classes + "]}");
+		CHECK(Test.List() == R"({"Files":[],"Classes":[)" + Classes + R"(],"Stale":true})");
 		CHECK(WClass::FindByName("WTestGameMover") != nullptr);
 	}
 

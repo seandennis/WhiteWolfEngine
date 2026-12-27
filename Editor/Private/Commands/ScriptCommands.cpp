@@ -12,11 +12,18 @@
 #include "Plugins/PluginManager.h"
 #include "Project/Project.h"
 #include "Scripting/GameModule.h"
+#include "Scripting/GameModuleStamp.h"
+#include "Scripts/BuildDiagnostic.h"
+#include "Scripts/BuildDiagnosticSeverity.h"
 #include "Scripts/EngineHeaders.h"
+#include "Scripts/ScriptBuild.h"
 #include "Scripts/ScriptBuildDescription.h"
+#include "Scripts/ScriptBuildState.h"
 #include "Scripts/ScriptFiles.h"
+#include "Scripts/ScriptsState.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -25,6 +32,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -39,6 +47,13 @@ namespace
 
 	/** The longest text that Script.Write writes and Script.Read reads, in bytes: 4 MiB. */
 	constexpr std::size_t MaxTextSize = 4 * 1024 * 1024;
+
+	/** How long Script.Build waits for the build where it is not told, and the longest that a command waits. */
+	constexpr double DefaultBuildWaitSeconds = 60.0;
+	constexpr double MaxWaitSeconds = 600.0;
+
+	/** How long a command that waits for a build sleeps between two looks at it. */
+	constexpr std::chrono::milliseconds LookInterval(10);
 
 	/** What stands in the texts of a new script for its name. */
 	constexpr std::string_view NameMark = "$Name$";
@@ -248,6 +263,7 @@ void W$Name$::EndPlay(EEndPlayReason Reason)
 			}
 			return Refuse(Error);
 		}
+		Editor.RefreshScriptsState();
 		FJsonValue Files = FJsonValue::MakeObject();
 		Files.SetMember(Header->File, Header->Text);
 		Files.SetMember(Source->File, Source->Text);
@@ -294,6 +310,7 @@ void W$Name$::EndPlay(EEndPlayReason Reason)
 		{
 			return Refuse(Error);
 		}
+		Editor.RefreshScriptsState();
 		FJsonValue Value = FJsonValue::MakeObject();
 		Value.SetMember("File", File);
 		Value.SetMember("Bytes", static_cast<int64>(Text.size()));
@@ -372,6 +389,7 @@ void W$Name$::EndPlay(EEndPlayReason Reason)
 		{
 			return Refuse(std::format("the project has no file \"{}\"", File));
 		}
+		Editor.RefreshScriptsState();
 		return FCommandResult::Success();
 	}
 
@@ -412,6 +430,253 @@ void W$Name$::EndPlay(EEndPlayReason Reason)
 		FJsonValue Value = FJsonValue::MakeObject();
 		Value.SetMember("Files", std::move(FileList));
 		Value.SetMember("Classes", std::move(ClassList));
+		Editor.RefreshScriptsState();
+		Value.SetMember("Stale", Editor.GetScriptsState().bIsStale);
+		return FCommandResult::Success(std::move(Value));
+	}
+
+	/** Reads how long a command is to wait for a build, or gives a reason why it cannot wait for so long. */
+	std::optional<double> ReadWait(
+		const FEditor& Editor, const FCommandArguments& Arguments, double DefaultSeconds, std::string& OutError)
+	{
+		const double Seconds = Arguments.Has("WaitSeconds") ? Arguments.GetNumber("WaitSeconds") : DefaultSeconds;
+		if (!(Seconds >= 0.0 && Seconds <= MaxWaitSeconds))
+		{
+			OutError =
+				std::format("WaitSeconds is {}, and a command waits from 0 to {} seconds", Seconds, MaxWaitSeconds);
+			return std::nullopt;
+		}
+		WW_CHECKF(Seconds == 0.0 || !Editor.IsInUiFrame(),
+			"A command was told to wait {} seconds for the scripts while the user interface was drawn",
+			Seconds);
+		return Seconds;
+	}
+
+	/**
+	 * Looks at the build that runs until it has ended or a time is over, once at least. What it made is not loaded, as
+	 * whoever gave the command may hold objects of the scene.
+	 */
+	void WaitForBuild(FEditor& Editor, double Seconds)
+	{
+		const std::chrono::steady_clock::time_point Begin = std::chrono::steady_clock::now();
+		const std::chrono::duration<double> Longest(Seconds);
+		Editor.AdvanceScriptBuild();
+		while (Editor.GetScriptBuild() != nullptr && Editor.GetScriptBuild()->IsRunning() &&
+			std::chrono::steady_clock::now() - Begin < Longest)
+		{
+			std::this_thread::sleep_for(LookInterval);
+			Editor.AdvanceScriptBuild();
+		}
+	}
+
+	/** Describes a message of a build. What the message does not name, as a file, the value does not have. */
+	FJsonValue DescribeDiagnostic(const FBuildDiagnostic& Diagnostic)
+	{
+		FJsonValue Value = FJsonValue::MakeObject();
+		if (!Diagnostic.File.empty())
+		{
+			Value.SetMember("File", Diagnostic.File);
+		}
+		if (Diagnostic.Line > 0)
+		{
+			Value.SetMember("Line", Diagnostic.Line);
+		}
+		if (Diagnostic.Column > 0)
+		{
+			Value.SetMember("Column", Diagnostic.Column);
+		}
+		Value.SetMember("Severity", Diagnostic.Severity == EBuildDiagnosticSeverity::Error ? "Error" : "Warning");
+		if (!Diagnostic.Code.empty())
+		{
+			Value.SetMember("Code", Diagnostic.Code);
+		}
+		Value.SetMember("Message", Diagnostic.Message);
+		return Value;
+	}
+
+	FJsonValue DescribeDiagnostics(const FScriptBuild& Build)
+	{
+		FJsonValue List = FJsonValue::MakeArray();
+		for (const FBuildDiagnostic& Diagnostic : Build.GetDiagnostics())
+		{
+			List.AddElement(DescribeDiagnostic(Diagnostic));
+		}
+		return List;
+	}
+
+	/** Returns the sentence that says why a build that has failed or was ended made nothing. */
+	std::string DescribeFailure(const FScriptBuild& Build)
+	{
+		const std::vector<FBuildDiagnostic>& Diagnostics = Build.GetDiagnostics();
+		if (Build.GetState() == EScriptBuildState::TimedOut)
+		{
+			// The error of the time limit is the last.
+			return std::format("The scripts were not built: {}.", Diagnostics.back().Message);
+		}
+		const auto IsError = [](const FBuildDiagnostic& Diagnostic)
+		{
+			return Diagnostic.Severity == EBuildDiagnosticSeverity::Error;
+		};
+		// A build that failed has an error (FScriptBuild::GetDiagnostics).
+		const int64 ErrorCount = std::ranges::count_if(Diagnostics, IsError);
+		const FBuildDiagnostic& First = *std::ranges::find_if(Diagnostics, IsError);
+		std::string Place = First.File;
+		if (!First.File.empty())
+		{
+			if (First.Line > 0)
+			{
+				Place += First.Column > 0 ? std::format("({},{})", First.Line, First.Column)
+										  : std::format("({})", First.Line);
+			}
+			Place += ": ";
+		}
+		return std::format("The scripts did not compile: {} {}. {}error{}{}: {}",
+			ErrorCount,
+			ErrorCount == 1 ? "error" : "errors",
+			Place,
+			First.Code.empty() ? "" : " ",
+			First.Code,
+			First.Message);
+	}
+
+	/** Returns names as an array, in the order of their bytes. */
+	FJsonValue MakeNameList(std::vector<std::string> Names)
+	{
+		std::ranges::sort(Names);
+		FJsonValue List = FJsonValue::MakeArray();
+		for (std::string& Name : Names)
+		{
+			List.AddElement(std::move(Name));
+		}
+		return List;
+	}
+
+	/** Returns the names of the classes of the scripts that are loaded. */
+	FJsonValue ListLoadedClasses(const FEditor& Editor)
+	{
+		std::vector<std::string> Names;
+		if (const FGameModule* const Module = Editor.GetGameModule())
+		{
+			for (const WClass* const Class : Module->GetClasses())
+			{
+				Names.push_back(Class->GetName());
+			}
+		}
+		return MakeNameList(std::move(Names));
+	}
+
+	/** Says in an answer when the module that waits is loaded, if one does. */
+	void AddReload(FJsonValue& Value, const FEditor& Editor)
+	{
+		if (Editor.AreScriptsWaiting())
+		{
+			Value.SetMember("Reload", Editor.IsPlaying() ? "WaitsForGame" : "Waits");
+		}
+	}
+
+	/** Describes a build that has succeeded and whose module waits to be loaded. */
+	FJsonValue DescribeSuccess(const FEditor& Editor, const FScriptBuild& Build)
+	{
+		// The classes are not registered yet. Where nothing can be read, the load says what is wrong.
+		std::string IgnoredError;
+		std::optional<FGameModuleStamp> Stamp = FGameModuleStamp::LoadFromFile(
+			Build.GetBuiltDirectory() / FFileHelper::PathFromUtf8(FGameModuleStamp::FileName), IgnoredError);
+		FJsonValue Value = FJsonValue::MakeObject();
+		Value.SetMember("State", "Succeeded");
+		Value.SetMember(
+			"Classes", MakeNameList(Stamp.has_value() ? std::move(Stamp->Classes) : std::vector<std::string>()));
+		Value.SetMember("Warnings", DescribeDiagnostics(Build));
+		AddReload(Value, Editor);
+		return Value;
+	}
+
+	FCommandResult BuildScripts(FEditor& Editor, const FCommandArguments& Arguments)
+	{
+		const auto Refuse = [](std::string_view Reason)
+		{
+			return FCommandResult::Failure(std::format("The scripts were not built: {}.", Reason));
+		};
+		std::string Error;
+		const std::optional<double> WaitSeconds = ReadWait(Editor, Arguments, DefaultBuildWaitSeconds, Error);
+		if (!WaitSeconds.has_value())
+		{
+			return Refuse(Error);
+		}
+		const bool bWasRunning = Editor.GetScriptBuild() != nullptr && Editor.GetScriptBuild()->IsRunning();
+		if (!Editor.StartScriptBuild(Error))
+		{
+			return Refuse(bWasRunning ? Error + ". Script.GetStatus says how that build goes" : Error);
+		}
+		WaitForBuild(Editor, *WaitSeconds);
+
+		const FScriptBuild& Build = *Editor.GetScriptBuild();
+		if (Build.IsRunning())
+		{
+			FJsonValue Value = FJsonValue::MakeObject();
+			Value.SetMember("State", "Building");
+			AddReload(Value, Editor);
+			return FCommandResult::Success(std::move(Value));
+		}
+		if (Build.GetState() == EScriptBuildState::Succeeded)
+		{
+			return FCommandResult::Success(DescribeSuccess(Editor, Build));
+		}
+		FJsonValue Details = FJsonValue::MakeObject();
+		Details.SetMember("Diagnostics", DescribeDiagnostics(Build));
+		Details.SetMember("Log", Build.GetLog());
+		return FCommandResult::Failure(DescribeFailure(Build), std::move(Details));
+	}
+
+	FCommandResult GetScriptStatus(FEditor& Editor, const FCommandArguments& Arguments)
+	{
+		if (Editor.GetProject() == nullptr)
+		{
+			return FCommandResult::Failure(std::string(NoProjectSentence));
+		}
+		std::string Error;
+		const std::optional<double> WaitSeconds = ReadWait(Editor, Arguments, 0.0, Error);
+		if (!WaitSeconds.has_value())
+		{
+			return FCommandResult::Failure(std::format("The state of the scripts was not read: {}.", Error));
+		}
+		WaitForBuild(Editor, *WaitSeconds);
+
+		const FScriptBuild* const Build = Editor.GetScriptBuild();
+		FJsonValue Value = FJsonValue::MakeObject();
+		if (Build != nullptr && Build->IsRunning())
+		{
+			Value.SetMember("State", "Building");
+			AddReload(Value, Editor);
+		}
+		else if (Build != nullptr && Build->GetState() != EScriptBuildState::Succeeded)
+		{
+			Value.SetMember("State", "Failed");
+			Value.SetMember("Error", DescribeFailure(*Build));
+			Value.SetMember("Diagnostics", DescribeDiagnostics(*Build));
+			Value.SetMember("Log", Build->GetLog());
+			AddReload(Value, Editor);
+		}
+		else if (Build != nullptr && Editor.AreScriptsWaiting())
+		{
+			Value = DescribeSuccess(Editor, *Build);
+		}
+		else if (!Editor.GetScriptLoadError().empty())
+		{
+			Value.SetMember("State", "LoadFailed");
+			Value.SetMember("Error", std::format("The scripts were not loaded: {}.", Editor.GetScriptLoadError()));
+			Value.SetMember("Classes", ListLoadedClasses(Editor));
+		}
+		else if (Editor.GetGameModule() != nullptr)
+		{
+			Value.SetMember("State", "Loaded");
+			Value.SetMember("Classes", ListLoadedClasses(Editor));
+		}
+		else
+		{
+			Value.SetMember("State", "NotBuilt");
+		}
+		Editor.RefreshScriptsState();
+		Value.SetMember("Stale", Editor.GetScriptsState().bIsStale);
 		return FCommandResult::Success(std::move(Value));
 	}
 
@@ -548,13 +813,64 @@ void FScriptCommands::Register(FCommandRegistry& Registry)
 		DeleteScript);
 
 	Registry.Register(
+		{"Script.Build",
+			"Builds the C++ scripts of the open project with the compiler that built the engine, and waits for the "
+			"build up to WaitSeconds. \"State\" is \"Succeeded\" once it has ended well: \"Classes\" are then the "
+			"names of the classes that were built, in the order of their bytes, and \"Warnings\" what the compiler "
+			"warned of. They are not loaded yet: \"Reload\" is \"Waits\" where the editor tries to load them, and the "
+			"scene with them, before the next command of an agent's session is carried out, and \"WaitsForGame\" where "
+			"that waits until the game stops. Script.GetStatus says whether they were loaded, for as long as no build "
+			"is begun after this one. \"State\" is \"Building\" where the build has not ended in time: it goes on, and "
+			"Script.GetStatus waits for it with a WaitSeconds of its own; \"Reload\" is then there only where the "
+			"scripts of a build before still wait. A build that fails is a failure of this command, whose sentence "
+			"names the first error, or says that the build was ended because it took longer than it may, and whose "
+			"details have every error and warning (\"Diagnostics\"), each with its \"Severity\", its \"Message\" and, "
+			"where it names them, its \"File\", a path from the project's directory if it is in there, its \"Line\", "
+			"its \"Column\" and its \"Code\", and what the build wrote (\"Log\"); the scripts that were loaded before "
+			"stay. Each is also in the editor's log, in the category LogScripts. Building is no step of the history, "
+			"and is allowed while a game plays. Fails, and begins no build, if another one runs, if the project has no "
+			"scripts, or if the CMake, the compiler or the sources that the engine was built with are not there any "
+			"more.",
+			{FCommandParameter::Optional("WaitSeconds",
+				ECommandArgumentType::Number,
+				"How long to wait for the build to end, in seconds, from 0 to 600. 60 if left out. A build of a few "
+				"scripts often takes less than a minute.")},
+			ECommandEffect::LeavesScene},
+		BuildScripts);
+
+	Registry.Register(
+		{"Script.GetStatus",
+			"Returns how the C++ scripts of the open project stand, after waiting up to WaitSeconds for a build that "
+			"runs. \"State\" is the first of these that holds: \"Building\" while a build runs; \"Failed\" where the "
+			"last build failed, with the \"Error\", the \"Diagnostics\" and the \"Log\" that Script.Build failed with; "
+			"\"Succeeded\" where what was built still waits to be loaded, with what Script.Build returns then; "
+			"\"LoadFailed\" where it could not be loaded, or what was built before the project was opened no longer "
+			"fits, as after the engine was built with other headers or with another compiler, or the project was "
+			"moved, with the reason (\"Error\") and the classes that are loaded all the same (\"Classes\"), which are "
+			"often those of the scripts before: build the scripts again, or look into the log; \"Loaded\" where the "
+			"scripts are loaded, with their \"Classes\"; and \"NotBuilt\" where none are and no build was begun. The "
+			"names of the classes are in the order of their bytes; with \"Succeeded\" they are those that wait, and "
+			"otherwise those that are loaded. \"Reload\" is there whenever newer scripts wait to be loaded, "
+			"\"WaitsForGame\" until the game stops and \"Waits\" otherwise. \"Stale\", which is always there, is about "
+			"the scripts that are loaded: true if the files of the scripts are not the ones that they were built from, "
+			"or none are loaded, and false where there is neither a file nor a loaded script.",
+			{FCommandParameter::Optional("WaitSeconds",
+				ECommandArgumentType::Number,
+				"How long to wait for a build that runs to end, in seconds, from 0 to 600. 0, which only looks, if "
+				"left out.")},
+			ECommandEffect::LeavesScene},
+		GetScriptStatus);
+
+	Registry.Register(
 		{"Script.List",
 			"Lists the C++ scripts of the open project. \"Files\" are the paths of the .h and .cpp files in its Source "
 			"directory and the folders below it, in the order of their paths, compared byte for byte, in which "
 			"\"Source/Zebra.h\" comes before \"Source/apple.h\". \"Classes\" are the classes of the scripts that are "
 			"loaded, each with its \"Name\" and the class that it derives from (\"Base\"), a class after its base "
 			"class: those of the build that was loaded last, whatever the files say by now, and none where none was "
-			"loaded.",
+			"loaded. \"Stale\" is true if the files are not the ones that the scripts that are loaded were built from, "
+			"or none are loaded, so that Script.Build is needed; it is false where there is neither a file nor a "
+			"loaded script.",
 			{},
 			ECommandEffect::LeavesScene},
 		ListScripts);
