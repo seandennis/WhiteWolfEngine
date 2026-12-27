@@ -28,6 +28,15 @@ FCommandResult FCommandResult::Failure(std::string InError)
 	return Result;
 }
 
+FCommandResult FCommandResult::Failure(std::string InError, FJsonValue InDetails)
+{
+	WW_CHECKF(InDetails.IsObject(), "The details of a failed command result are a JSON object");
+
+	FCommandResult Result = Failure(std::move(InError));
+	Result.Details = std::move(InDetails);
+	return Result;
+}
+
 FJsonValue FCommandResult::ToJson() const
 {
 	FJsonValue Json = FJsonValue::MakeObject();
@@ -39,6 +48,10 @@ FJsonValue FCommandResult::ToJson() const
 	else
 	{
 		Json.SetMember("Error", Error);
+		if (!Details.IsNull())
+		{
+			Json.SetMember("Details", Details);
+		}
 	}
 	return Json;
 }

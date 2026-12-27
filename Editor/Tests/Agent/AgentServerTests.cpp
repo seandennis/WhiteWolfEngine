@@ -7,6 +7,8 @@
 #include "Core/Version.h"
 #include "Editor.h"
 #include "Json/JsonValue.h"
+#include "Logging/LogMessage.h"
+#include "Logging/LogVerbosity.h"
 #include "Math/Color.h"
 #include "Rendering/Image.h"
 #include "Rendering/ImageFile.h"
@@ -313,6 +315,63 @@ TEST_SUITE("FAgentServer")
 
 		CHECK(*Result.FindMember("isError") == FJsonValue(true));
 		CHECK(Result.FindMember("content")->GetElements().size() == 1);
+	}
+
+	TEST_CASE("The details of a tool that fails follow its text as a second text, in both revisions of the protocol")
+	{
+		FAgentServerTest Test;
+		const FJsonValue Details =
+			ParseTestJson(R"({"Diagnostics":[{"File":"Source/Mover.cpp","Line":14}],"Log":"A"})");
+		Test.Editor.GetCommands().Register({"Test.Fail", "Fails with details.", {}, ECommandEffect::LeavesScene},
+			[Details](FEditor& /*CommandEditor*/, const FCommandArguments& /*Arguments*/)
+			{ return FCommandResult::Failure("The scripts did not compile.", Details); });
+		std::string Message;
+		SUBCASE("The revisions with a handshake")
+		{
+			Message = R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"Test.Fail","arguments":{}}})";
+		}
+		SUBCASE("The revision without one")
+		{
+			Message = std::format(
+				R"({{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"Test.Fail","arguments":{{}},{}}}}})",
+				ModernMeta);
+		}
+
+		const FJsonValue Result = ParseTestJson(Test.SendForResult(Message));
+
+		CHECK(*Result.FindMember("isError") == FJsonValue(true));
+		const FJsonValue::FArray& Content = Result.FindMember("content")->GetElements();
+		REQUIRE(Content.size() == 2);
+		CHECK(WriteTestJson(Content[0]) == R"({"type":"text","text":"The scripts did not compile."})");
+		CHECK(*Content[1].FindMember("type") == FJsonValue("text"));
+		// Written over several lines, as the value of a tool that succeeds is.
+		const std::string& Text = Content[1].FindMember("text")->GetString();
+		CHECK(Text ==
+			"{\n"
+			"  \"Diagnostics\": [\n"
+			"    {\n"
+			"      \"File\": \"Source/Mover.cpp\",\n"
+			"      \"Line\": 14\n"
+			"    }\n"
+			"  ],\n"
+			"  \"Log\": \"A\"\n"
+			"}");
+		CHECK(ParseTestJson(Text) == Details);
+	}
+
+	TEST_CASE("The editor logs the sentence of a failure with details, and not the details")
+	{
+		FAgentServerTest Test;
+		Test.Editor.GetCommands().Register({"Test.Fail", "Fails with details.", {}, ECommandEffect::LeavesScene},
+			[](FEditor& /*CommandEditor*/, const FCommandArguments& /*Arguments*/)
+			{ return FCommandResult::Failure("It failed.", ParseTestJson(R"({"Log":"A long log."})")); });
+
+		Test.CallTool("Test.Fail");
+
+		const std::vector<FLogMessage> Messages = Test.Editor.GetLog().GetMessages();
+		REQUIRE(Messages.size() == 1);
+		CHECK((Messages[0].Verbosity == ELogVerbosity::Warning));
+		CHECK(Messages[0].Text == "Command Test.Fail failed: It failed.");
 	}
 
 	TEST_CASE("A tool's schema is made from the parameters of its command")
