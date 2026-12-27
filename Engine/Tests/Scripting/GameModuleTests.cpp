@@ -2,6 +2,7 @@
 
 #include "Assets/AssetReferenceContext.h"
 #include "Core/FileHelper.h"
+#include "Json/JsonReader.h"
 #include "Json/JsonValue.h"
 #include "Json/JsonWriter.h"
 #include "Logging/Log.h"
@@ -732,6 +733,42 @@ TEST_SUITE("FGameModule")
 		CHECK(Error.starts_with(std::format("cannot copy '{}' into '", FFileHelper::PathToUtf8(LibraryFile))));
 		CHECK(FindCheckError(Place.Built).empty());
 	}
+
+	TEST_CASE("Load refuses a module whose program database cannot be copied, and takes the copy of its library away")
+	{
+		const FModulePlace Place;
+		const std::filesystem::path DatabaseFile = Place.Built / "WhiteWolfGame.pdb";
+		WriteText(DatabaseFile, "a program database");
+		const HANDLE File =
+			CreateFileW(DatabaseFile.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		REQUIRE(File != INVALID_HANDLE_VALUE);
+
+		const std::string Error = FindLoadError(Place);
+		CloseHandle(File);
+
+		CHECK(Error.starts_with(std::format(
+			"cannot copy '{}' into '{}", FFileHelper::PathToUtf8(DatabaseFile), FFileHelper::PathToUtf8(Place.Load))));
+	}
+
+	TEST_CASE("Load refuses a module whose copy cannot be given a stamp, and takes the copy away")
+	{
+		// A path of Windows has at most 259 characters for a program that does not ask for more, which the test
+		// programs do not. The directory of the copy adds a separator and a number of at most ten digits, so that the
+		// path of its library, eighteen longer, still fits, and that of the file that the stamp is first written to,
+		// WhiteWolfGame.wwmodule.saving, thirty longer, does not.
+		constexpr std::size_t LoadPathLength = 230;
+		FModulePlace Place;
+		const std::size_t DirectoryLength = Place.Directory.GetPath().native().size();
+		REQUIRE(DirectoryLength < LoadPathLength - 2);
+		Place.Load = Place.Directory.GetPath() / std::string(LoadPathLength - DirectoryLength - 1, 'L');
+		REQUIRE(Place.Load.native().size() == LoadPathLength);
+		std::filesystem::create_directory(Place.Load);
+
+		const std::string Error = FindLoadError(Place);
+
+		CHECK(Error.starts_with(std::format("cannot write '{}", FFileHelper::PathToUtf8(Place.Load))));
+		CHECK(Error.ends_with("WhiteWolfGame.wwmodule'"));
+	}
 #endif
 
 	TEST_CASE("Load refuses a module without a stamp that can be read, and says what is wrong with it")
@@ -741,8 +778,11 @@ TEST_SUITE("FGameModule")
 		const std::string StampText = ReadText(StampFile);
 		const std::string StampPath = FFileHelper::PathToUtf8(StampFile);
 
+		FJsonValue Json;
+		std::string ReaderError;
+		REQUIRE_FALSE(FJsonReader::Parse("no JSON", Json, ReaderError));
 		WriteText(StampFile, "no JSON");
-		CHECK(FindLoadError(Place).starts_with(StampPath + ": the stamp of a game module is not valid JSON: "));
+		CHECK(FindLoadError(Place) == StampPath + ": the stamp of a game module is not valid JSON: " + ReaderError);
 		WriteText(StampFile, R"({"Format": "WhiteWolfPlugin", "Version": 1})");
 		CHECK(FindLoadError(Place) ==
 			StampPath + ": this is not the stamp of a game module: \"Format\" must be \"WhiteWolfGameModule\"");
@@ -861,6 +901,20 @@ TEST_SUITE("FGameModule")
 		CHECK(FindCheckError(Place.Built) == Expected);
 	}
 
+	TEST_CASE("Load refuses a module with a class whose name a class of no library has")
+	{
+		const FModulePlace Place;
+		// No code returns the class, so it comes from no module.
+		const std::vector<WClass*> Described = {WClass::RegisterNativeClass(DescribeTestClass("WTestGameMover"))};
+
+		const std::string Error = FindLoadError(Place);
+		WClass::UnregisterClasses(Described);
+
+		CHECK(Error ==
+			std::format("the game module in '{}' has a class WTestGameMover, and there is a class of that name already",
+				FFileHelper::PathToUtf8(Place.Built)));
+	}
+
 	TEST_CASE("CheckBuild takes the classes of the module that is to be replaced as gone")
 	{
 		const FModulePlace Place;
@@ -959,12 +1013,14 @@ TEST_SUITE("FGameModule")
 		const FModulePlace Place;
 		WriteText(FTestGameModules::GetLibraryFile(Place.Built), "no library");
 		FTestGameModules::StampLibrary(Place.Built);
-		CHECK_FALSE(FindLoadError(Place).empty());
+		CHECK(FindLoadError(Place).starts_with(
+			std::format("cannot load the library '{}", FFileHelper::PathToUtf8(Place.Load))));
+		const std::filesystem::path NewLoad = Place.Directory.GetPath() / "New" / "Load";
 		std::string Error;
 
-		CHECK(FGameModule::Load(Place.Built, Place.Directory.GetPath() / "New" / "Load", Error) == nullptr);
+		CHECK(FGameModule::Load(Place.Built, NewLoad, Error) == nullptr);
 
-		CHECK_FALSE(Error.empty());
+		CHECK(Error.starts_with(std::format("cannot load the library '{}", FFileHelper::PathToUtf8(NewLoad))));
 		CHECK_FALSE(std::filesystem::exists(Place.Directory.GetPath() / "New"));
 	}
 
@@ -1014,6 +1070,8 @@ TEST_SUITE("FGameModule")
 		CHECK_THROWS_AS(
 			FGameModule::Load(FTestGameModules::GetBuiltDirectory("Second"), Place.Load, Error), FFatalErrorException);
 
+		REQUIRE_FALSE(Capture.GetMessages().empty());
+		CHECK(Capture.GetMessages().back().Text.ends_with("A game module cannot be loaded while another is loaded"));
 		CHECK(ListTestDirectory(Place.Load) == EntriesBefore);
 	}
 }
