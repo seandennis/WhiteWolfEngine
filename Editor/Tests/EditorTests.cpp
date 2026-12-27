@@ -26,7 +26,9 @@
 
 TEST_SUITE("FEditor")
 {
-	TEST_CASE("The content revision changes with another project and with every command that writes a file")
+	TEST_CASE(
+		"The content revision changes with another project and with every command that writes the project file or a "
+		"file of its content")
 	{
 		// Before the editor, which is destroyed with the project open, and so leaves no plugin active, first.
 		const FScopedTestPlugins Plugins;
@@ -68,6 +70,13 @@ TEST_SUITE("FEditor")
 		CHECK(HasChanged());
 		// A command that fails writes nothing.
 		REQUIRE_FALSE(Test.Execute("Asset.CreateFolder", R"({"Path": "Made"})").HasSucceeded());
+		CHECK_FALSE(HasChanged());
+		// The files of the scripts are no content, and nothing that shows the content is to read it again for them.
+		REQUIRE(Test.Execute("Script.Create", R"({"Name": "Mover"})").HasSucceeded());
+		CHECK_FALSE(HasChanged());
+		REQUIRE(Test.Execute("Script.Write", R"({"File": "Source/Door.h", "Text": ""})").HasSucceeded());
+		CHECK_FALSE(HasChanged());
+		REQUIRE(Test.Execute("Script.Delete", R"({"File": "Source/Door.h"})").HasSucceeded());
 		CHECK_FALSE(HasChanged());
 		// Enabling and disabling a plugin write the project file.
 		REQUIRE(Test.Execute("Plugin.Enable", R"({"Name": "TestPluginBase"})").HasSucceeded());
@@ -202,6 +211,11 @@ TEST_SUITE("FEditor")
 			"Scene.Open",
 			"Scene.Save",
 			"Scene.SetWorldOrigin",
+			"Script.Create",
+			"Script.Delete",
+			"Script.List",
+			"Script.Read",
+			"Script.Write",
 			"Selection.Get",
 			"Selection.Set",
 			"Viewport.Capture",
@@ -267,6 +281,11 @@ TEST_SUITE("FEditor")
 			"Scene.GetWorldOrigin",
 			"Scene.List",
 			"Scene.Save",
+			"Script.Create",
+			"Script.Delete",
+			"Script.List",
+			"Script.Read",
+			"Script.Write",
 			"Selection.Get",
 			"Selection.Set",
 			"Viewport.Capture",

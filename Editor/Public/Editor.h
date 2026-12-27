@@ -455,9 +455,9 @@ public:
 	/**
 	 * Changes which plugins the open project enables, which is what Plugin.Enable and Plugin.Disable do (D-119): those
 	 * of them that this build has become exactly the active ones, the project file is written with them, the content
-	 * revision changes, as for every file that is written, and the scene is loaded again (ReloadScene), so that the
-	 * components of the classes of a plugin that is now active are real and those of one that is no longer active are
-	 * kept as missing components with their data.
+	 * revision changes, as for every command that writes the project file, and the scene is loaded again (ReloadScene),
+	 * so that the components of the classes of a plugin that is now active are real and those of one that is no longer
+	 * active are kept as missing components with their data.
 	 *
 	 * Fails, and changes nothing, if the plugins cannot be activated, as where one depends on a plugin that is not
 	 * among them or the system cannot load a library, or if the project file cannot be written: the plugins that were
@@ -554,6 +554,15 @@ public:
 	EDITOR_API bool LoadGameModule(const std::filesystem::path& BuiltDirectory, std::string& OutError);
 
 	/**
+	 * Returns the scripts that are loaded, for whoever asks for their classes, or null while none are. Nobody keeps the
+	 * pointer beyond the command or the frame that asked: an Update can put another module in this one's place.
+	 */
+	const FGameModule* GetGameModule() const
+	{
+		return GameModule.get();
+	}
+
+	/**
 	 * Returns the sentence that says why the scripts that were given to LoadGameModule last, by Update or by anything
 	 * else, were not loaded, or why the last build of the project that was opened was not, or why the scripts of the
 	 * project before could not be unloaded for it; empty if the last were loaded, or if there were none since the
@@ -586,15 +595,19 @@ public:
 
 	/**
 	 * Returns a number that changes whenever what the project's content holds may have changed through the editor:
-	 * another project was opened, or a command wrote a file. Whoever shows the content reads it again when the number
-	 * is not the one it read it at. A file that another program changes changes nothing here.
+	 * another project was opened, or a command wrote the project file or a file of the content. Whoever shows the
+	 * content reads it again when the number is not the one it read it at. A file that another program changes changes
+	 * nothing here.
 	 */
 	int64 GetContentRevision() const
 	{
 		return ContentRevision;
 	}
 
-	/** Says that what the project's content holds may have changed: what a command that writes a file calls. */
+	/**
+	 * Says that what the project's content holds may have changed: what a command that writes the project file or a
+	 * file of the content calls, and one that writes a file of the project's Source directory does not (D-140).
+	 */
 	EDITOR_API void NoteContentChange();
 
 	/** Returns what the editor remembers from one run to the next; see SetSettingsFile. */

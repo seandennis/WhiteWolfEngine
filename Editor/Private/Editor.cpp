@@ -17,6 +17,7 @@
 #include "Commands/ProjectCommands.h"
 #include "Commands/PropertyCommands.h"
 #include "Commands/SceneCommands.h"
+#include "Commands/ScriptCommands.h"
 #include "Commands/SelectionCommands.h"
 #include "Commands/ViewportCommands.h"
 #include "Core/FileHelper.h"
@@ -227,6 +228,7 @@ FEditor::FEditor()
 	FLogCommands::Register(Commands);
 	FPlayCommands::Register(Commands);
 	FPluginCommands::Register(Commands);
+	FScriptCommands::Register(Commands);
 
 	WScene* const EmptyScene = NewObject<WScene>();
 	EmptyScene->SetName(std::string(DefaultSceneName));

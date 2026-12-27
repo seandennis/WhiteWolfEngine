@@ -7,6 +7,7 @@
 #include "Scripts/BuildDiagnostics.h"
 #include "Scripts/ScriptBuildCommands.h"
 #include "Scripts/ScriptBuildDescription.h"
+#include "Scripts/ScriptFiles.h"
 
 #include <chrono>
 #include <format>
@@ -27,26 +28,6 @@ namespace
 	/** The file that CMake keeps what it was given and found in, and the directory with the rest. */
 	constexpr std::string_view CacheFileName = "CMakeCache.txt";
 	constexpr std::string_view CacheDirectoryName = "CMakeFiles";
-
-	/** Returns whether a directory or a folder below it has a file that a game module is built from. */
-	bool HasSource(const std::filesystem::path& Directory)
-	{
-		std::error_code Error;
-		std::filesystem::recursive_directory_iterator Entry(
-			Directory, std::filesystem::directory_options::skip_permission_denied, Error);
-		for (; !Error && Entry != std::filesystem::recursive_directory_iterator(); Entry.increment(Error))
-		{
-			const std::string Extension = FFileHelper::PathToUtf8(Entry->path().extension());
-			const bool bIsSource = FFileHelper::IsSameNameIgnoringCase(Extension, ".h") ||
-				FFileHelper::IsSameNameIgnoringCase(Extension, ".cpp");
-			std::error_code FileError;
-			if (bIsSource && Entry->is_regular_file(FileError))
-			{
-				return true;
-			}
-		}
-		return false;
-	}
 
 	/** Checks that what a build runs and reads is there, which its programs would say less plainly. */
 	bool AreToolsThere(const FScriptBuildDescription& Description, std::string& OutError)
@@ -235,7 +216,7 @@ FScriptBuild::~FScriptBuild() = default;
 std::unique_ptr<FScriptBuild> FScriptBuild::Start(
 	const std::filesystem::path& DescriptionFile, const FProject& Project, double LongestSeconds, std::string& OutError)
 {
-	if (!HasSource(Project.GetSourceDirectory()))
+	if (FScriptFiles::Find(Project).empty())
 	{
 		OutError = std::format("the project has no scripts: there is no .h and no .cpp file in '{}'",
 			FFileHelper::PathToUtf8(Project.GetSourceDirectory()));
