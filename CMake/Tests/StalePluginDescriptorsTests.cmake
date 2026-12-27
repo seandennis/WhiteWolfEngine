@@ -3,13 +3,17 @@
 #
 #   cmake -DOUTPUT=<directory> -P StalePluginDescriptorsTests.cmake
 #
-# It empties <directory>, lays out directories of binaries in it as builds leave them, removes the
-# descriptors of the plugins that a build does not have and fails with a message that names every
-# file that is not as it should be.
+# <directory> is a whole path. It empties <directory>/StalePluginDescriptors, lays out directories of
+# binaries in it as builds leave them, removes the descriptors of the plugins that a build does not
+# have and fails with a message that names every file that is not as it should be.
 cmake_minimum_required(VERSION 3.25)
 
 if(NOT OUTPUT)
     message(FATAL_ERROR "StalePluginDescriptorsTests.cmake needs OUTPUT, the directory to write into.")
+endif()
+if(NOT IS_ABSOLUTE "${OUTPUT}")
+    message(FATAL_ERROR
+        "StalePluginDescriptorsTests.cmake writes below OUTPUT, which must be a whole path: ${OUTPUT}")
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/../WhiteWolfModule.cmake")
