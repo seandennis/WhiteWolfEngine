@@ -162,6 +162,13 @@ namespace
 		return Warnings;
 	}
 
+	/** Returns how many sinks of the game module Eager a capture saw destroyed: each logs a line as it goes. */
+	std::ptrdiff_t CountSinksGone(const FScopedLogCapture& Capture)
+	{
+		const std::vector<FLogMessage> Messages = Capture.GetMessages();
+		return std::ranges::count(Messages, "A sink of the game module Eager is gone", &FLogMessage::Text);
+	}
+
 #if defined(_WIN32)
 	/** The texts of the messages that a capture saw logged of the removal of copies, in order. */
 	std::vector<std::string> FindRemovalMessages(const FScopedLogCapture& Capture)
@@ -907,6 +914,44 @@ TEST_SUITE("FGameModule")
 		ChangeStamp(Place, [](FGameModuleStamp& Changed) { Changed.Classes = GetFirstClassNames(); });
 		const FScopedGameModule Module(Place.Built, Place.Load);
 		CHECK(FindClassNames(Module.Get()) == GetFirstClassNames());
+	}
+
+	TEST_CASE("A library that is refused for its classes has what its code gave the log as it was loaded taken out")
+	{
+		const FModulePlace Place("Eager");
+		ChangeStamp(Place, [](FGameModuleStamp& Changed) { Changed.Classes.emplace_back("WTestGameMissing"); });
+		// Puts the program's handler of fatal errors back at the end, in whose place the module's code sets its own.
+		const FScopedLogCapture Capture;
+
+		CHECK(FindLoadError(Place) ==
+			"the library of the game module and its stamp do not agree on its classes: the stamp alone has "
+			"WTestGameMissing, and the library alone nothing; sinks that its code had added to the log were taken out "
+			"of it: 2; the handler of fatal errors that its code had set was taken out");
+
+		// Before the handler is asked for: one that was left there is code that is gone, and ends the process.
+		CHECK(CountSinksGone(Capture) == 2);
+		CHECK_FALSE(static_cast<bool>(FLog::SetFatalErrorHandler(nullptr)));
+		WW_LOG(LogCore, Display, "A message after the module");
+		CHECK(Capture.GetMessages().back().Text == "A message after the module");
+		CHECK_FALSE(IsAnyClassRegistered({"WTestGameEager"}));
+	}
+
+	TEST_CASE("What a module's code gives the log as it is loaded is the module's")
+	{
+		const FModulePlace Place("Eager");
+		// Puts the program's handler of fatal errors back once the module is gone.
+		const FScopedLogCapture Capture;
+		FScopedGameModule Module(Place.Built, Place.Load);
+		CHECK(FindClassNames(Module.Get()) == std::vector<std::string>{"WTestGameEager"});
+
+		CHECK(Module.FindUnloadError() ==
+			"the game module cannot be unloaded: sinks that its code added are in the log: 2");
+
+		const FGameModuleRemains Remains = Module.Get().LetGo();
+		CHECK(Remains.SinkCount == 2);
+		CHECK(Remains.bHadFatalErrorHandler);
+		CHECK(CountSinksGone(Capture) == 2);
+		Module.Unload();
 	}
 
 	TEST_CASE("A load directory that was made for a module that is refused is taken away again")

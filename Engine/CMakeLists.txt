@@ -93,7 +93,8 @@ if(TARGET EngineTests)
     # tests builds them, each with its stamp.
     add_subdirectory(TestGameModules)
     add_dependencies(EngineTests
-        TestGameModuleFirstStamp TestGameModuleSecondStamp TestGameModuleClashingStamp)
+        TestGameModuleFirstStamp TestGameModuleSecondStamp TestGameModuleClashingStamp
+        TestGameModuleEagerStamp)
 
     # Proves that the classes of a plugin's library that the system loads without the plugin
     # manager are hidden. The test needs a process that has loaded no test plugin's library yet, so

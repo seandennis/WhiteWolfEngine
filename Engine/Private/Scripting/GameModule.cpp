@@ -518,11 +518,14 @@ std::unique_ptr<FGameModule> FGameModule::Load(
 	{
 		// What the library's code gave the log as it was loaded would be called after the code is gone.
 		const FLogModuleUse LogUse = FLogModuleUse::Remove(*LoadedCodeFile);
-		if (LogUse.SinkCount > 0 || LogUse.bHasFatalErrorHandler)
+		if (LogUse.SinkCount > 0)
 		{
-			OutError += std::format("; what its code had given the log was taken out of it, {} sinks{}",
-				LogUse.SinkCount,
-				LogUse.bHasFatalErrorHandler ? " and the handler of fatal errors" : "");
+			OutError +=
+				std::format("; sinks that its code had added to the log were taken out of it: {}", LogUse.SinkCount);
+		}
+		if (LogUse.bHasFatalErrorHandler)
+		{
+			OutError += "; the handler of fatal errors that its code had set was taken out";
 		}
 		UnloadLibrary(std::move(*LoadedLibrary), NewClasses);
 		RemoveCopyPlace(*Place);

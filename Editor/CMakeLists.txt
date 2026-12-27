@@ -27,7 +27,8 @@ if(TARGET EditorTests)
     # The program that stands in for CMake where a test builds scripts, and the game modules that it
     # leaves as what was built (D-139).
     add_dependencies(EditorTests ProcessTestProgram
-        TestGameModuleFirstStamp TestGameModuleSecondStamp TestGameModuleClashingStamp)
+        TestGameModuleFirstStamp TestGameModuleSecondStamp TestGameModuleClashingStamp
+        TestGameModuleEagerStamp)
 
     # Pictures of the user interface are compared with reference images kept beside the tests. A
     # picture that does not match is written to the build directory, never into the repository.
