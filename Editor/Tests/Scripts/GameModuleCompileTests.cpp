@@ -237,14 +237,14 @@ void WCompiledDoor::BeginPlay()
 TEST_SUITE("FScriptBuildCommands")
 {
 	// Runs the compiler, which takes too long for the run of all tests: the CTest entry
-	// EditorTests.CompilesAGameModule runs it alone (Editor/CMakeLists.txt).
+	// WhiteWolfEditor.BuildsScripts runs it, after its session with an agent (Editor/CMakeLists.txt).
 	TEST_CASE("The scripts of a project are compiled into a module that the engine loads" * doctest::skip())
 	{
 		const FScopedEditorTest EditorTest;
 
 		// What an earlier run left is removed here and not at the end, so that the logs of this one can be read.
 		const std::filesystem::path Directory =
-			FFileHelper::PathFromUtf8(WW_TEST_OUTPUT_DIRECTORY) / "CompilesAGameModule";
+			FFileHelper::PathFromUtf8(WW_TEST_OUTPUT_DIRECTORY) / "GameModuleCompile";
 		std::filesystem::remove_all(Directory);
 		std::filesystem::create_directories(Directory);
 
