@@ -44,7 +44,8 @@ struct FScriptBuildCommands
 	 * Configures the build. Its last run has to have succeeded before the build, and it has to run again when what it
 	 * is given has changed or CMake's cache is gone. Whoever runs it again removes CMakeCache.txt and CMakeFiles from
 	 * BuildDirectory first: CMake refuses a cache of another generator or another directory, and given another
-	 * compiler than a cache names, it begins the cache anew without the other values that it was given.
+	 * compiler than a cache names, it begins the cache anew without the other values that it was given. They are
+	 * removed whatever has changed, as FScriptBuild does.
 	 */
 	FProcessDescription Configure;
 

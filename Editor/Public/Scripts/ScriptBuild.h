@@ -25,8 +25,9 @@ class FProject;
  * built with another compiler or the project was moved. Build/GameModule.stamp, beside CMake's cache, says what the
  * last one that succeeded was given. What CMake remembers is removed before such a configure: CMake refuses a cache of
  * another generator or another directory, and given another compiler than a cache names, it begins the cache anew
- * without the other values that it was given. A script that is added or taken away is noticed by CMake itself, in the
- * build.
+ * without the other values that it was given. What CMake remembers is removed before every such configure, also where
+ * only a value of GameModule.json has changed that CMake is not given, as the version of the compiler. A script that is
+ * added or taken away is noticed by CMake itself, in the build.
  */
 class FScriptBuild
 {

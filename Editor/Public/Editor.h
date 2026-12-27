@@ -504,10 +504,11 @@ public:
 	 * scripts, without waiting for it, and once a build has succeeded loads the module that it made (LoadGameModule),
 	 * or leaves it for a later call (AreScriptsWaiting). After another project was opened (SetProject), it unloads the
 	 * scripts of the one before and loads those that were built last from the new one's, as soon as no game exists, no
-	 * step is open and no build runs. A build that does not fit, as one of before the engine was built again, is not
-	 * loaded, with a warning to LogScripts, and GetScriptLoadError says why. The editor's window calls it at the
-	 * beginning of every frame, the agent server after every message and the frame of a test of the user interface
-	 * before it draws (D-139). A fatal error while the user interface is drawn (IsInUiFrame).
+	 * step is open and no build runs. A build that does not fit, as one from before the engine was built with other
+	 * headers or another compiler or the project was moved, is not loaded, with a warning to LogScripts, and
+	 * GetScriptLoadError says why. The editor's window calls it at the beginning of every frame, the agent server
+	 * after every message and the frame of a test of the user interface before it draws (D-139). A fatal error while
+	 * the user interface is drawn (IsInUiFrame).
 	 */
 	EDITOR_API void Update();
 

@@ -719,7 +719,8 @@ void FEditor::TakeUpProjectScripts()
 		WaitingModuleDirectory = LastBuild;
 		return;
 	}
-	// Nothing went wrong: the engine was built again since, or the project was moved.
+	// A warning and no error, as nothing need have gone wrong: the engine may have been built with other headers or
+	// another compiler since, or the project may have been moved.
 	WW_LOG(
 		LogScripts, Warning, "The scripts that were built last are not loaded, and have to be built again: {}.", Error);
 	ScriptLoadError = std::move(Error);
