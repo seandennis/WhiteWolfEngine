@@ -500,6 +500,15 @@ public:
 		std::filesystem::path File, double LongestSeconds = FScriptBuild::TimeLimitSeconds);
 
 	/**
+	 * Returns the file that says what the engine was built with (FScriptBuildDescription), which the builds that begin
+	 * from now on read, and Script.ReadEngineHeader for where the engine's sources are.
+	 */
+	const std::filesystem::path& GetScriptBuildDescriptionFile() const
+	{
+		return ScriptBuildDescriptionFile;
+	}
+
+	/**
 	 * Does what has to be done where no code further up the stack holds an object of the scene: advances a build of the
 	 * scripts, without waiting for it, and once a build has succeeded loads the module that it made (LoadGameModule),
 	 * or leaves it for a later call (AreScriptsWaiting). After another project was opened (SetProject), it unloads the

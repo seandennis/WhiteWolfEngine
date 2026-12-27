@@ -2,6 +2,7 @@
 
 #include "Commands/CommandEffect.h"
 #include "Commands/CommandRegistry.h"
+#include "Commands/ScriptApi.h"
 #include "Core/FileHelper.h"
 #include "Core/Utf8.h"
 #include "Editor.h"
@@ -11,6 +12,8 @@
 #include "Plugins/PluginManager.h"
 #include "Project/Project.h"
 #include "Scripting/GameModule.h"
+#include "Scripts/EngineHeaders.h"
+#include "Scripts/ScriptBuildDescription.h"
 #include "Scripts/ScriptFiles.h"
 
 #include <algorithm>
@@ -411,6 +414,66 @@ void W$Name$::EndPlay(EEndPlayReason Reason)
 		Value.SetMember("Classes", std::move(ClassList));
 		return FCommandResult::Success(std::move(Value));
 	}
+
+	FCommandResult ListScriptApi(FEditor& Editor, const FCommandArguments& Arguments)
+	{
+		std::vector<const WClass*> Classes = FScriptApi::FindClasses(Editor.GetGameModule());
+		if (Arguments.Has("Class"))
+		{
+			const std::string& Name = Arguments.GetString("Class");
+			std::erase_if(Classes, [&Name](const WClass* Class) { return Class->GetName() != Name; });
+			if (Classes.empty())
+			{
+				return FCommandResult::Failure(
+					std::format("The class was not listed: \"{}\" is not a class that a script can name, which are the "
+								"classes of the engine and those of the scripts that are loaded.",
+						Name));
+			}
+		}
+		FJsonValue ClassList = FJsonValue::MakeArray();
+		for (const WClass* const Class : Classes)
+		{
+			ClassList.AddElement(FScriptApi::DescribeClass(*Class));
+		}
+		FJsonValue Value = FJsonValue::MakeObject();
+		Value.SetMember("Classes", std::move(ClassList));
+		return FCommandResult::Success(std::move(Value));
+	}
+
+	FCommandResult ReadEngineHeader(FEditor& Editor, const FCommandArguments& Arguments)
+	{
+		const auto Refuse = [](std::string_view Reason)
+		{
+			return FCommandResult::Failure(std::format("The header was not read: {}.", Reason));
+		};
+		const std::string& Header = Arguments.GetString("Header");
+		std::string Error;
+		const std::optional<FScriptBuildDescription> Description =
+			FScriptBuildDescription::LoadFromFile(Editor.GetScriptBuildDescriptionFile(), Error);
+		if (!Description.has_value() || !Description->AreEngineSourcesThere(Error))
+		{
+			return Refuse(Error);
+		}
+		const std::optional<std::filesystem::path> Path =
+			FEngineHeaders::Resolve(Description->EngineSourceDirectory, Header, Error);
+		if (!Path.has_value())
+		{
+			return Refuse(Error);
+		}
+		std::string Text;
+		if (!FFileHelper::LoadFileToString(*Path, Text, Error))
+		{
+			return Refuse(Error);
+		}
+		if (!FUtf8::IsValid(Text))
+		{
+			return Refuse(std::format("\"{}\" is not UTF-8 text", Header));
+		}
+		FJsonValue Value = FJsonValue::MakeObject();
+		Value.SetMember("Header", Header);
+		Value.SetMember("Text", std::move(Text));
+		return FCommandResult::Success(std::move(Value));
+	}
 }
 
 void FScriptCommands::Register(FCommandRegistry& Registry)
@@ -495,4 +558,38 @@ void FScriptCommands::Register(FCommandRegistry& Registry)
 			{},
 			ECommandEffect::LeavesScene},
 		ListScripts);
+
+	Registry.Register(
+		{"Script.ListApi",
+			"Lists what a C++ script can use of the engine, class by class (\"Classes\"): the classes of the engine "
+			"and those of the scripts that are loaded, a class after its base class. The classes of plugins are not "
+			"listed, as scripts are built against the engine alone. Each class has its \"Name\", its base class "
+			"(\"Base\", null for WObject), whether no object can be made of it (\"Abstract\"), and what it adds to its "
+			"base: \"Functions\", those that scripts call, each with its \"Name\", its \"Kind\", \"Pure\" for one that "
+			"changes nothing and \"Callable\" for any other, its \"Category\", its \"Parameters\" with \"Name\" and "
+			"\"Type\", and with \"Out\": true where the function returns a value through one, and the type that it "
+			"\"Returns\", null for none; and \"Properties\", each with its \"Name\", its \"Type\", its \"Access\", "
+			"\"ReadOnly\" or \"ReadWrite\", and its \"Category\". What a class inherits is listed with its base class. "
+			"Script.ReadEngineHeader gives the header of a class, which also says what each function does and which "
+			"events a script can override. Needs no project.",
+			{FCommandParameter::Optional("Class",
+				ECommandArgumentType::String,
+				"The name of the one class to list, as \"WEntity\". All of them if left out, which is a long list.")},
+			ECommandEffect::LeavesScene},
+		ListScriptApi);
+
+	Registry.Register(
+		{"Script.ReadEngineHeader",
+			"Returns everything that a header of the engine holds (\"Text\"), and the path that it was asked for by "
+			"(\"Header\"). A script includes a header by the same path, and only the headers below the Engine/Public "
+			"directory of the engine's sources, which are the ones that this reads. The headers of the components are "
+			"in folders by area: \"Scene/Component.h\", \"Physics/RigidBodyComponent.h\", "
+			"\"Rendering/CameraComponent.h\". Fails if the engine's sources are not where they were when the engine "
+			"was built, or if there is no such header. Needs no project.",
+			{FCommandParameter::Required("Header",
+				ECommandArgumentType::String,
+				"The path of the header as an #include names it, with \"/\" between its names: \"Scripting/Script.h\". "
+				"It ends in \".h\", and leads nowhere out of Engine/Public, neither by \"..\" nor by a link.")},
+			ECommandEffect::LeavesScene},
+		ReadEngineHeader);
 }

@@ -52,6 +52,13 @@ struct FScriptBuildDescription
 	/** Returns whether the generator is one of Visual Studio, which finds its compiler by its instance. */
 	EDITOR_API bool UsesVisualStudio() const;
 
+	/**
+	 * Returns whether the directory of the engine's sources is there, which a build and Script.ReadEngineHeader read.
+	 *
+	 * @param OutError Set to a sentence that names the directory if it is not.
+	 */
+	EDITOR_API bool AreEngineSourcesThere(std::string& OutError) const;
+
 	/** Returns the file of the build that this editor's engine is of, whether or not it is there. */
 	EDITOR_API static std::filesystem::path GetEngineFile();
 

@@ -39,10 +39,8 @@ namespace
 				FFileHelper::PathToUtf8(Description.CMake));
 			return false;
 		}
-		if (!std::filesystem::is_directory(Description.EngineSourceDirectory, Error))
+		if (!Description.AreEngineSourcesThere(OutError))
 		{
-			OutError = std::format("the sources that the engine was built from are not there any more: '{}'",
-				FFileHelper::PathToUtf8(Description.EngineSourceDirectory));
 			return false;
 		}
 		// Before the compiler, which is a part of it: what is gone is the whole.
