@@ -97,7 +97,7 @@ TEST_SUITE("Component commands")
 		{
 			ArgumentText = std::format(R"({{"Entity": {}, "Class": "WMissingComponent"}})", Entity->GetId());
 			ExpectedError = "The class WMissingComponent stands in for the components of a scene file whose class is "
-							"not in this build. Loading a scene makes them; they cannot be added.";
+							"not found. Loading a scene makes them; they cannot be added.";
 		}
 
 		const FCommandResult Result = Editor.ExecuteCommand("Component.Add", ParseTestJson(ArgumentText));

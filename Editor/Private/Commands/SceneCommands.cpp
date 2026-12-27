@@ -34,7 +34,7 @@ namespace
 		{
 			FJsonValue ComponentJson = FJsonValue::MakeObject();
 			ComponentJson.SetMember("Id", Component->GetId());
-			// A component whose class this build does not have is shown as what it was saved as, with the plugin that
+			// A component whose class is not found is shown as what it was saved as, with the plugin that
 			// it misses if the scene file names one.
 			if (const WMissingComponent* const Missing = Cast<WMissingComponent>(Component.Get()))
 			{

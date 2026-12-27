@@ -1028,7 +1028,7 @@ A leak check finds memory by following pointers from what is loaded. Memory that
 **Decision.**
 
 - **`WClass::GetAllClasses` returns every registered class,** of every module that is loaded, a class after its base class. It is how anything finds the classes that derive from one.
-- **A class can be added if it derives from `WComponent`, is not abstract, is not `WComponent` itself and is not `WMissingComponent`.** The base class holds nothing and would only be a mistake in a scene. `WMissingComponent` stands in for a class that a scene file names and this build lacks (D-024); one that was added by hand would be saved under no class name at all. `FComponentClasses::CanBeAdded` is that rule, with a sentence for each refusal, and `Component.Add` refuses by it: before, it accepted both classes.
+- **A class can be added if it derives from `WComponent`, is not abstract, is not `WComponent` itself and is not `WMissingComponent`.** The base class holds nothing and would only be a mistake in a scene. `WMissingComponent` stands in for a class that a scene file names and that is not found (D-024); one that was added by hand would be saved under no class name at all. `FComponentClasses::CanBeAdded` is that rule, with a sentence for each refusal, and `Component.Add` refuses by it: before, it accepted both classes.
 - **`Component.ListClasses` returns the names of the classes that can be added,** in the order of the names. It is `FComponentClasses::GetAddable`, which the Details panel offers from too, so that what the panel lists is what the command accepts.
 - **What a class holds is not listed.** An agent adds a component and asks for its properties, which it has to do to work with it anyway.
 

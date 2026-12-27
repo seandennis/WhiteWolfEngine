@@ -1227,7 +1227,7 @@ TEST_SUITE("FDetailsPanel")
 		CHECK(CountLoggedErrors(Test.Capture) == 0);
 	}
 
-	TEST_CASE("A component whose class is not in this build is shown, and can be removed")
+	TEST_CASE("A component whose class is not found is shown, and can be removed")
 	{
 		FEditorUiTest Test;
 		{

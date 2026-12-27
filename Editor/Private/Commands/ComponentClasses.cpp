@@ -37,8 +37,8 @@ bool FComponentClasses::CanBeAdded(const WClass& Class, std::string& OutReason)
 	}
 	if (Class.IsChildOf(WMissingComponent::StaticClass()))
 	{
-		OutReason = std::format("The class {} stands in for the components of a scene file whose class is not in "
-								"this build. Loading a scene makes them; they cannot be added.",
+		OutReason = std::format("The class {} stands in for the components of a scene file whose class is not found. "
+								"Loading a scene makes them; they cannot be added.",
 			Class.GetName());
 		return false;
 	}
