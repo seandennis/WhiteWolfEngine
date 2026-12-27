@@ -89,14 +89,16 @@ endfunction()
 
 # ww_add_module(<name>
 #     [OUTPUT_NAME <file name>]
+#     [CLASSES <file>]
 #     [PUBLIC_DEPENDENCIES <target>...]
 #     [PRIVATE_DEPENDENCIES <target>...])
 #
 # Declares the module DLL from every source file under Public/ and Private/. Files are found
 # by globbing, so adding or removing a file needs no CMake change. Reflection code is generated
-# for the headers in both directories.
+# for the headers in both directories. CLASSES is a file that the names of the module's reflected
+# classes are written to (see ww_generate_reflection).
 function(ww_add_module name)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "" "OUTPUT_NAME" "PUBLIC_DEPENDENCIES;PRIVATE_DEPENDENCIES")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "OUTPUT_NAME;CLASSES" "PUBLIC_DEPENDENCIES;PRIVATE_DEPENDENCIES")
     if(arg_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR "ww_add_module(${name}): unknown arguments: ${arg_UNPARSED_ARGUMENTS}")
     endif()
@@ -127,9 +129,13 @@ function(ww_add_module name)
 
     source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${public_headers} ${private_sources})
 
-    ww_generate_reflection(${name} ROOTS
-        "${CMAKE_CURRENT_SOURCE_DIR}/Public"
-        "${CMAKE_CURRENT_SOURCE_DIR}/Private")
+    set(classes_arguments "")
+    if(arg_CLASSES)
+        set(classes_arguments CLASSES "${arg_CLASSES}")
+    endif()
+    ww_generate_reflection(${name}
+        ROOTS "${CMAKE_CURRENT_SOURCE_DIR}/Public" "${CMAKE_CURRENT_SOURCE_DIR}/Private"
+        ${classes_arguments})
 endfunction()
 
 # ww_get_binary_directory(<variable>)
@@ -290,15 +296,16 @@ endfunction()
 # Public/ and Private/. The descriptor is read here, and each of its members is checked as the engine
 # checks it (FPluginDescriptor), with its type, so that a plugin of the build is not left out for one of
 # them when it is loaded. CMake's reader of JSON takes some texts that the engine's refuses, as those
-# that D-116 names. The descriptor's "Name" must be <name>, and every plugin that it names among its
-# "Dependencies" must be a plugin of this build, declared before it. The plugin is linked to each of
-# them, and the configuration fails at its end if the plugin links to any other plugin
-# (ww_check_plugin_links), so that the plugins it declares and those it links are the same. Editing the
-# descriptor configures the build again.
-# The build copies the descriptor into Plugins/ beside the binaries, where FPluginManager looks for
-# it, and the plugin's library is built beside the binaries, where the system finds what it needs.
-# The plugin's own tests, <name>Tests, are built from its Tests/ directory. The plugin is added to
-# the global property WW_PRODUCT_PLUGINS, the plugins of the product that this build has.
+# that D-116 names. The descriptor must not have "Classes", which only the build writes. Its "Name" must
+# be <name>, and every plugin that it names among its "Dependencies" must be a plugin of this build,
+# declared before it. The plugin is linked to each of them, and the configuration fails at its end if the
+# plugin links to any other plugin (ww_check_plugin_links), so that the plugins it declares and those it
+# links are the same. Editing the descriptor configures the build again.
+# The build writes the descriptor, with the names of the plugin's classes added ("Classes"), into
+# Plugins/ beside the binaries, where FPluginManager looks for it (WritePluginDescriptor.cmake, D-214),
+# and the plugin's library is built beside the binaries, where the system finds what it needs. The
+# plugin's own tests, <name>Tests, are built from its Tests/ directory. The plugin is added to the global
+# property WW_PRODUCT_PLUGINS, the plugins of the product that this build has.
 #
 # TEST declares a plugin that exists only for the engine's tests: its descriptor goes to
 # TestPlugins/ instead, and it has no tests of its own and is not a plugin of the product. A
@@ -381,6 +388,14 @@ function(ww_add_plugin name)
         message(FATAL_ERROR "ww_add_plugin(${name}): the \"Description\" of ${descriptor} must be a string")
     endif()
 
+    # The build writes this member into the descriptor that it puts beside the binaries.
+    string(JSON classes_type ERROR_VARIABLE json_error TYPE "${descriptor_text}" Classes)
+    if(NOT json_error)
+        message(FATAL_ERROR
+            "ww_add_plugin(${name}): ${descriptor} must not have \"Classes\", which the build writes from the "
+            "plugin's headers")
+    endif()
+
     # The engine reads a descriptor with a key that it does not know, with a warning at every start.
     set(known_keys Format Version Name PluginVersion Description Dependencies)
     string(JSON key_count LENGTH "${descriptor_text}")
@@ -434,9 +449,11 @@ function(ww_add_plugin name)
         endforeach()
     endif()
 
+    set(classes_file "${CMAKE_CURRENT_BINARY_DIR}/Generated/${name}.classes.json")
     ww_add_module(${name}
         PUBLIC_DEPENDENCIES Engine ${plugin_dependencies} ${arg_PUBLIC_DEPENDENCIES}
-        PRIVATE_DEPENDENCIES ${arg_PRIVATE_DEPENDENCIES})
+        PRIVATE_DEPENDENCIES ${arg_PRIVATE_DEPENDENCIES}
+        CLASSES "${classes_file}")
     if(arg_TEST)
         set(descriptor_directory_name "TestPlugins")
         set(folder "Tests/TestPlugins")
@@ -455,18 +472,22 @@ function(ww_add_plugin name)
     cmake_language(EVAL CODE
         "cmake_language(DEFER DIRECTORY [==[${CMAKE_SOURCE_DIR}]==] CALL ww_check_plugin_links ${name})")
 
-    # A target of its own copies the descriptor whenever it has changed, also when the library is
-    # not built again. The copy cannot follow the library's link, which a changed descriptor does
-    # not cause.
+    # A target of its own writes the descriptor in every build, after the header tool has written the
+    # classes, and changes the file only where its text is another. It cannot follow the library's link,
+    # which a changed descriptor does not cause.
     ww_get_binary_directory(binary_directory)
-    set(descriptor_directory "${binary_directory}/${descriptor_directory_name}")
+    set(built_descriptor "${binary_directory}/${descriptor_directory_name}/${name}.wwplugin")
     add_custom_target(${name}Descriptor
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${descriptor_directory}"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${descriptor}" "${descriptor_directory}/${name}.wwplugin"
-        COMMENT "Copying the descriptor of the plugin ${name}"
+        COMMAND "${CMAKE_COMMAND}"
+            "-DWW_PLUGIN_SOURCE_DESCRIPTOR=${descriptor}"
+            "-DWW_PLUGIN_CLASSES=${classes_file}"
+            "-DWW_PLUGIN_BUILT_DESCRIPTOR=${built_descriptor}"
+            -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/WritePluginDescriptor.cmake"
+        COMMENT "Writing the descriptor of the plugin ${name}"
         VERBATIM
         SOURCES "${descriptor}")
     set_target_properties(${name}Descriptor PROPERTIES FOLDER "${folder}")
+    add_dependencies(${name}Descriptor ${name}Reflection)
     add_dependencies(${name} ${name}Descriptor)
 
     if(NOT arg_TEST)

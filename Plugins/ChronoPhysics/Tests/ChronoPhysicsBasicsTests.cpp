@@ -127,6 +127,26 @@ TEST_SUITE("FPluginManager")
 			Available, [](const FPluginDescriptor& Descriptor) { return Descriptor.Name == "ChronoPhysics"; }));
 		CHECK(FPluginManager::GetActive().empty());
 	}
+
+	TEST_CASE("The built descriptor of ChronoPhysics names the classes that its library registers")
+	{
+		const FScopedChronoPhysicsTest PhysicsTest;
+		const FScopedTestPlugins Plugins(FPluginManager::GetDefaultDirectory());
+		std::string Error;
+		REQUIRE_MESSAGE(FPluginManager::Activate({"ChronoPhysics"}, Error), Error);
+		const std::vector<FPluginDescriptor> Available = FPluginManager::GetAvailable();
+		const std::vector<FPluginDescriptor>::const_iterator Descriptor =
+			std::ranges::find(Available, "ChronoPhysics", &FPluginDescriptor::Name);
+		REQUIRE(Descriptor != Available.end());
+
+		CHECK(Descriptor->Classes == std::vector<std::string>{"WChronoPhysicsBackend"});
+		std::vector<std::string> Registered;
+		for (const WClass* const Class : WClass::GetClassesOfPlugin("ChronoPhysics"))
+		{
+			Registered.push_back(Class->GetName());
+		}
+		CHECK(Registered == Descriptor->Classes);
+	}
 }
 
 TEST_SUITE("FChronoPhysicsScene")

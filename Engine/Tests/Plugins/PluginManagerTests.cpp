@@ -7,6 +7,7 @@
 #include "Object/ObjectGlobals.h"
 #include "Object/TestObjects.h"
 #include "Platform/NativeLibrary.h"
+#include "Plugins/PluginDescriptor.h"
 #include "Reflection/Function.h"
 #include "Reflection/Property.h"
 #include "Scene/Component.h"
@@ -438,6 +439,30 @@ TEST_SUITE("FPluginManager")
 		CHECK(DependentClass->IsChildOf(BaseClass));
 		CHECK(IsListed(BaseClass));
 		CHECK(IsListed(DependentClass));
+	}
+
+	TEST_CASE("The built descriptors of the test plugins name the classes that their libraries register")
+	{
+		const FScopedTestPlugins Plugins;
+		ActivatePlugins({std::string(BaseName), std::string(DependentName)});
+		const std::vector<FPluginDescriptor> Available = FPluginManager::GetAvailable();
+		REQUIRE(Available.size() == 2);
+
+		for (const FPluginDescriptor& Descriptor : Available)
+		{
+			CAPTURE(Descriptor.Name);
+			// Sorted, because the classes need not register in the order in which the build names them.
+			std::vector<std::string> Named = Descriptor.Classes;
+			std::ranges::sort(Named);
+			std::vector<std::string> Registered;
+			for (const WClass* const Class : WClass::GetClassesOfPlugin(Descriptor.Name))
+			{
+				Registered.push_back(Class->GetName());
+			}
+			std::ranges::sort(Registered);
+			CHECK_FALSE(Named.empty());
+			CHECK(Named == Registered);
+		}
 	}
 
 	TEST_CASE("Deactivating a plugin hides its classes, while objects of them go on working and casting")

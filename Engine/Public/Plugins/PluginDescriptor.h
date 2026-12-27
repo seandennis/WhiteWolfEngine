@@ -11,9 +11,9 @@
 #include <vector>
 
 /**
- * What a plugin's descriptor says of it: a file <Name>.wwplugin of JSON text, which the build copies into the
- * directory Plugins beside the plugin's library, and which tells the engine which plugins there are before any of them
- * is loaded.
+ * What a plugin's descriptor says of it: a file <Name>.wwplugin of JSON text, which the build writes, with the names of
+ * the plugin's classes added, into the directory Plugins beside the binaries, and which tells the engine which plugins
+ * there are before any of them is loaded.
  *
  *     {
  *         "Format": "WhiteWolfPlugin",
@@ -21,17 +21,19 @@
  *         "Name": "ChronoPhysics",
  *         "PluginVersion": "1.0.0",
  *         "Description": "Rigid body physics, on Project Chrono.",
- *         "Dependencies": []
+ *         "Dependencies": [],
+ *         "Classes": ["WChronoPhysicsBackend"]
  *     }
  *
  * "Version" is the version of the format, and "PluginVersion" that of the plugin. "Description" may be left out.
- * "Dependencies" names the plugins whose classes the plugin builds on, which are loaded and active whenever it is. A
- * key that this build does not know is warned about and ignored, and a format version newer than this build reads is
- * refused (D-116).
+ * "Dependencies" names the plugins whose classes the plugin builds on, which are loaded and active whenever it is.
+ * "Classes" names the classes that the plugin's library registers. The build adds it, and the descriptor in the
+ * plugin's own directory has none; it may be left out (D-214). A key that this build does not know is warned about and
+ * ignored, and a format version newer than this build reads is refused (D-116).
  */
 struct FPluginDescriptor
 {
-	/** The format version that this build writes and reads. */
+	/** The format version that this build reads. */
 	static constexpr int64 FormatVersion = 1;
 
 	/** The extension of a descriptor's file. */
@@ -53,6 +55,13 @@ struct FPluginDescriptor
 	std::vector<std::string> Dependencies;
 
 	/**
+	 * The names of the classes that the plugin's library registers, each once, as the build wrote them; empty for a
+	 * descriptor that names none, as one written by hand, of whose classes nothing is known before the library is
+	 * loaded.
+	 */
+	std::vector<std::string> Classes;
+
+	/**
 	 * Returns true if a plugin may be called this: ASCII letters and digits, beginning with a letter, but not with
 	 * WhiteWolf in any capitals, which the names of the engine's own libraries begin with, and not a name that Windows
 	 * takes for a device (FFileHelper::FindWindowsDeviceName), under which it keeps no file.
@@ -65,7 +74,7 @@ struct FPluginDescriptor
 	 * @param Text The JSON text of the descriptor.
 	 * @param OutError Set to what is wrong if the text is not a descriptor that this build can read: not JSON, of
 	 *		  another format or a newer version of this one, without a name, a version of the plugin or a list of
-	 *		  dependencies, or with one of them that is not valid.
+	 *		  dependencies, or with one of them, or a list of classes, that is not valid.
 	 * @param OutWarnings Receives a sentence for each key that is not known, which was ignored, if the descriptor is
 	 *		  read.
 	 * @return The descriptor, or nothing if it cannot be read.

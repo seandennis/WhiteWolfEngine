@@ -74,7 +74,8 @@ if(WW_BUILD_TESTS)
             -P "${CMAKE_CURRENT_SOURCE_DIR}/CMake/Tests/ChronoSourceFixesTests.cmake")
 
     # What ww_add_plugin refuses, and what it makes of a plugin that keeps every rule, by calls from a script
-    # and by projects that the test lays out and configures (D-116).
+    # and by projects that the test lays out and configures (D-116), and WritePluginDescriptor.cmake, run as a
+    # script on files that the test lays out (D-214).
     add_test(NAME CMake.BuildsPlugins
         COMMAND "${CMAKE_COMMAND}"
             "-DOUTPUT=${CMAKE_BINARY_DIR}/TestOutput"

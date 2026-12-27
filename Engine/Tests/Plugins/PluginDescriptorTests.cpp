@@ -250,6 +250,81 @@ TEST_SUITE("FPluginDescriptor")
 			"of the engine's own libraries do");
 	}
 
+	TEST_CASE("Parse reads the classes of a descriptor in their order")
+	{
+		// A name need not begin with W, and two names that differ only in their capitals are two names.
+		const std::string Text = MakeDescriptor(
+			R"("Name": "Wheels", "PluginVersion": "1.0.0", "Dependencies": [],
+				"Classes": ["WWheel", "WAxle_2", "_hub", "WWHEEL"])");
+		std::string Error;
+		std::vector<std::string> Warnings;
+
+		const std::optional<FPluginDescriptor> Descriptor = FPluginDescriptor::Parse(Text, Error, Warnings);
+
+		REQUIRE_MESSAGE(Descriptor.has_value(), Error);
+		CHECK(Descriptor->Classes == std::vector<std::string>{"WWheel", "WAxle_2", "_hub", "WWHEEL"});
+		CHECK(Warnings.empty());
+	}
+
+	TEST_CASE("Parse reads a descriptor without classes and one with an empty list as the same")
+	{
+		for (const std::string_view Classes : {"", R"(, "Classes": [])"})
+		{
+			CAPTURE(Classes);
+			std::string Error;
+			std::vector<std::string> Warnings;
+
+			const std::optional<FPluginDescriptor> Descriptor = FPluginDescriptor::Parse(
+				MakeDescriptor(
+					std::format(R"("Name": "Wheels", "PluginVersion": "1.0.0", "Dependencies": []{})", Classes)),
+				Error,
+				Warnings);
+
+			REQUIRE_MESSAGE(Descriptor.has_value(), Error);
+			CHECK(Descriptor->Classes.empty());
+			CHECK(Warnings.empty());
+		}
+	}
+
+	TEST_CASE("Parse refuses classes that are no list of the names of classes")
+	{
+		const auto FindClassesError = [](std::string_view Classes)
+		{
+			return FindParseError(MakeDescriptor(std::format(
+				R"("Name": "Wheels", "PluginVersion": "1.0.0", "Dependencies": [], "Classes": {})", Classes)));
+		};
+		SUBCASE("An object")
+		{
+			CHECK(FindClassesError("{}") == "\"Classes\" must be an array, not an object");
+		}
+		SUBCASE("Null")
+		{
+			CHECK(FindClassesError("null") == "\"Classes\" must be an array, not null");
+		}
+		SUBCASE("A class that is not a string")
+		{
+			CHECK(FindClassesError(R"(["WWheel", 3])") ==
+				"each of \"Classes\" must be the name of a class, not a number");
+		}
+		SUBCASE("A name that no class can have")
+		{
+			for (const std::string_view Name : {"", "2Wheels", "W-heel", "W heel", "WRäder"})
+			{
+				CAPTURE(Name);
+				CHECK(FindClassesError(std::format(R"(["{}"])", Name)) ==
+					std::format("\"{}\" cannot be the name of a class: a name is made of ASCII letters, digits and "
+								"underscores, and does not begin with a digit",
+						Name));
+			}
+		}
+	}
+
+	TEST_CASE("Parse refuses a descriptor that names a class twice")
+	{
+		CHECK(FindParseError(MakeDescriptor(R"("Name": "Wheels", "PluginVersion": "1.0.0", "Dependencies": [],
+				"Classes": ["WWheel", "WAxle", "WWheel"])")) == "the plugin Wheels names its class WWheel twice");
+	}
+
 	TEST_CASE("Parse warns about a key it does not know and reads the rest")
 	{
 		const std::string Text = MakeDescriptor(

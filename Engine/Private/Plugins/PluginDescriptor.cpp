@@ -12,24 +12,28 @@ namespace
 {
 	constexpr std::string_view FormatName = "WhiteWolfPlugin";
 
-	/** The keys of a descriptor, in the order they are written. */
+	/** The keys of a descriptor, in the order they are written, of which the build adds the last. */
 	constexpr std::string_view KnownKeys[] = {
-		"Format", "Version", "Name", "PluginVersion", "Description", "Dependencies"};
+		"Format", "Version", "Name", "PluginVersion", "Description", "Dependencies", "Classes"};
 
 	/** What the names of the engine's own libraries begin with, in small letters. */
 	constexpr std::string_view EngineLibraryPrefix = "whitewolf";
 
+	/** Returns whether a character is an ASCII letter. */
+	bool IsLetter(char Character)
+	{
+		return (Character >= 'a' && Character <= 'z') || (Character >= 'A' && Character <= 'Z');
+	}
+
+	/** Returns whether a character is an ASCII letter or digit. */
+	bool IsLetterOrDigit(char Character)
+	{
+		return IsLetter(Character) || (Character >= '0' && Character <= '9');
+	}
+
 	/** Returns why a plugin cannot be called this, or nothing if it can. */
 	std::optional<std::string> FindNameProblem(std::string_view Name)
 	{
-		const auto IsLetter = [](char Character)
-		{
-			return (Character >= 'a' && Character <= 'z') || (Character >= 'A' && Character <= 'Z');
-		};
-		const auto IsLetterOrDigit = [&IsLetter](char Character)
-		{
-			return IsLetter(Character) || (Character >= '0' && Character <= '9');
-		};
 		if (Name.empty() || !IsLetter(Name.front()) || !std::ranges::all_of(Name, IsLetterOrDigit))
 		{
 			return std::string("a name is made of ASCII letters and digits, and begins with a letter");
@@ -55,6 +59,20 @@ namespace
 			return std::format("it is the device {} to Windows, which keeps no file under it", *Device);
 		}
 		return std::nullopt;
+	}
+
+	/**
+	 * Returns whether a class can be called this. It need not begin with W, which only the header tool asks for: the
+	 * registry takes any name.
+	 */
+	bool CanBeClassName(std::string_view Name)
+	{
+		const auto IsNameCharacter = [](char Character)
+		{
+			return IsLetterOrDigit(Character) || Character == '_';
+		};
+		const bool bBeginsWithDigit = !Name.empty() && IsLetterOrDigit(Name.front()) && !IsLetter(Name.front());
+		return !Name.empty() && !bBeginsWithDigit && std::ranges::all_of(Name, IsNameCharacter);
 	}
 
 	/**
@@ -166,6 +184,39 @@ namespace
 				return std::nullopt;
 			}
 			Descriptor.Dependencies.push_back(Dependency);
+		}
+
+		if (const FJsonValue* const ClassesValue = Json.FindMember("Classes"))
+		{
+			if (!ClassesValue->IsArray())
+			{
+				OutError = DescribeWrongType("Classes", "an array", *ClassesValue);
+				return std::nullopt;
+			}
+			for (const FJsonValue& Element : ClassesValue->GetElements())
+			{
+				if (!Element.IsString())
+				{
+					OutError = std::format(
+						"each of \"Classes\" must be the name of a class, not {}", Element.GetTypeDescription());
+					return std::nullopt;
+				}
+				const std::string& Class = Element.GetString();
+				if (!CanBeClassName(Class))
+				{
+					OutError =
+						std::format("\"{}\" cannot be the name of a class: a name is made of ASCII letters, digits "
+									"and underscores, and does not begin with a digit",
+							Class);
+					return std::nullopt;
+				}
+				if (std::ranges::find(Descriptor.Classes, Class) != Descriptor.Classes.end())
+				{
+					OutError = std::format("the plugin {} names its class {} twice", Descriptor.Name, Class);
+					return std::nullopt;
+				}
+				Descriptor.Classes.push_back(Class);
+			}
 		}
 
 		// The descriptor is read. What follows only warns of what it holds besides.
