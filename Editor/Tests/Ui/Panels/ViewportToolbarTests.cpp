@@ -636,11 +636,11 @@ TEST_SUITE("FViewportToolbar")
 		// back to moving.
 		const auto ChangesGizmoWhileHeld = [&Test](EMouseButton Button, EKey Key)
 		{
-			const EGizmoMode Before = GetSettings(Test).Mode;
+			const EGizmoMode ModeBefore = GetSettings(Test).Mode;
 			PressOnViewport(Test, Button);
 			Test.PressKey(Key);
 			Release(Test, Button);
-			return GetSettings(Test).Mode != Before;
+			return GetSettings(Test).Mode != ModeBefore;
 		};
 		CHECK_FALSE(ChangesGizmoWhileHeld(EMouseButton::Left, EKey::R));
 		CHECK_FALSE(ChangesGizmoWhileHeld(EMouseButton::Left, EKey::Space));

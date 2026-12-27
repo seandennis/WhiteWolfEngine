@@ -1008,9 +1008,9 @@ TEST_SUITE("FContentBrowserPanel drops")
 		Test.DrawFrames(2);
 		const auto GetCrateLocation = [&Test, Crate]()
 		{
-			const WEntity* const Entity = Test.Editor.GetScene().FindEntityById(Crate);
-			REQUIRE(Entity != nullptr);
-			return Entity->GetWorldLocation();
+			const WEntity* const CrateEntity = Test.Editor.GetScene().FindEntityById(Crate);
+			REQUIRE(CrateEntity != nullptr);
+			return CrateEntity->GetWorldLocation();
 		};
 		const FVector Before = GetCrateLocation();
 		const FVector2D Handle = Test.RequireItem("Viewport/Gizmo/X").GetCenter();
