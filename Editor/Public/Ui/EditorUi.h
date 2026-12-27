@@ -144,7 +144,9 @@ public:
 	 * drawn, unless a drop waits to be taken or input waits to be taken in, which are aimed at the picture that was
 	 * shown last. Files dropped in the frame wait to be taken by the first frame that is drawn. The pictures of tiles,
 	 * which nobody sees then, wait. A game that the viewport gave its keys and mouse to is let go of: every key and
-	 * button of its input comes up (D-132).
+	 * button of its input comes up (D-132). The frame counts as one without the keyboard: the first that is drawn with
+	 * it afterwards looks at the content and at the files of the scripts again, as after a visit to another program
+	 * (D-140).
 	 *
 	 * @param Input What the window's keyboard and mouse did since the last frame, of which only the drops of files
 	 * are kept.

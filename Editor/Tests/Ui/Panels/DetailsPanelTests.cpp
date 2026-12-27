@@ -1303,19 +1303,26 @@ TEST_SUITE("FDetailsPanel")
 		CHECK(ChronoVehicleInk > CountDimmedInk(Test, Row(5, "Missing")));
 	}
 
-	TEST_CASE("A missing component that may be a script says how the scripts are built, while a project is open")
+	TEST_CASE("A missing component that may be a script says how the scripts are built, in a project that has some")
 	{
 		const FScopedTempDirectory Directory;
 		const FScopedTestPlugins Plugins;
 		FEditorUiTest Test(SurfaceWidth, SurfaceHeight);
-		bool bHasProject = true;
-		SUBCASE("With a project")
+		bool bCanBuild = false;
+		SUBCASE("In a project with a file of scripts")
+		{
+			CreateTestProject(Test.Editor, Directory.GetPath());
+			const FCommandResult Created =
+				Test.Editor.ExecuteCommand("Script.Create", ParseTestJson(R"({"Name": "Mover"})"));
+			REQUIRE_MESSAGE(Created.HasSucceeded(), Created.GetError());
+			bCanBuild = true;
+		}
+		SUBCASE("In a project without one, where no build can begin")
 		{
 			CreateTestProject(Test.Editor, Directory.GetPath());
 		}
-		SUBCASE("Without one, where scripts cannot be built")
+		SUBCASE("Without a project, where none can either")
 		{
-			bHasProject = false;
 		}
 		std::string Error;
 		REQUIRE_MESSAGE(FPluginManager::Activate({"TestPluginBase"}, Error), Error);
@@ -1340,8 +1347,8 @@ TEST_SUITE("FDetailsPanel")
 		REQUIRE(Test.HasItem(Row(4, "Missing")));
 		CHECK_FALSE(Test.HasItem(Row(2, "Missing/Build")));
 		CHECK_FALSE(Test.HasItem(Row(3, "Missing/Build")));
-		REQUIRE(Test.HasItem(Row(4, "Missing/Build")) == bHasProject);
-		if (bHasProject)
+		REQUIRE(Test.HasItem(Row(4, "Missing/Build")) == bCanBuild);
+		if (bCanBuild)
 		{
 			CHECK(CountDimmedInk(Test, Row(4, "Missing/Build")) > 0);
 			CHECK(Test.RequireItem(Row(4, "Missing/Build")).Top >= Test.RequireItem(Row(4, "Missing")).Bottom);

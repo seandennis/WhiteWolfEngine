@@ -4,6 +4,7 @@
 #include "Logging/LogMessage.h"
 #include "Logging/MemoryLogSink.h"
 #include "Math/Color.h"
+#include "Scripts/ScriptBuild.h"
 #include "Ui/ImGuiLibrary.h"
 #include "Ui/ImportQueue.h"
 #include "Ui/Panels/OutputLogPanel.h"
@@ -12,6 +13,7 @@
 #include "Ui/UiProgress.h"
 #include "Ui/UiRectangle.h"
 #include "Ui/UiRequests.h"
+#include "Ui/UiScriptsStatus.h"
 #include "Ui/UiText.h"
 #include "Ui/UiThumbnails.h"
 
@@ -24,7 +26,7 @@
 
 namespace
 {
-	/** How wide the tooltip that shows a problem whole is at most, in heights of a letter. */
+	/** How wide a tooltip of the bar is at most, in heights of a letter. */
 	constexpr float TooltipWidth = 40.0f;
 
 	/** The problem is shown on one line. */
@@ -33,30 +35,51 @@ namespace
 	/** How wide the bar that shows how far the work being done has got is, in heights of a letter. */
 	constexpr float ProgressBarWidth = 6.0f;
 
+	/**
+	 * How far what the bar says of the scripts is from the work beside it, in heights of a letter: more than a blank,
+	 * so that the two do not read as one phrase.
+	 */
+	constexpr float ScriptsGapWidth = 1.0f;
+
 	/** Returns how wide a text is as the bar draws it. */
 	float MeasureText(std::string_view Text)
 	{
 		return ImGui::CalcTextSize(Text.data(), Text.data() + Text.size()).x;
 	}
 
-	/** Work that the user interface does a part of in each frame, as the bar says it. */
+	/** Writes a text over an item that has none of its own, in the colour that the Output Log gives its problems. */
+	void DrawColoredText(const ImVec2& Corner, std::string_view Text, ELogVerbosity Verbosity)
+	{
+		const std::optional<FColor> Color = FOutputLogPanel::GetLineColor(Verbosity);
+		WW_CHECK(Color.has_value());
+		ImGui::GetWindowDrawList()->AddText(
+			Corner, IM_COL32(Color->R, Color->G, Color->B, Color->A), Text.data(), Text.data() + Text.size());
+	}
+
+	/** Work that goes on while the user interface is drawn, as the bar says it. */
 	struct FTask
 	{
-		/** What the item of the work is named after: "Importing" or "Pictures". */
+		/** What the item of the work is named after: "Importing", "Scripts" or "Pictures". */
 		std::string_view Name;
 		std::string Text;
-		FUiProgress Progress;
+
+		/** How far it has got, or nothing where nobody knows how much of it there is. */
+		std::optional<FUiProgress> Progress;
 	};
 
 	/**
-	 * Returns the work that is being done: the files that were dropped, which are imported first, or else the pictures
-	 * of the tiles of the Content Browser. Nothing while there is none.
+	 * Returns the work that is being done: the files that were dropped, which are imported first, or else a build of
+	 * the scripts, or else the pictures of the tiles of the Content Browser. Nothing while there is none.
 	 */
 	std::optional<FTask> FindTask(const FUiFrame& Frame)
 	{
 		if (const std::optional<FUiProgress> Imports = Frame.Imports.GetProgress())
 		{
 			return FTask{"Importing", Imports->Describe("Importing"), *Imports};
+		}
+		if (const FScriptBuild* const Build = Frame.Editor.GetScriptBuild(); Build != nullptr && Build->IsRunning())
+		{
+			return FTask{"Scripts", "Building scripts", std::nullopt};
 		}
 		if (const std::optional<FUiProgress> Pictures = Frame.Thumbnails.GetProgress())
 		{
@@ -87,33 +110,98 @@ void FStatusBar::Draw(FUiFrame& Frame)
 		Bar.Bottom = Corner.y + Size.y;
 		Frame.Items.Add("StatusBar", Bar);
 
-		// The work that is being done has the right end of the bar, and the problem the room that it leaves.
+		// The work that is being done has the right end of the bar, how it stands with the scripts the room left of
+		// that, and the problem the room that the two leave.
 		Refresh(Frame.Editor);
 		const ImVec2 Start = ImGui::GetCursorScreenPos();
 		const float Room = ImGui::GetContentRegionAvail().x;
 		const std::optional<FTask> Task = FindTask(Frame);
-		const float TasksWidth = Task.has_value()
-			? MeasureText(Task->Text) + Style.ItemSpacing.x + ImGui::GetFontSize() * ProgressBarWidth
-			: 0.0f;
-		DrawProblem(Frame, Task.has_value() ? std::max(0.0f, Room - TasksWidth - Style.ItemSpacing.x) : Room);
+		float TasksStart = Room;
 		if (Task.has_value())
 		{
-			ImGui::SetCursorScreenPos(ImVec2(Start.x + Room - TasksWidth, Start.y));
+			TasksStart -= MeasureText(Task->Text);
+			if (Task->Progress.has_value())
+			{
+				TasksStart -= Style.ItemSpacing.x + ImGui::GetFontSize() * ProgressBarWidth;
+			}
+		}
+		const std::optional<FUiScriptsStatus> Scripts = FUiScriptsStatus::Find(Frame.Editor);
+		float ScriptsStart = TasksStart;
+		if (Scripts.has_value())
+		{
+			ScriptsStart -=
+				MeasureText(Scripts->Text) + (Task.has_value() ? ImGui::GetFontSize() * ScriptsGapWidth : 0.0f);
+		}
+		const bool bIsRoomTaken = Task.has_value() || Scripts.has_value();
+		DrawProblem(Frame, bIsRoomTaken ? std::max(0.0f, ScriptsStart - Style.ItemSpacing.x) : Room);
+		if (Scripts.has_value())
+		{
+			ImGui::SetCursorScreenPos(ImVec2(Start.x + ScriptsStart, Start.y));
+			DrawScripts(Frame, *Scripts);
+		}
+		if (Task.has_value())
+		{
+			ImGui::SetCursorScreenPos(ImVec2(Start.x + TasksStart, Start.y));
 			DrawTasks(Frame, Task->Name, Task->Text, Task->Progress);
 		}
 	}
 	ImGui::End();
 }
 
-void FStatusBar::DrawTasks(FUiFrame& Frame, std::string_view Name, const std::string& Text, const FUiProgress& Progress)
+void FStatusBar::DrawTasks(
+	FUiFrame& Frame, std::string_view Name, const std::string& Text, const std::optional<FUiProgress>& Progress)
 {
 	ImGui::BeginGroup();
 	ImGui::TextUnformatted(Text.c_str());
-	ImGui::SameLine();
-	const float Fraction = static_cast<float>(Progress.DoneCount) / static_cast<float>(Progress.Count);
-	ImGui::ProgressBar(Fraction, ImVec2(ImGui::GetFontSize() * ProgressBarWidth, ImGui::GetTextLineHeight()), "");
+	if (Progress.has_value())
+	{
+		ImGui::SameLine();
+		const float Fraction = static_cast<float>(Progress->DoneCount) / static_cast<float>(Progress->Count);
+		ImGui::ProgressBar(Fraction, ImVec2(ImGui::GetFontSize() * ProgressBarWidth, ImGui::GetTextLineHeight()), "");
+	}
 	ImGui::EndGroup();
 	Frame.Items.NameLastItem(std::format("StatusBar/Tasks/{}", Name));
+}
+
+void FStatusBar::DrawScripts(FUiFrame& Frame, const FUiScriptsStatus& Status)
+{
+	// The text is written over the item, as that of the problem is, so that the item is as wide as the text and has
+	// the colour that says how it stands.
+	const ImVec2 TextCorner = ImGui::GetCursorScreenPos();
+	const bool bWasClicked =
+		ImGui::Selectable("##Scripts", false, ImGuiSelectableFlags_None, ImVec2(MeasureText(Status.Text), 0.0f));
+	Frame.Items.NameLastItem("StatusBar/Scripts");
+	if (Status.Severity.has_value())
+	{
+		DrawColoredText(TextCorner, Status.Text, *Status.Severity);
+	}
+	else
+	{
+		ImGui::GetWindowDrawList()->AddText(TextCorner, ImGui::GetColorU32(ImGuiCol_Text), Status.Text.c_str());
+	}
+
+	if (ImGui::BeginItemTooltip())
+	{
+		ImGui::PushTextWrapPos(ImGui::GetFontSize() * TooltipWidth);
+		if (!Status.Reason.empty())
+		{
+			ImGui::TextUnformatted(Status.Reason.data(), Status.Reason.data() + Status.Reason.size());
+			Frame.Items.NameLastItem("StatusBar/Scripts/Why");
+		}
+		if (Status.bAsksForBuild)
+		{
+			ImGui::TextUnformatted(FUiScriptsStatus::HowToBuild);
+			Frame.Items.NameLastItem("StatusBar/Scripts/Build");
+		}
+		ImGui::PopTextWrapPos();
+		ImGui::TextDisabled("Click to show the Output Log");
+		ImGui::EndTooltip();
+	}
+
+	if (bWasClicked)
+	{
+		Frame.Requests.bShowOutputLog = true;
+	}
 }
 
 void FStatusBar::Refresh(const FEditor& Editor)
@@ -165,12 +253,7 @@ void FStatusBar::DrawProblem(FUiFrame& Frame, float Width)
 	const bool bWasClicked =
 		ImGui::Selectable("##Problem", false, ImGuiSelectableFlags_None, ImVec2(MeasureText(ShownLine), 0.0f));
 	Frame.Items.NameLastItem("StatusBar/Problem");
-	const std::optional<FColor> Color = FOutputLogPanel::GetLineColor(Problem->Verbosity);
-	WW_CHECK(Color.has_value());
-	ImGui::GetWindowDrawList()->AddText(TextCorner,
-		IM_COL32(Color->R, Color->G, Color->B, Color->A),
-		ShownLine.data(),
-		ShownLine.data() + ShownLine.size());
+	DrawColoredText(TextCorner, ShownLine, Problem->Verbosity);
 
 	// The whole of it while the mouse is over it, also where it is cut short.
 	if (ImGui::BeginItemTooltip())
