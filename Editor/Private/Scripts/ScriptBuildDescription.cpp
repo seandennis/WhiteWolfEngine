@@ -121,20 +121,20 @@ std::filesystem::path FScriptBuildDescription::GetEngineFile()
 std::optional<FScriptBuildDescription> FScriptBuildDescription::LoadFromFile(
 	const std::filesystem::path& Path, std::string& OutError)
 {
-	std::string Text;
-	if (!FFileHelper::LoadFileToString(Path, Text, OutError))
+	std::string FileText;
+	if (!FFileHelper::LoadFileToString(Path, FileText, OutError))
 	{
 		return std::nullopt;
 	}
 
 	FScriptBuildDescription Description;
 	std::string ParseError;
-	if (!Parse(Text, Description, ParseError))
+	if (!Parse(FileText, Description, ParseError))
 	{
 		OutError = std::format("{}: {}", FFileHelper::PathToUtf8(Path), ParseError);
 		return std::nullopt;
 	}
-	Description.Text = std::move(Text);
+	Description.Text = std::move(FileText);
 	std::error_code ErrorCode;
 	Description.File = std::filesystem::absolute(Path, ErrorCode);
 	if (ErrorCode)

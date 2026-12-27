@@ -505,8 +505,8 @@ std::unique_ptr<FGameModule> FGameModule::Load(
 	}
 	std::vector<WClass*> NewClasses(
 		RegisteredClasses.begin() + static_cast<std::ptrdiff_t>(ClassCountBefore), RegisteredClasses.end());
-	const std::optional<std::filesystem::path> CodeFile = FNativeLibrary::FindFile(*LoadedLibrary);
-	if (!CodeFile.has_value())
+	const std::optional<std::filesystem::path> LoadedCodeFile = FNativeLibrary::FindFile(*LoadedLibrary);
+	if (!LoadedCodeFile.has_value())
 	{
 		OutError = std::format("the system does not say which file the library of the game module is, loaded from '{}'",
 			FFileHelper::PathToUtf8(LibraryFile));
@@ -517,7 +517,7 @@ std::unique_ptr<FGameModule> FGameModule::Load(
 	if (!CheckRegisteredClasses(*Stamp, NewClasses, OutError))
 	{
 		// What the library's code gave the log as it was loaded would be called after the code is gone.
-		const FLogModuleUse LogUse = FLogModuleUse::Remove(*CodeFile);
+		const FLogModuleUse LogUse = FLogModuleUse::Remove(*LoadedCodeFile);
 		if (LogUse.SinkCount > 0 || LogUse.bHasFatalErrorHandler)
 		{
 			OutError += std::format("; what its code had given the log was taken out of it, {} sinks{}",
@@ -536,7 +536,7 @@ std::unique_ptr<FGameModule> FGameModule::Load(
 		FFileHelper::PathToUtf8(LibraryFile),
 		NewClasses.size());
 	return std::make_unique<FGameModule>(
-		FLoadedLibrary{std::move(*LoadedLibrary), LibraryFile, *CodeFile, std::move(NewClasses)});
+		FLoadedLibrary{std::move(*LoadedLibrary), LibraryFile, *LoadedCodeFile, std::move(NewClasses)});
 }
 
 FGameModule::FGameModule(FLoadedLibrary InLibrary)
