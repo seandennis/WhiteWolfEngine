@@ -73,6 +73,18 @@ if(WW_BUILD_TESTS)
             "-DOUTPUT=${CMAKE_BINARY_DIR}/TestOutput"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/CMake/Tests/ChronoSourceFixesTests.cmake")
 
+    # What ww_add_plugin refuses, and what it makes of a plugin that keeps every rule, by calls from a script
+    # and by projects that the test lays out and configures (D-116).
+    add_test(NAME CMake.BuildsPlugins
+        COMMAND "${CMAKE_COMMAND}"
+            "-DOUTPUT=${CMAKE_BINARY_DIR}/TestOutput"
+            "-DGENERATOR=${CMAKE_GENERATOR}"
+            "-DGENERATOR_PLATFORM=${CMAKE_GENERATOR_PLATFORM}"
+            "-DGENERATOR_TOOLSET=${CMAKE_GENERATOR_TOOLSET}"
+            "-DGENERATOR_INSTANCE=${CMAKE_GENERATOR_INSTANCE}"
+            "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/CMake/Tests/PluginBuildTests.cmake")
+
     # What a build of a game module is made from and what it makes: the files that this build has left are
     # checked, WriteGameModuleStamp.cmake is run as a script, and ww_add_game_module and CMake/GameModule
     # are given what they refuse (D-136). The whole build comes first.

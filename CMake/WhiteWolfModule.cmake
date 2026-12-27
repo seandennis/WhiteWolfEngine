@@ -287,12 +287,14 @@ endfunction()
 #
 # Declares a plugin (docs/DECISIONS.md, D-116): a module (see ww_add_module) built from the
 # directory that calls this function, which holds the plugin's descriptor, <name>.wwplugin, beside
-# Public/ and Private/. The descriptor is read here, by the rules by which the engine reads it
-# (FPluginDescriptor), so that a plugin of the build is never left out when it is loaded: its "Name"
-# must be <name>, and every plugin that it names among its "Dependencies" must be a plugin of this
-# build, declared before it. The plugin is linked to each of them, and the configuration fails at
-# its end if the plugin links to any other plugin (ww_check_plugin_links), so that the plugins it
-# declares and those it links are the same. Editing the descriptor configures the build again.
+# Public/ and Private/. The descriptor is read here, and each of its members is checked as the engine
+# checks it (FPluginDescriptor), with its type, so that a plugin of the build is not left out for one of
+# them when it is loaded. CMake's reader of JSON takes some texts that the engine's refuses, as those
+# that D-116 names. The descriptor's "Name" must be <name>, and every plugin that it names among its
+# "Dependencies" must be a plugin of this build, declared before it. The plugin is linked to each of
+# them, and the configuration fails at its end if the plugin links to any other plugin
+# (ww_check_plugin_links), so that the plugins it declares and those it links are the same. Editing the
+# descriptor configures the build again.
 # The build copies the descriptor into Plugins/ beside the binaries, where FPluginManager looks for
 # it, and the plugin's library is built beside the binaries, where the system finds what it needs.
 # The plugin's own tests, <name>Tests, are built from its Tests/ directory. The plugin is added to
@@ -336,21 +338,29 @@ function(ww_add_plugin name)
         message(FATAL_ERROR
             "ww_add_plugin(${name}): ${descriptor} is not a plugin's descriptor: \"Format\" must be \"WhiteWolfPlugin\"")
     endif()
-    # The format version that this build reads, FPluginDescriptor::FormatVersion.
+    # The format version that this build reads, FPluginDescriptor::FormatVersion. The types of this member and
+    # of the name are asked too, as the engine asks them: GET gives a text and a number the same, and a
+    # boolean as ON or OFF.
     string(JSON format_version ERROR_VARIABLE json_error GET "${descriptor_text}" Version)
-    if(json_error OR NOT format_version STREQUAL "1")
+    string(JSON version_type ERROR_VARIABLE type_error TYPE "${descriptor_text}" Version)
+    if(json_error OR type_error OR NOT version_type STREQUAL "NUMBER" OR NOT format_version STREQUAL "1")
         message(FATAL_ERROR "ww_add_plugin(${name}): the \"Version\" of ${descriptor} must be 1")
     endif()
     string(JSON descriptor_name ERROR_VARIABLE json_error GET "${descriptor_text}" Name)
-    if(json_error OR NOT descriptor_name STREQUAL name)
+    string(JSON name_type ERROR_VARIABLE type_error TYPE "${descriptor_text}" Name)
+    if(json_error OR type_error OR NOT name_type STREQUAL "STRING" OR NOT descriptor_name STREQUAL name)
         message(FATAL_ERROR "ww_add_plugin(${name}): the \"Name\" of ${descriptor} must be \"${name}\"")
     endif()
 
     # Three whole numbers without signs or leading zeros, each of which fits 32 bits with a sign
-    # (FVersion::Parse). Their digits are compared as text, which is right for numbers of as many.
+    # (FVersion::Parse). Their digits are compared as text, which is right for numbers of as many. A pattern
+    # sees a text only up to a character U+0000, which an escape can put into one, so what it matched is held
+    # against the whole text.
     string(JSON plugin_version ERROR_VARIABLE json_error GET "${descriptor_text}" PluginVersion)
     set(version_problem OFF)
     if(json_error OR NOT plugin_version MATCHES "^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$")
+        set(version_problem ON)
+    elseif(NOT CMAKE_MATCH_0 STREQUAL plugin_version)
         set(version_problem ON)
     else()
         string(REPLACE "." ";" version_parts "${plugin_version}")
