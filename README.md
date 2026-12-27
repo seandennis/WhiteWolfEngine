@@ -42,7 +42,7 @@ cmake --workflow --preset windows-debug
 
 That one command configures the project, builds it and runs every test. Use `windows-release` for an optimised build.
 
-The first build also builds Project Chrono, the physics library of the ChronoPhysics plugin, once for each configuration: the first configure downloads it (568 MiB) and configures it, and the build builds its core library before the plugin. On a machine of 8 cores, with Chrono's build limited to 4 compiles at once as it is, that took 6 minutes to configure, 4 of them to download and unpack, and 11 to 17 minutes to build Chrono for each configuration; Chrono is not built again until what decides its build changes. `cmake --workflow --preset windows-no-plugins-debug` builds and tests with every plugin off, which downloads and builds nothing of Chrono.
+The first build also builds Project Chrono, the physics library of the ChronoPhysics plugin, once for each configuration: the first configure downloads it (568 MiB) and configures it, and the build builds its core library before the plugin. On a machine of 8 cores, with Chrono's build limited to 4 compiles at once as it is, that took 6 minutes to configure, 4 of them to download and unpack, and, while two other builds ran on the machine, 32 minutes to build Chrono's Debug and 19 to build its Release; Chrono's Debug is compiled with optimization too, without which physics in a Debug build is several times as slow (D-124). Chrono is not built again until what decides its build changes. `cmake --workflow --preset windows-no-plugins-debug` builds and tests with every plugin off, which downloads and builds nothing of Chrono.
 
 To work in Visual Studio, open the solution in `Build/windows/` after the first configure: `WhiteWolfEngine.slnx` with Visual Studio 2026, `WhiteWolfEngine.sln` with Visual Studio 2022. Everything else (individual steps, running single tests, the Linux cross-check presets) is described in [`AGENTS.md`](AGENTS.md).
 
@@ -105,7 +105,7 @@ The tool `Editor.ListCommands` describes all the others. A session usually begin
 | [Dear ImGui](https://github.com/ocornut/imgui) | 1.93.0, docking branch | MIT | Laying out the editor's user interface (not part of exported games) |
 | [glslang](https://github.com/KhronosGroup/glslang) | 16.6.0 | BSD-3-Clause, Apache-2.0, MIT | Compiles shaders to SPIR-V during the build (not shipped) |
 | [doctest](https://github.com/doctest/doctest) | 2.5.3 | MIT | Unit tests (not shipped) |
-| [Project Chrono](https://github.com/projectchrono/chrono) | 10.0.0 | BSD-3-Clause; the parts compiled into its core: Bullet (zlib), GIMPACT (taken under its BSD option), ConvexDecomposition (BSD-style and MIT), HACD (BSD-3-Clause), HACDv2 (MIT and zlib), tinyobjloader (MIT), libstl (MIT) | Rigid body dynamics and collision, for the ChronoPhysics plugin only |
+| [Project Chrono](https://github.com/projectchrono/chrono) | 10.0.0, with one line fixed as upstream fixed it later (D-124) | BSD-3-Clause; the parts compiled into its core: Bullet (zlib), GIMPACT (taken under its BSD option), ConvexDecomposition (BSD-style and MIT), HACD (BSD-3-Clause), HACDv2 (MIT and zlib), tinyobjloader (MIT), libstl (MIT) | Rigid body dynamics and collision, for the ChronoPhysics plugin only |
 | [Eigen](https://gitlab.com/libeigen/eigen) | 5.0.1 | MPL-2.0 | The linear algebra Project Chrono is written on, for the ChronoPhysics plugin only |
 
 Dependencies are downloaded at configure time, pinned to exact commits. See [`docs/DECISIONS.md`](docs/DECISIONS.md) for why each was chosen.

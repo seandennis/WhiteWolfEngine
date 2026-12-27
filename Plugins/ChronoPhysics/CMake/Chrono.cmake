@@ -1,13 +1,15 @@
 # Project Chrono for the ChronoPhysics plugin (D-124).
 #
 # Chrono 10.0.0 cannot be added to this build as a subproject: its CMake uses CMAKE_SOURCE_DIR and CMAKE_BINARY_DIR
-# throughout and sets properties on Eigen's target. So it is only downloaded here, configured as a project of its own
-# while the engine is configured, and its core library is built for one configuration at a time while the engine is
-# built, by the target BuildChronoCore, which runs BuildChrono.cmake beside this file.
+# throughout and sets properties on Eigen's target. So it is only downloaded here, its source is put right where
+# upstream has since fixed it (ChronoSourceFixes.cmake beside this file), it is configured as a project of its own while
+# the engine is configured, and its core library is built for one configuration at a time while the engine is built, by
+# the target BuildChronoCore, which runs BuildChrono.cmake beside this file.
 #
-# What decides how Chrono is built is this file, BuildChrono.cmake, the generator and the compiler, and nothing else.
-# Chrono's configure keeps a stamp of all but BuildChrono.cmake (WhiteWolfConfigure.stamp in its build tree), and
-# continuous integration keeps Chrono's build in a cache whose key is a hash of that stamp and of BuildChrono.cmake.
+# What decides how Chrono is built is this file, ChronoSourceFixes.cmake, BuildChrono.cmake, the generator and the
+# compiler, and nothing else. Chrono's configure keeps a stamp of all but BuildChrono.cmake (WhiteWolfConfigure.stamp in
+# its build tree), and continuous integration keeps Chrono's build in a cache whose key is a hash of that stamp and of
+# BuildChrono.cmake.
 #
 # Sets:
 #   WW_CHRONO_SOURCE_DIR    Chrono's sources
@@ -21,6 +23,7 @@
 # and declares the target BuildChronoCore.
 
 include(FetchContent)
+include("${CMAKE_CURRENT_LIST_DIR}/ChronoSourceFixes.cmake")
 
 # Chrono is built in its Debug or its Release for each configuration of the engine, in one build tree, which takes a
 # generator of several configurations. Asked before anything is downloaded.
@@ -34,7 +37,8 @@ endif()
 
 # Project Chrono: rigid body dynamics and collision for the ChronoPhysics plugin (BSD-3-Clause). Release 10.0.0.
 # Downloaded only: Chrono cannot be a subproject (D-124), so it is configured and built as a project of its own. The
-# archive of the pinned commit is checked by its hash (D-005).
+# archive of the pinned commit is checked by its hash (D-005), and 10.0.0 is built with the fixes of
+# ChronoSourceFixes.cmake, which are made in the downloaded source.
 FetchContent_Declare(chrono
     URL https://github.com/projectchrono/chrono/archive/9faf13dd8f1128dd75ed233a9627027b0422c3f7.tar.gz
     URL_HASH SHA256=20f35ae6b56830cecfdccabada6a751a79a1ddb5fe3e3a5a009d1762d8beb376
@@ -56,6 +60,8 @@ set(WW_CHRONO_BUILD_DIR "${chrono_BINARY_DIR}")
 set(WW_EIGEN_SOURCE_DIR "${eigen_SOURCE_DIR}")
 set(WW_CHRONO_INSTALL_DIR "${FETCHCONTENT_BASE_DIR}/chrono-install")
 
+ww_apply_chrono_source_fixes("${WW_CHRONO_SOURCE_DIR}")
+
 # Chrono names its Debug library with the postfix _d, on every system (DEBUG_POSTFIX in its src/chrono/CMakeLists.txt).
 foreach(config DEBUG RELEASE)
     if(config STREQUAL "DEBUG")
@@ -70,6 +76,15 @@ foreach(config DEBUG RELEASE)
         set(WW_CHRONO_LINK_FILE_${config} "${WW_CHRONO_RUNTIME_FILE_${config}}")
     endif()
 endforeach()
+
+# What Chrono's Debug is compiled with, C and C++ alike: optimized, with debugging symbols. As CMake compiles Debug, the
+# plugin's tests ran about seven times as long. It stays a Debug library, with the C runtime and the assertions of one,
+# and goes without MSVC's run-time checks (/RTC1), which the compiler refuses together with optimization (D-124).
+if(MSVC)
+    set(chrono_debug_flags "/Zi /O2 /Ob2")
+else()
+    set(chrono_debug_flags "-g -O2")
+endif()
 
 # Writes the settings of Chrono's configure as a script of set() commands for its first configure (cmake -C), into
 # <out_var>: Chrono's options as Chrono 10.0.0 names them, the engine's compilers and the sanitizers' flags.
@@ -105,6 +120,9 @@ function(ww_describe_chrono_configure out_var)
     string(APPEND text "set(EIGEN3_INCLUDE_DIR \"${WW_EIGEN_SOURCE_DIR}\" CACHE PATH \"\")\n")
     # Chrono's configurations; the engine's RelWithDebInfo and MinSizeRel use its Release.
     string(APPEND text "set(CMAKE_CONFIGURATION_TYPES \"Debug;Release\" CACHE STRING \"\")\n")
+    # An optimized Debug, for the reason above. ww_check_chrono_debug_flags sees that Chrono's configure kept it.
+    string(APPEND text "set(CMAKE_C_FLAGS_DEBUG \"${chrono_debug_flags}\" CACHE STRING \"\")\n")
+    string(APPEND text "set(CMAKE_CXX_FLAGS_DEBUG \"${chrono_debug_flags}\" CACHE STRING \"\")\n")
 
     # A Visual Studio generator takes its compiler from the generator, its platform and its toolset. Any other is given
     # the engine's C++ compiler and the C compiler of the same family, because the engine enables no C and Chrono
@@ -170,18 +188,43 @@ function(ww_check_chrono_config log_file)
     endforeach()
 endfunction()
 
+# Stops the configure unless the cache that Chrono's configure wrote holds the flags of Debug that it was given, so that
+# an update of Chrono whose CMake puts others there cannot make its Debug slow again unseen.
+function(ww_check_chrono_debug_flags log_file)
+    set(cache_file "${WW_CHRONO_BUILD_DIR}/CMakeCache.txt")
+    foreach(name CMAKE_C_FLAGS_DEBUG CMAKE_CXX_FLAGS_DEBUG)
+        file(STRINGS "${cache_file}" lines REGEX "^${name}:STRING=")
+        list(LENGTH lines line_count)
+        if(line_count EQUAL 1)
+            string(REGEX REPLACE "^${name}:STRING=" "" value "${lines}")
+            set(found "it holds \"${value}\"")
+        else()
+            set(value "")
+            set(found "it has no such entry")
+        endif()
+        if(NOT value STREQUAL chrono_debug_flags)
+            message(FATAL_ERROR
+                "Project Chrono's configure did not keep ${name} as \"${chrono_debug_flags}\" in ${cache_file}: "
+                "${found}. The ChronoPhysics plugin builds Chrono's Debug with optimization, without which its tests "
+                "take many times as long. What the configure printed is in ${log_file} (D-124).")
+        endif()
+    endforeach()
+endfunction()
+
 # Configures Chrono into WW_CHRONO_BUILD_DIR, unless the stamp there says that it was configured with the same
 # settings, and sets WW_CHRONO_CONFIGURE_KEY to a hash of them, which BuildChrono.cmake keeps with what it builds.
 function(ww_configure_chrono)
     ww_describe_chrono_configure(initial_cache)
 
-    # What decides Chrono's build: this file, with the pinned versions and the options, the settings above, and the
-    # generator and compiler of the engine. The compiler's major version is enough: a newer compiler of the same
-    # major version builds what links with the same library.
+    # What decides Chrono's build: this file, with the pinned versions and the options, the fixes of Chrono's source,
+    # the settings above, and the generator and compiler of the engine. The compiler's major version is enough: a newer
+    # compiler of the same major version builds what links with the same library.
     file(SHA256 "${CMAKE_CURRENT_FUNCTION_LIST_FILE}" this_file_hash)
+    file(SHA256 "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ChronoSourceFixes.cmake" source_fixes_hash)
     string(REGEX MATCH "^[0-9]+" compiler_major_version "${CMAKE_CXX_COMPILER_VERSION}")
     string(CONCAT key_text
         "Chrono.cmake: ${this_file_hash}\n"
+        "ChronoSourceFixes.cmake: ${source_fixes_hash}\n"
         "Generator: ${CMAKE_GENERATOR}\n"
         "Generator platform: ${CMAKE_GENERATOR_PLATFORM}\n"
         "Generator toolset: ${CMAKE_GENERATOR_TOOLSET}\n"
@@ -238,6 +281,7 @@ function(ww_configure_chrono)
     # A configure whose check fails is done again from the start the next time, whatever made the check fail.
     file(REMOVE "${stamp_file}")
     ww_check_chrono_config("${log_file}")
+    ww_check_chrono_debug_flags("${log_file}")
     file(WRITE "${stamp_file}" "${key_text}")
 
     string(SHA256 key "${key_text}")

@@ -17,8 +17,10 @@ jobs:
     name: Windows MSVC (${{ matrix.toolchain.name }}, ${{ matrix.configuration }})
     runs-on: ${{ matrix.toolchain.image }}
     # The jobs with plugins build Project Chrono, which takes longer than an hour on a hosted
-    # runner when its build is not in the cache yet (D-124).
-    timeout-minutes: 120
+    # runner when its build is not in the cache yet, and longer again since its Debug is compiled
+    # with optimization. A job that ended while it built Chrono would save nothing in the cache,
+    # and every run after it would end at the same place (D-124).
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -59,11 +61,12 @@ jobs:
       - name: Configure
         run: cmake --preset windows
       # Project Chrono's core library, which the ChronoPhysics plugin links, is kept in the cache
-      # under what decides how it is built: the stamp of Chrono's configure, which holds a hash of
-      # Chrono.cmake, the generator, the compiler and Chrono's settings, and BuildChrono.cmake, the
-      # two of which make the stamp of the build (D-124). So whatever restores the cache builds
-      # nothing of Chrono, and whatever builds it saves it. It is built in a step of its own and
-      # saved at once, so that a failed test, a timeout or a cancelled run after it still keeps it.
+      # under what decides how it is built: the stamp of Chrono's configure, which holds hashes of
+      # Chrono.cmake and ChronoSourceFixes.cmake, the generator, the compiler and Chrono's
+      # settings, and BuildChrono.cmake, the two of which make the stamp of the build (D-124). So
+      # whatever restores the cache builds nothing of Chrono, and whatever builds it saves it. It is
+      # built in a step of its own and saved at once, so that a failed test, a timeout or a
+      # cancelled run after it still keeps it.
       - name: Restore Project Chrono's build
         id: chrono-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -122,7 +125,7 @@ jobs:
     name: Linux development build (${{ matrix.preset }})
     runs-on: ubuntu-24.04
     # As the Windows jobs with plugins (D-124).
-    timeout-minutes: 120
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:

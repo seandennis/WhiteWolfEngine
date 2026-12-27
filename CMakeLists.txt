@@ -67,6 +67,12 @@ if(WW_BUILD_TESTS)
             "-DOUTPUT=${CMAKE_BINARY_DIR}/TestOutput"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/CMake/Tests/StalePluginDescriptorsTests.cmake")
 
+    # ww_fix_pinned_source, run as a script on files that the test writes, also where every plugin is off.
+    add_test(NAME CMake.FixesPinnedSources
+        COMMAND "${CMAKE_COMMAND}"
+            "-DOUTPUT=${CMAKE_BINARY_DIR}/TestOutput"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/CMake/Tests/ChronoSourceFixesTests.cmake")
+
     # What a build of a game module is made from and what it makes: the files that this build has left are
     # checked, WriteGameModuleStamp.cmake is run as a script, and ww_add_game_module and CMake/GameModule
     # are given what they refuse (D-136). The whole build comes first.
