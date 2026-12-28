@@ -187,4 +187,25 @@ TEST_SUITE("FRenderTarget")
 		CHECK(FRenderDevice::Create(FRenderDeviceDescription(), Error) == nullptr);
 		CHECK(CountLoggedErrors(Capture) == 0);
 	}
+
+	TEST_CASE("The graphics card is not lost when a render target is cleared and destroyed at once")
+	{
+		const FScopedLogCapture Capture;
+
+		// Programs that did the same without FTextureClears keeping the texture that it clears lost the card after 56
+		// to 128 devices on the machine where that was seen, so a hundred show the loss often there, and not always. A
+		// driver that does not lose the card shows nothing here.
+		constexpr int32 DeviceCount = 100;
+		for (int32 OpenedDeviceCount = 0; OpenedDeviceCount < DeviceCount; ++OpenedDeviceCount)
+		{
+			INFO("Devices opened before this one: ", OpenedDeviceCount);
+			const std::unique_ptr<FRenderDevice> Device = CreateValidatedDevice();
+			const std::unique_ptr<FRenderTarget> Target = CreateTestTarget(*Device, 4, 4);
+
+			// Nothing is read back, as that would wait for the card. The target goes first, then the device.
+			Target->Clear(FLinearColor(1.0f, 0.0f, 0.0f));
+		}
+
+		CHECK(CountLoggedErrors(Capture) == 0);
+	}
 }

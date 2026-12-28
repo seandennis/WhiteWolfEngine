@@ -2,6 +2,7 @@
 
 #include "Rendering/ShaderLibrary.h"
 #include "Rendering/StaticMeshVertex.h"
+#include "Rendering/TextureClears.h"
 
 #include <cstddef>
 #include <span>
@@ -96,9 +97,7 @@ bool FShadowMaps::Initialize(std::shared_ptr<FRenderContext> InContext)
 
 	nvrhi::ICommandList& CommandList = *Context->GetImmediateCommandList();
 	CommandList.open();
-	const bool bClearDepth = true;
-	const bool bClearStencil = false;
-	CommandList.clearDepthStencilTexture(Texture, nvrhi::AllSubresources, bClearDepth, FarthestDepth, bClearStencil, 0);
+	FTextureClears::ClearDepth(CommandList, Texture, nvrhi::AllSubresources, FarthestDepth);
 	CommandList.close();
 	Device.executeCommandList(&CommandList);
 	return true;

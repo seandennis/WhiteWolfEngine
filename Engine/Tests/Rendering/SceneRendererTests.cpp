@@ -8,6 +8,7 @@
 #include "Rendering/Material.h"
 #include "Rendering/RenderDevice.h"
 #include "Rendering/RenderTarget.h"
+#include "Rendering/SceneViewMode.h"
 #include "Rendering/StaticMesh.h"
 #include "Rendering/StaticMeshComponent.h"
 #include "Rendering/TestRendering.h"
@@ -577,5 +578,34 @@ TEST_SUITE("FSceneRenderer")
 		REQUIRE(Test.Renderer->Render(*Test.Scene.Get(), MakeWideView(), *Target, Error));
 		CHECK(ReadTestTarget(*Target).GetPixel(32, 32) == Red);
 		CHECK(CountLoggedErrors(Test.Capture) == 0);
+	}
+
+	TEST_CASE("The graphics card is not lost when a picture is drawn and its render target is destroyed at once")
+	{
+		const FScopedLogCapture Capture;
+		const FScopedSceneTest SceneTest;
+		const FScopedTestScene Scene;
+
+		// Programs that did the same without FTextureClears keeping the textures that it clears lost the card after 7
+		// to 34 devices on the machine where that was seen, so a hundred were enough there. A driver that does not lose
+		// the card shows nothing here.
+		constexpr int32 DeviceCount = 100;
+		for (int32 OpenedDeviceCount = 0; OpenedDeviceCount < DeviceCount; ++OpenedDeviceCount)
+		{
+			INFO("Devices opened before this one: ", OpenedDeviceCount);
+			const std::unique_ptr<FRenderDevice> Device = CreateValidatedDevice();
+			std::string Error;
+			const std::unique_ptr<FSceneRenderer> Renderer = FSceneRenderer::Create(*Device, Error);
+			INFO("Error: ", Error);
+			REQUIRE(Renderer != nullptr);
+			Renderer->ViewMode = ESceneViewMode::Unlit;
+
+			// Nothing is read back, as that would wait for the card. The target goes first, then the renderer, then
+			// the device. No mesh is drawn, so nothing but the clears names the picture and its depth.
+			const std::unique_ptr<FRenderTarget> Target = CreateTestTarget(*Device, 64, 64);
+			REQUIRE(Renderer->Render(*Scene.Get(), FCameraView(), *Target, Error));
+		}
+
+		CHECK(CountLoggedErrors(Capture) == 0);
 	}
 }

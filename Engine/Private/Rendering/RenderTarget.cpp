@@ -2,6 +2,7 @@
 
 #include "Rendering/RenderContext.h"
 #include "Rendering/RenderTargetImplementation.h"
+#include "Rendering/TextureClears.h"
 
 #include <nvrhi/nvrhi.h>
 
@@ -36,8 +37,10 @@ void FRenderTarget::Clear(const FLinearColor& Color)
 	nvrhi::ICommandList* const CommandList = Implementation->Context->GetImmediateCommandList();
 
 	CommandList->open();
-	CommandList->clearTextureFloat(
-		Implementation->Texture, nvrhi::AllSubresources, nvrhi::Color(Color.R, Color.G, Color.B, Color.A));
+	FTextureClears::ClearColor(*CommandList,
+		Implementation->Texture,
+		nvrhi::AllSubresources,
+		nvrhi::Color(Color.R, Color.G, Color.B, Color.A));
 	CommandList->close();
 
 	Device->executeCommandList(CommandList);

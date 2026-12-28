@@ -21,6 +21,7 @@
 #include "Rendering/StaticMeshComponent.h"
 #include "Rendering/StaticMeshVertex.h"
 #include "Rendering/Texture.h"
+#include "Rendering/TextureClears.h"
 #include "Rendering/ViewConstants.h"
 #include "Scene/Component.h"
 #include "Scene/Entity.h"
@@ -1227,14 +1228,8 @@ bool FSceneRenderer::Render(const WScene& Scene, const FCameraView& View, FRende
 	for (int32 Layer = 0; Layer < ShadowMapCount; ++Layer)
 	{
 		const nvrhi::TextureSubresourceSet LayerOnly(0, 1, static_cast<nvrhi::ArraySlice>(Layer), 1);
-		const bool bClearShadowDepth = true;
-		const bool bClearShadowStencil = false;
-		CommandList.clearDepthStencilTexture(Implementation->Shadows.GetTexture(),
-			LayerOnly,
-			bClearShadowDepth,
-			FShadowMaps::FarthestDepth,
-			bClearShadowStencil,
-			0);
+		FTextureClears::ClearDepth(
+			CommandList, Implementation->Shadows.GetTexture(), LayerOnly, FShadowMaps::FarthestDepth);
 
 		const float MapSize = static_cast<float>(Implementation->Shadows.GetMapSize());
 		nvrhi::GraphicsState State;
@@ -1271,10 +1266,7 @@ bool FSceneRenderer::Render(const WScene& Scene, const FCameraView& View, FRende
 	}
 
 	const nvrhi::Viewport Viewport(static_cast<float>(TargetData.Width), static_cast<float>(TargetData.Height));
-	const bool bClearDepth = true;
-	const bool bClearStencil = false;
-	CommandList.clearDepthStencilTexture(
-		TargetData.DepthTexture, nvrhi::AllSubresources, bClearDepth, FarthestDepth, bClearStencil, 0);
+	FTextureClears::ClearDepth(CommandList, TargetData.DepthTexture, nvrhi::AllSubresources, FarthestDepth);
 
 	// Draws every mesh of the picture in one way, each with the pipeline for meshes as they are made or the one
 	// for mirrored meshes. MaterialBindings is false for pipelines that do not read materials, and TargetBindings
@@ -1331,7 +1323,7 @@ bool FSceneRenderer::Render(const WScene& Scene, const FCameraView& View, FRende
 		// Ambient occlusion is worked out from the depth of the picture and the way its surfaces face, so those
 		// are drawn first, by themselves. The lit pass afterwards draws the same surfaces at the same depths.
 		const nvrhi::Color NoSurface(0.5f, 0.5f, 1.0f, 1.0f);
-		CommandList.clearTextureFloat(TargetData.NormalTexture, nvrhi::AllSubresources, NoSurface);
+		FTextureClears::ClearColor(CommandList, TargetData.NormalTexture, nvrhi::AllSubresources, NoSurface);
 		const bool bPrepassReadsMaterials = false;
 		DrawMeshes(Implementation->PrepassPipelines,
 			TargetData.PrepassFramebuffer,
@@ -1356,7 +1348,7 @@ bool FSceneRenderer::Render(const WScene& Scene, const FCameraView& View, FRende
 		{
 			// Switched off, ambient occlusion hides nothing anywhere.
 			const nvrhi::Color Unoccluded(1.0f, 1.0f, 1.0f, 1.0f);
-			CommandList.clearTextureFloat(TargetData.Texture, nvrhi::AllSubresources, Unoccluded);
+			FTextureClears::ClearColor(CommandList, TargetData.Texture, nvrhi::AllSubresources, Unoccluded);
 		}
 	}
 	else
@@ -1367,8 +1359,10 @@ bool FSceneRenderer::Render(const WScene& Scene, const FCameraView& View, FRende
 			std::clamp(BackgroundColor.G, 0.0f, MaxBackground),
 			std::clamp(BackgroundColor.B, 0.0f, MaxBackground),
 			std::clamp(BackgroundColor.A, 0.0f, 1.0f));
-		CommandList.clearTextureFloat(
-			bIsLit ? TargetData.SceneColorTexture : TargetData.Texture, nvrhi::AllSubresources, ClearColor);
+		FTextureClears::ClearColor(CommandList,
+			bIsLit ? TargetData.SceneColorTexture : TargetData.Texture,
+			nvrhi::AllSubresources,
+			ClearColor);
 
 		const bool bReadsMaterials = true;
 		if (bIsLit)
@@ -1439,7 +1433,7 @@ bool FSceneRenderer::Render(const WScene& Scene, const FCameraView& View, FRende
 		// The meshes that get a line around them are marked in the mask, and the line is then drawn onto the
 		// finished picture, around what is marked.
 		const nvrhi::Color Unmarked(0.0f, 0.0f, 0.0f, 0.0f);
-		CommandList.clearTextureFloat(TargetData.OutlineMaskTexture, nvrhi::AllSubresources, Unmarked);
+		FTextureClears::ClearColor(CommandList, TargetData.OutlineMaskTexture, nvrhi::AllSubresources, Unmarked);
 
 		nvrhi::GraphicsState State;
 		State.pipeline = Implementation->Outlines.GetMaskPipeline();
