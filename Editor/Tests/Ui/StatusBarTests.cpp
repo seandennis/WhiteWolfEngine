@@ -1,24 +1,40 @@
 #include "Assets/TestAssets.h"
+#include "Core/FileHelper.h"
 #include "Editor.h"
 #include "Logging/Log.h"
 #include "Logging/LogVerbosity.h"
 #include "Math/Color.h"
 #include "Math/Vector.h"
 #include "Rendering/Image.h"
+#include "Rendering/ImageFile.h"
 #include "Rendering/RenderTarget.h"
 #include "Rendering/TestRendering.h"
+#include "Scripts/ScriptBuild.h"
+#include "Scripts/ScriptBuildState.h"
+#include "Scripts/ScriptsState.h"
+#include "Scripts/TestScriptBuilds.h"
+#include "TestSupport/ScopedTempDirectory.h"
+#include "Ui/Panels/TestContentBrowser.h"
 #include "Ui/TestEditorUi.h"
 #include "Ui/UiRectangle.h"
+#include "Ui/UiScriptsStatus.h"
 
 #include <doctest/doctest.h>
 
+#include <chrono>
+#include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
 
 // The status bar is used here as a person uses it, through FEditorUi. Which message it shows is the newest warning or
 // error that the log keeps (FMemoryLogSink::FindNewest, tested with the log). What a line says cannot be read off the
 // surface, so the tests look at where the bar and its problem are, how wide the problem is, at its colours, and at
-// where it has ink.
+// where it has ink. What it says of the scripts is read where the bar has it from (FUiScriptsStatus), and what is built
+// is what a program that stands in for CMake leaves (FScriptBuildTest), which a test makes before its editor.
 
 namespace
 {
@@ -123,6 +139,86 @@ namespace
 	bool IsOutputLogInFront(const FEditorUiTest& Test)
 	{
 		return Test.HasItem("OutputLog/Search") && !Test.HasItem("ContentBrowser/Tiles");
+	}
+
+	/** As dark as the recess that a bar of progress fills. */
+	bool IsRecess(FColor Pixel)
+	{
+		return Pixel.R < 25 && Pixel.G < 25 && Pixel.B < 25;
+	}
+
+	/** A project with a script, and the editor that it is opened in. */
+	struct FScriptsBarTest
+	{
+		FScriptsBarTest()
+		{
+			Build.OpenIn(Test.Editor);
+			Test.DrawFrames(2);
+		}
+
+		/** Has the stand-in leave a game module of the engine's tests at the next build. */
+		void PlanModule(std::string_view Name) const
+		{
+			Build.SetSteps({"Build Copy " + FFileHelper::PathToUtf8(Build.StageModule(Name))});
+		}
+
+		/**
+		 * Begins a build, as the Build menu does. The command has failed already where the build did so at once, so
+		 * its result says nothing.
+		 */
+		void BeginBuild()
+		{
+			Test.Editor.ExecuteCommand("Script.Build", ParseTestJson(R"({"WaitSeconds": 0})"));
+			REQUIRE(Test.Editor.GetScriptBuild() != nullptr);
+		}
+
+		/** Begins a build and draws frames until it has ended as it is to, which it has to within a minute. */
+		void BuildUntil(EScriptBuildState State)
+		{
+			BeginBuild();
+			const std::chrono::steady_clock::time_point End =
+				std::chrono::steady_clock::now() + std::chrono::minutes(1);
+			while (Test.Editor.GetScriptBuild()->IsRunning())
+			{
+				REQUIRE(std::chrono::steady_clock::now() < End);
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+				Test.DrawFrame();
+			}
+			INFO("Log: ", Test.Editor.GetScriptBuild()->GetLog());
+			REQUIRE(Test.Editor.GetScriptBuild()->GetState() == State);
+			// The frame that has seen the end loads what was built, if it can be loaded, and shows it.
+			Test.DrawFrame();
+		}
+
+		/** Returns a file of the project's scripts as a compiler names it. */
+		std::string GetSourceText(std::string_view Name) const
+		{
+			return FFileHelper::PathToUtf8(Build.GetProjectDirectory() / "Source" / FFileHelper::PathFromUtf8(Name));
+		}
+
+		FScriptBuildTest Build;
+		FEditorUiTest Test;
+	};
+
+	/** Checks what the bar says of the scripts, and the colour that it says it in: red, yellow or that of any text. */
+	void CheckScripts(const FEditorUiTest& Test, std::string_view Text, std::optional<ELogVerbosity> Severity)
+	{
+		const std::optional<FUiScriptsStatus> Status = FUiScriptsStatus::Find(Test.Editor);
+		REQUIRE(Status.has_value());
+		CHECK(Status->Text == Text);
+		const FImage Picture = Test.ReadPicture();
+		const FUiRectangle Item = Test.RequireItem("StatusBar/Scripts");
+		CHECK(CountPixels(Picture, Item, IsInk) > 0);
+		CHECK((CountPixels(Picture, Item, IsRed) > 0) == (Severity == ELogVerbosity::Error));
+		CHECK((CountPixels(Picture, Item, IsYellow) > 0) == (Severity == ELogVerbosity::Warning));
+	}
+
+	/** Rests the mouse on what the bar says of the scripts, and checks whether its tooltip says how they are built. */
+	void CheckTooltipAsksForBuild(FEditorUiTest& Test, bool bAsksForBuild)
+	{
+		Test.MoveMouse(Test.RequireItem("StatusBar/Scripts").GetCenter());
+		Test.DrawFrames(RestingFrameCount);
+		CHECK(Test.HasItem("StatusBar/Scripts/Build") == bAsksForBuild);
 	}
 }
 
@@ -379,5 +475,330 @@ TEST_SUITE("FStatusBar")
 		Test.DrawFrame();
 
 		CHECK(Test.RequireItem("StatusBar/Problem").GetWidth() == SeveralLinesWidth);
+	}
+
+	TEST_CASE("Nothing is said of scripts without a project, and in one that has none")
+	{
+		const FScopedTempDirectory Directory;
+		FEditorUiTest Test;
+		CHECK_FALSE(Test.HasItem("StatusBar/Scripts"));
+
+		CreateTestProject(Test.Editor, Directory.GetPath());
+		Test.DrawFrames(2);
+		CHECK_FALSE(Test.HasItem("StatusBar/Scripts"));
+		CHECK_FALSE(FUiScriptsStatus::Find(Test.Editor).has_value());
+
+		// The first script of the project, which is built from no file that is there.
+		RunCommand(Test, "Script.Create", R"({"Name": "Mover"})");
+		Test.DrawFrame();
+		CheckScripts(Test, "Scripts changed", ELogVerbosity::Warning);
+		CheckTooltipAsksForBuild(Test, true);
+		CHECK_FALSE(Test.HasItem("StatusBar/Scripts/Why"));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("Scripts that are built and loaded are said to be, until a file of them changes")
+	{
+		FScriptsBarTest Scripts;
+		FEditorUiTest& Test = Scripts.Test;
+		CheckScripts(Test, "Scripts changed", ELogVerbosity::Warning);
+		Scripts.PlanModule("First");
+
+		Scripts.BuildUntil(EScriptBuildState::Succeeded);
+
+		REQUIRE(Test.Editor.GetGameModule() != nullptr);
+		CHECK_FALSE(Test.HasItem("StatusBar/Tasks/Scripts"));
+		CheckScripts(Test, "Scripts built", std::nullopt);
+		CheckTooltipAsksForBuild(Test, false);
+		CHECK_FALSE(Test.HasItem("StatusBar/Scripts/Why"));
+
+		RunCommand(Test, "Script.Create", R"({"Name": "Mover"})");
+		Test.DrawFrame();
+		CheckScripts(Test, "Scripts changed", ELogVerbosity::Warning);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A build that runs is work without a bar, right of how it stands with the scripts and of a problem")
+	{
+		FScriptsBarTest Scripts;
+		FEditorUiTest& Test = Scripts.Test;
+		// Longer than the test takes: the editor ends the build when it goes.
+		Scripts.Build.SetSteps({"Configure Sleep 20000"});
+		const float WidthWithoutBuild = Test.RequireItem("StatusBar/Scripts").GetWidth();
+
+		Scripts.BeginBuild();
+		LogLongProblem(Test);
+
+		const FUiRectangle Task = Test.RequireItem("StatusBar/Tasks/Scripts");
+		CHECK(CountPixels(Test.ReadPicture(), Task, IsInk) > 0);
+		CHECK(CountPixels(Test.ReadPicture(), Task, IsRecess) == 0);
+		const FUiRectangle Status = Test.RequireItem("StatusBar/Scripts");
+		CHECK(Status.GetWidth() == doctest::Approx(WidthWithoutBuild));
+		// Further apart than two words of one phrase are: the item of the scripts reaches a little past its text.
+		CHECK(Task.Left - Status.Right > 0.5f * Task.GetHeight());
+		const FUiRectangle Problem = Test.RequireItem("StatusBar/Problem");
+		CHECK(Problem.GetWidth() > 100.0f);
+		CHECK(Problem.Right <= Status.Left);
+		CheckScripts(Test, "Scripts changed", ELogVerbosity::Warning);
+	}
+
+	TEST_CASE("Files that wait to be imported are shown before a build of the scripts, and pictures of tiles after it")
+	{
+		FScriptsBarTest Scripts;
+		FEditorUiTest& Test = Scripts.Test;
+		const FScopedTempDirectory Downloads;
+		std::vector<std::filesystem::path> Files;
+		for (const char* const Name : {"Oak.png", "Elm.png"})
+		{
+			Files.push_back(Downloads.GetPath() / Name);
+			std::string Error;
+			REQUIRE_MESSAGE(FImageFile::SavePng(FImage(4, 4), Files.back(), Error), Error);
+		}
+		Scripts.Build.SetSteps({"Configure Sleep 20000"});
+		Scripts.BeginBuild();
+		Test.DrawFrame();
+		REQUIRE(Test.HasItem("StatusBar/Tasks/Scripts"));
+
+		Test.DropFiles("ContentBrowser/Tiles", Files);
+		Test.DrawFrame();
+		CHECK(Test.HasItem("StatusBar/Tasks/Importing"));
+		CHECK_FALSE(Test.HasItem("StatusBar/Tasks/Scripts"));
+
+		// Once they are imported, their tiles ask for pictures, of which the bar says nothing while the build runs.
+		int32 ImportingFrameCount = 0;
+		for (int32 Index = 0; Index < RestingFrameCount; ++Index)
+		{
+			Test.DrawFrame();
+			ImportingFrameCount += Test.HasItem("StatusBar/Tasks/Importing") ? 1 : 0;
+			CHECK(Test.HasItem("StatusBar/Tasks/Importing") != Test.HasItem("StatusBar/Tasks/Scripts"));
+			CHECK_FALSE(Test.HasItem("StatusBar/Tasks/Pictures"));
+		}
+		CHECK(ImportingFrameCount <= 2);
+		CHECK(Test.HasItem("ContentBrowser/Tile/Oak.png/Picture"));
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("The errors of a build that failed are counted, its warnings are not, and a build after it is not failed")
+	{
+		FScriptsBarTest Scripts;
+		FEditorUiTest& Test = Scripts.Test;
+		const std::string Warning = "Build Log " + Scripts.GetSourceText("Door.h") + "(3): warning C4100: 'Speed'";
+		const std::string Error = "Build Log " + Scripts.GetSourceText("Door.h") + "(14,40): error C2065: 'Open'";
+		const std::string OtherError = "Build Log " + Scripts.GetSourceText("Door.h") + "(15,2): error C2039: 'Shut'";
+
+		Scripts.Build.SetSteps({Warning, Error, "Build Exit 1"});
+		Scripts.BuildUntil(EScriptBuildState::Failed);
+		CheckScripts(Test, "Scripts: 1 error", ELogVerbosity::Error);
+		const float WidthOfOne = Test.RequireItem("StatusBar/Scripts").GetWidth();
+
+		Scripts.Build.SetSteps({Warning, Error, OtherError, "Build Exit 1"});
+		Scripts.BuildUntil(EScriptBuildState::Failed);
+		CheckScripts(Test, "Scripts: 2 errors", ELogVerbosity::Error);
+		CHECK(Test.RequireItem("StatusBar/Scripts").GetWidth() > WidthOfOne);
+		CheckTooltipAsksForBuild(Test, true);
+		CHECK_FALSE(Test.HasItem("StatusBar/Scripts/Why"));
+
+		Scripts.Build.SetSteps({"Build Sleep 20000"});
+		Scripts.BeginBuild();
+		Test.DrawFrame();
+		CheckScripts(Test, "Scripts changed", ELogVerbosity::Warning);
+	}
+
+	TEST_CASE("A build that was ended because it took too long has not built the scripts, whatever errors it has")
+	{
+		FScriptsBarTest Scripts;
+		Scripts.Build.SetSteps({"Configure Sleep 20000"});
+		Scripts.Test.Editor.SetScriptBuildDescription(Scripts.Build.GetDescriptionFile(), 0.001);
+
+		Scripts.BuildUntil(EScriptBuildState::TimedOut);
+
+		CheckScripts(Scripts.Test, "Scripts not built", ELogVerbosity::Error);
+		CheckTooltipAsksForBuild(Scripts.Test, true);
+	}
+
+	TEST_CASE("What is built during a game is said to wait for its end, and then to be built")
+	{
+		FScriptsBarTest Scripts;
+		FEditorUiTest& Test = Scripts.Test;
+		Scripts.PlanModule("First");
+		Test.Editor.StartPlay();
+
+		Scripts.BuildUntil(EScriptBuildState::Succeeded);
+
+		CheckScripts(Test, "Scripts built: loaded when the game stops", ELogVerbosity::Warning);
+		CheckTooltipAsksForBuild(Test, false);
+		REQUIRE(Test.Editor.AreScriptsWaiting());
+
+		Test.Editor.StopPlay();
+		Test.DrawFrame();
+		REQUIRE(Test.Editor.GetGameModule() != nullptr);
+		CheckScripts(Test, "Scripts built", std::nullopt);
+		CHECK(CountLoggedProblems(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A build that failed is shown before one that waits for the end of the game, also once that is loaded")
+	{
+		FScriptsBarTest Scripts;
+		FEditorUiTest& Test = Scripts.Test;
+		Scripts.PlanModule("First");
+		Test.Editor.StartPlay();
+		Scripts.BuildUntil(EScriptBuildState::Succeeded);
+
+		Scripts.Build.SetSteps({"Build Exit 1"});
+		Scripts.BuildUntil(EScriptBuildState::Failed);
+		REQUIRE(Test.Editor.AreScriptsWaiting());
+		CheckScripts(Test, "Scripts: 1 error", ELogVerbosity::Error);
+
+		Test.Editor.StopPlay();
+		Test.DrawFrame();
+		REQUIRE(Test.Editor.GetGameModule() != nullptr);
+		CheckScripts(Test, "Scripts: 1 error", ELogVerbosity::Error);
+	}
+
+	TEST_CASE("What waits for the end of a step is said to be built, and is loaded once the step ends")
+	{
+		FScriptsBarTest Scripts;
+		FEditorUiTest& Test = Scripts.Test;
+		Scripts.PlanModule("First");
+		CheckScripts(Test, "Scripts changed", ELogVerbosity::Warning);
+		Test.Editor.BeginStep("Move");
+
+		Scripts.BuildUntil(EScriptBuildState::Succeeded);
+
+		REQUIRE(Test.Editor.AreScriptsWaiting());
+		REQUIRE(Test.Editor.GetGameModule() == nullptr);
+		CheckScripts(Test, "Scripts built", std::nullopt);
+
+		Test.Editor.EndStep();
+		Test.DrawFrame();
+		CHECK(Test.Editor.GetGameModule() != nullptr);
+		CheckScripts(Test, "Scripts built", std::nullopt);
+	}
+
+	TEST_CASE("Scripts that cannot be loaded are said not to be, and the tooltip says why")
+	{
+		FScriptsBarTest Scripts;
+		FEditorUiTest& Test = Scripts.Test;
+		SUBCASE("A build has just made them")
+		{
+			const std::filesystem::path Spoiled = Scripts.Build.StageModule("First");
+			SpoilLibrary(Spoiled);
+			Scripts.Build.SetSteps({"Build Copy " + FFileHelper::PathToUtf8(Spoiled)});
+			Scripts.BuildUntil(EScriptBuildState::Succeeded);
+		}
+		SUBCASE("They were built before the project was opened")
+		{
+			LeaveLastBuild(Scripts.Build, "First");
+			SpoilLibrary(GetLastBuildDirectory(Scripts.Build));
+			Scripts.Build.OpenIn(Test.Editor);
+			Test.DrawFrames(2);
+			REQUIRE(Test.Editor.GetScriptBuild() == nullptr);
+		}
+		REQUIRE_FALSE(Test.Editor.GetScriptLoadError().empty());
+
+		CheckScripts(Test, "Scripts not loaded", ELogVerbosity::Warning);
+		CHECK(FUiScriptsStatus::Find(Test.Editor)->Reason == Test.Editor.GetScriptLoadError());
+		CheckTooltipAsksForBuild(Test, true);
+		CHECK(Test.HasItem("StatusBar/Scripts/Why"));
+	}
+
+	TEST_CASE("No build is asked for where every file of the scripts is gone, however it stands with them")
+	{
+		FScriptsBarTest Scripts;
+		FEditorUiTest& Test = Scripts.Test;
+		Scripts.PlanModule("First");
+		Scripts.BuildUntil(EScriptBuildState::Succeeded);
+		REQUIRE(Test.Editor.GetGameModule() != nullptr);
+		std::string Text;
+		ELogVerbosity Severity = ELogVerbosity::Error;
+		SUBCASE("They were built")
+		{
+			Text = "Scripts changed";
+			Severity = ELogVerbosity::Warning;
+		}
+		SUBCASE("The last build failed")
+		{
+			Scripts.Build.SetSteps({"Build Exit 1"});
+			Scripts.BuildUntil(EScriptBuildState::Failed);
+			Text = "Scripts: 1 error";
+		}
+		SUBCASE("The last build took too long")
+		{
+			Scripts.Build.SetSteps({"Build Sleep 20000"});
+			Test.Editor.SetScriptBuildDescription(Scripts.Build.GetDescriptionFile(), 0.001);
+			Scripts.BuildUntil(EScriptBuildState::TimedOut);
+			Text = "Scripts not built";
+		}
+		SUBCASE("The last build could not be loaded")
+		{
+			const std::filesystem::path Spoiled = Scripts.Build.StageModule("First");
+			SpoilLibrary(Spoiled);
+			Scripts.Build.SetSteps({"Build Copy " + FFileHelper::PathToUtf8(Spoiled)});
+			Scripts.BuildUntil(EScriptBuildState::Succeeded);
+			REQUIRE_FALSE(Test.Editor.GetScriptLoadError().empty());
+			Text = "Scripts not loaded";
+			Severity = ELogVerbosity::Warning;
+		}
+
+		RunCommand(Test, "Script.Delete", R"({"File": "Source/Door.h"})");
+		Test.DrawFrame();
+
+		REQUIRE_FALSE(Test.Editor.GetScriptsState().bHasSources);
+		// The scripts that were loaded stay.
+		CHECK(Test.Editor.GetGameModule() != nullptr);
+		CheckScripts(Test, Text, Severity);
+		CHECK_FALSE(FUiScriptsStatus::Find(Test.Editor)->bAsksForBuild);
+		CheckTooltipAsksForBuild(Test, false);
+	}
+
+	TEST_CASE("The scripts of a project that is opened again are built, and nothing is said of them in between")
+	{
+		const FScopedTempDirectory Directory;
+		FScriptsBarTest Scripts;
+		FEditorUiTest& Test = Scripts.Test;
+		Scripts.PlanModule("First");
+		Scripts.BuildUntil(EScriptBuildState::Succeeded);
+
+		CreateTestProject(Test.Editor, Directory.GetPath());
+		Test.DrawFrames(2);
+		CHECK_FALSE(Test.HasItem("StatusBar/Scripts"));
+
+		Scripts.Build.OpenIn(Test.Editor);
+		Test.DrawFrames(2);
+		REQUIRE(Test.Editor.GetScriptBuild() == nullptr);
+		CheckScripts(Test, "Scripts built", std::nullopt);
+	}
+
+	TEST_CASE("A script that another program writes is seen when the window comes back from it, and not before")
+	{
+		FScriptsBarTest Scripts;
+		FEditorUiTest& Test = Scripts.Test;
+		Scripts.PlanModule("First");
+		Scripts.BuildUntil(EScriptBuildState::Succeeded);
+		CheckScripts(Test, "Scripts built", std::nullopt);
+
+		std::string Error;
+		REQUIRE_MESSAGE(FFileHelper::SaveStringToFile(
+							"#pragma once\n", FFileHelper::PathFromUtf8(Scripts.GetSourceText("Gate.h")), Error),
+			Error);
+		Test.DrawFrames(RestingFrameCount);
+		CheckScripts(Test, "Scripts built", std::nullopt);
+
+		Test.ReturnFromAnotherProgram();
+		CheckScripts(Test, "Scripts changed", ELogVerbosity::Warning);
+	}
+
+	TEST_CASE("A click on what the bar says of the scripts shows the Output Log, and takes nothing off the bar")
+	{
+		FScriptsBarTest Scripts;
+		FEditorUiTest& Test = Scripts.Test;
+		FailCommand(Test);
+		REQUIRE_FALSE(IsOutputLogInFront(Test));
+
+		Test.Click("StatusBar/Scripts");
+
+		CHECK(IsOutputLogInFront(Test));
+		CHECK(Test.HasItem("StatusBar/Scripts"));
+		CHECK(Test.HasItem("StatusBar/Problem"));
 	}
 }

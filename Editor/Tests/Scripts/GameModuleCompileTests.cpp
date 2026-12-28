@@ -1,6 +1,8 @@
 #include "Assets/AssetReferenceContext.h"
+#include "Commands/CommandResult.h"
 #include "Core/FileHelper.h"
 #include "Core/FileStamp.h"
+#include "Editor.h"
 #include "Json/JsonReader.h"
 #include "Json/JsonValue.h"
 #include "Json/JsonWriter.h"
@@ -30,6 +32,7 @@
 #include <ostream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace
@@ -111,6 +114,20 @@ void WCompiledDoor::BeginPlay()
 		const bool bIsRead = FFileHelper::LoadFileToString(File, Text, Error);
 		REQUIRE_MESSAGE(bIsRead, Error);
 		return Text;
+	}
+
+	/**
+	 * Makes a script of a project with Script.Create, as an agent does. The editor is gone when this returns, and has
+	 * loaded no scripts.
+	 */
+	void CreateScript(FProject Project, std::string_view Name)
+	{
+		FEditor Editor;
+		Editor.SetProject(std::move(Project));
+		FJsonValue Arguments = FJsonValue::MakeObject();
+		Arguments.SetMember("Name", Name);
+		const FCommandResult Result = Editor.ExecuteCommand("Script.Create", Arguments);
+		REQUIRE_MESSAGE(Result.HasSucceeded(), Result.GetError());
 	}
 
 	/** Runs a program to its end, which has to come in time and be a success. */
@@ -220,14 +237,14 @@ void WCompiledDoor::BeginPlay()
 TEST_SUITE("FScriptBuildCommands")
 {
 	// Runs the compiler, which takes too long for the run of all tests: the CTest entry
-	// EditorTests.CompilesAGameModule runs it alone (Editor/CMakeLists.txt).
+	// WhiteWolfEditor.BuildsScripts runs it, after its session with an agent (Editor/CMakeLists.txt).
 	TEST_CASE("The scripts of a project are compiled into a module that the engine loads" * doctest::skip())
 	{
 		const FScopedEditorTest EditorTest;
 
 		// What an earlier run left is removed here and not at the end, so that the logs of this one can be read.
 		const std::filesystem::path Directory =
-			FFileHelper::PathFromUtf8(WW_TEST_OUTPUT_DIRECTORY) / "CompilesAGameModule";
+			FFileHelper::PathFromUtf8(WW_TEST_OUTPUT_DIRECTORY) / "GameModuleCompile";
 		std::filesystem::remove_all(Directory);
 		std::filesystem::create_directories(Directory);
 
@@ -240,6 +257,8 @@ TEST_SUITE("FScriptBuildCommands")
 		std::filesystem::create_directories(Counters);
 		WriteText(ScriptHeader, Counters / "CompiledCounter.h");
 		WriteText(ScriptSource, Counters / "CompiledCounter.cpp");
+		// What the editor writes for a new script is built with it, as it is.
+		CreateScript(*Project, "CompiledMover");
 
 		// The engine's own build, but for a copy of the interface file, which this test may change.
 		const std::filesystem::path InterfaceFile = Directory / "WhiteWolfEngine.wwinterface";
@@ -263,11 +282,12 @@ TEST_SUITE("FScriptBuildCommands")
 
 		const std::string Log = ReadText(Commands.BuildLogFile);
 		CHECK_MESSAGE(HasUnusedParameterWarning(Log, Counters / "CompiledCounter.cpp"), Log);
-		const std::vector<std::string> Sources = {"Counters/CompiledCounter.cpp", "Counters/CompiledCounter.h"};
+		const std::vector<std::string> Sources = {
+			"CompiledMover.cpp", "CompiledMover.h", "Counters/CompiledCounter.cpp", "Counters/CompiledCounter.h"};
 		CHECK(ListFiles(Project->GetSourceDirectory()) == Sources);
 
 		const std::filesystem::path LoadDirectory = Commands.Configure.WorkingDirectory / "Loaded";
-		const std::vector<std::string> FirstClasses = {"WCompiledCounter"};
+		const std::vector<std::string> FirstClasses = {"WCompiledCounter", "WCompiledMover"};
 		CHECK(ReadStampedClasses(Commands.BuiltDirectory) == FirstClasses);
 		PlayModule(Commands.BuiltDirectory, LoadDirectory, FirstClasses);
 
@@ -278,7 +298,7 @@ TEST_SUITE("FScriptBuildCommands")
 		WriteText(AddedHeader, Doors / "CompiledDoor.h");
 		WriteText(AddedSource, Doors / "CompiledDoor.cpp");
 		RunProgram(Commands.Build);
-		const std::vector<std::string> BothClasses = {"WCompiledCounter", "WCompiledDoor"};
+		const std::vector<std::string> BothClasses = {"WCompiledCounter", "WCompiledDoor", "WCompiledMover"};
 		CHECK(ReadStampedClasses(Commands.BuiltDirectory) == BothClasses);
 		PlayModule(Commands.BuiltDirectory, LoadDirectory, BothClasses);
 

@@ -18,6 +18,7 @@
 #include "Rendering/CameraView.h"
 #include "Rendering/SceneViewMode.h"
 #include "Scripts/ScriptBuild.h"
+#include "Scripts/ScriptsState.h"
 #include "Settings/EditorSettings.h"
 #include "Viewport/GizmoSettings.h"
 #include "Viewport/ViewportCamera.h"
@@ -35,6 +36,7 @@ class FInputState;
 class FJsonValue;
 class FPlaySession;
 class WScene;
+struct FScriptSourceList;
 
 /** Log category of the editor. */
 extern EDITOR_API FLogCategory LogEditor;
@@ -80,8 +82,9 @@ extern EDITOR_API FLogCategory LogScripts;
  * editor in its window is.
  *
  * The editor builds the scripts of its project in the background (StartScriptBuild): Update, which is called between
- * two frames of the user interface and between two messages of an agent, looks how far the build has got, and loads the
- * game module that it made in the place of the one that is loaded (LoadGameModule), while the scene stays what it is.
+ * two frames of the user interface and between two messages of an agent, looks how far the build has got
+ * (AdvanceScriptBuild), and loads the game module that it made in the place of the one that is loaded (LoadGameModule),
+ * while the scene stays what it is. A command that waits for a build looks too, and loads nothing.
  *
  * Create and destroy an editor on the main thread.
  */
@@ -455,9 +458,9 @@ public:
 	/**
 	 * Changes which plugins the open project enables, which is what Plugin.Enable and Plugin.Disable do (D-119): those
 	 * of them that this build has become exactly the active ones, the project file is written with them, the content
-	 * revision changes, as for every file that is written, and the scene is loaded again (ReloadScene), so that the
-	 * components of the classes of a plugin that is now active are real and those of one that is no longer active are
-	 * kept as missing components with their data.
+	 * revision changes, as for every command that writes the project file, and the scene is loaded again (ReloadScene),
+	 * so that the components of the classes of a plugin that is now active are real and those of one that is no longer
+	 * active are kept as missing components with their data.
 	 *
 	 * Fails, and changes nothing, if the plugins cannot be activated, as where one depends on a plugin that is not
 	 * among them or the system cannot load a library, or if the project file cannot be written: the plugins that were
@@ -475,8 +478,8 @@ public:
 
 	/**
 	 * Begins to build the scripts of the project that is open into its game module (FScriptBuild), in the background:
-	 * Update advances the build, and once it has succeeded loads the module that it made, or leaves it for a later
-	 * call (AreScriptsWaiting). GetScriptBuild gives the build, which says how far it has got.
+	 * Update and AdvanceScriptBuild advance the build, and once it has succeeded, Update loads the module that it made,
+	 * or leaves it for a later call (AreScriptsWaiting). GetScriptBuild gives the build, which says how far it has got.
 	 *
 	 * @param OutError Set to a sentence that says why if no build was begun: no project is open, a build runs already,
 	 *		  or FScriptBuild::Start refuses. The build before is then still the one that GetScriptBuild gives.
@@ -494,14 +497,51 @@ public:
 	 * another time. For tests, which build with a program that stands in for CMake.
 	 *
 	 * @param File The file, as FScriptBuildDescription reads it.
-	 * @param LongestSeconds How long a build may take before Update ends it (FScriptBuild::Start).
+	 * @param LongestSeconds How long a build may take before it is ended (FScriptBuild::Start).
 	 */
 	EDITOR_API void SetScriptBuildDescription(
 		std::filesystem::path File, double LongestSeconds = FScriptBuild::TimeLimitSeconds);
 
 	/**
+	 * Returns the file that says what the engine was built with (FScriptBuildDescription), which the builds that begin
+	 * from now on read, and Script.ReadEngineHeader for where the engine's sources are.
+	 */
+	const std::filesystem::path& GetScriptBuildDescriptionFile() const
+	{
+		return ScriptBuildDescriptionFile;
+	}
+
+	/**
+	 * Looks how far the build of the scripts that runs has got, without waiting for it (FScriptBuild::Update), and
+	 * loads and unloads nothing, so that code which holds objects of the scene may call it, and the user interface
+	 * while it is drawn. Script.Build and Script.GetStatus call it again and again while they wait, and Update calls it
+	 * first. Does nothing while no build runs.
+	 *
+	 * The call that finds that the build has ended writes each of its errors and warnings to the log, as an Error or a
+	 * Warning of LogScripts, and finds the state of the scripts again (GetScriptsState). Where the build succeeded, its
+	 * module waits for Update from then on (AreScriptsWaiting), and the list of the files that it was built from, as
+	 * they were when the build began, is written beside it (D-140), with a warning where it cannot be.
+	 */
+	EDITOR_API void AdvanceScriptBuild();
+
+	/**
+	 * Returns whether the project has scripts to build and whether those that are loaded are out of date, as was found
+	 * last: when a project was opened, a build ended or scripts were loaded or unloaded, and by RefreshScriptsState.
+	 */
+	const FScriptsState& GetScriptsState() const
+	{
+		return ScriptsState;
+	}
+
+	/**
+	 * Finds the state of the scripts again, which walks the project's Source directory: for whoever writes or removes a
+	 * file of the scripts, or has to know what another program has done to them. Never call it in every frame.
+	 */
+	EDITOR_API void RefreshScriptsState();
+
+	/**
 	 * Does what has to be done where no code further up the stack holds an object of the scene: advances a build of the
-	 * scripts, without waiting for it, and once a build has succeeded loads the module that it made (LoadGameModule),
+	 * scripts (AdvanceScriptBuild), and once a build has succeeded loads the module that it made (LoadGameModule),
 	 * or leaves it for a later call (AreScriptsWaiting). After another project was opened (SetProject), it unloads the
 	 * scripts of the one before and loads those that were built last from the new one's, as soon as no game exists, no
 	 * step is open and no build runs. A build that does not fit, as one from before the engine was built with other
@@ -555,6 +595,15 @@ public:
 	EDITOR_API bool LoadGameModule(const std::filesystem::path& BuiltDirectory, std::string& OutError);
 
 	/**
+	 * Returns the scripts that are loaded, for whoever asks for their classes, or null while none are. Nobody keeps the
+	 * pointer beyond the command or the frame that asked: an Update can put another module in this one's place.
+	 */
+	const FGameModule* GetGameModule() const
+	{
+		return GameModule.get();
+	}
+
+	/**
 	 * Returns the sentence that says why the scripts that were given to LoadGameModule last, by Update or by anything
 	 * else, were not loaded, or why the last build of the project that was opened was not, or why the scripts of the
 	 * project before could not be unloaded for it; empty if the last were loaded, or if there were none since the
@@ -587,15 +636,19 @@ public:
 
 	/**
 	 * Returns a number that changes whenever what the project's content holds may have changed through the editor:
-	 * another project was opened, or a command wrote a file. Whoever shows the content reads it again when the number
-	 * is not the one it read it at. A file that another program changes changes nothing here.
+	 * another project was opened, or a command wrote the project file or a file of the content. Whoever shows the
+	 * content reads it again when the number is not the one it read it at. A file that another program changes changes
+	 * nothing here.
 	 */
 	int64 GetContentRevision() const
 	{
 		return ContentRevision;
 	}
 
-	/** Says that what the project's content holds may have changed: what a command that writes a file calls. */
+	/**
+	 * Says that what the project's content holds may have changed: what a command that writes the project file or a
+	 * file of the content calls, and one that writes a file of the project's Source directory does not (D-140).
+	 */
 	EDITOR_API void NoteContentChange();
 
 	/** Returns what the editor remembers from one run to the next; see SetSettingsFile. */
@@ -740,6 +793,9 @@ private:
 	/** Unloads the scripts of the project before, and has those that were built last wait, if they fit. */
 	void TakeUpProjectScripts();
 
+	/** Reads the list of the files that the module in a directory was built from, with a warning where it cannot be. */
+	void ReadLoadedSources(const std::filesystem::path& BuiltDirectory);
+
 	/** Returns the directory with what was built last from the scripts of the open project; nothing if nothing was. */
 	std::optional<std::filesystem::path> FindLastScriptBuild() const;
 
@@ -849,8 +905,17 @@ private:
 	/** The build of the project's scripts that runs or has ended last; null if there was none. */
 	std::unique_ptr<FScriptBuild> ScriptBuild;
 
+	/** The files that ScriptBuild was begun with; null if there was no build. */
+	std::unique_ptr<FScriptSourceList> BuildSources;
+
 	/** The scripts that are loaded; null while none are. */
 	std::unique_ptr<FGameModule> GameModule;
+
+	/** The files that the scripts that are loaded were built from; null where no scripts are, or nothing says it. */
+	std::unique_ptr<FScriptSourceList> LoadedSources;
+
+	/** See GetScriptsState. */
+	FScriptsState ScriptsState;
 
 	/** The directory with the module that the next Update which can loads; see AreScriptsWaiting. */
 	std::optional<std::filesystem::path> WaitingModuleDirectory;

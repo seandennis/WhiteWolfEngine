@@ -23,9 +23,9 @@ class WAssetPackage;
  * several assets that a view opened hold.
  *
  * The content is read again when the editor says that it may have changed (FEditor::GetContentRevision), which it
- * does for another project and for every command that writes a file, and when it is asked to, as when the window
- * comes back from another program that may have changed the files. Never in every frame: a large project takes a
- * while to read.
+ * does for another project and for every command that writes the project file or a file of its content, and when it is
+ * asked to, as when the window comes back from another program that may have changed the files. Never in every frame: a
+ * large project takes a while to read.
  *
  * The package of a file is held in the root set while something asks for it and the package is loaded (HoldPackage):
  * a view asks for the file of several assets that it shows opened, whose assets have their pictures drawn one after

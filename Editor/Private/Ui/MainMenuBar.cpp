@@ -5,6 +5,8 @@
 #include "Core/EngineVersion.h"
 #include "Editor.h"
 #include "Play/PlayState.h"
+#include "Scripts/ScriptBuild.h"
+#include "Scripts/ScriptsState.h"
 #include "Ui/Dialogs/UiDialog.h"
 #include "Ui/ImGuiLibrary.h"
 #include "Ui/UiCommands.h"
@@ -283,6 +285,17 @@ namespace
 		}
 	}
 
+	/**
+	 * Returns true if a build of the scripts can be begun: the project has scripts, as was found last, which no editor
+	 * without a project has, and no build runs. A game does not matter: what was built waits for it to stop.
+	 */
+	bool CanBuildScripts(const FEditor& Editor)
+	{
+		const FScriptBuild* const Build = Editor.GetScriptBuild();
+		const bool bIsBuilding = Build != nullptr && Build->IsRunning();
+		return Editor.GetScriptsState().bHasSources && !bIsBuilding;
+	}
+
 	/** Asks the outliner to let the user type a new name for the entity that was selected last. */
 	void RenameSelection(FUiFrame& Frame)
 	{
@@ -390,6 +403,15 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 				Frame.Requests.bToggleContentDrawer = true;
 			}
 
+			// Builds the scripts, also while a game plays and while a mouse button is held: a build changes nothing
+			// that is seen or held, and what it made is loaded by FEditor::Update, which waits for a game to stop and
+			// for an open step of the history to end.
+			if (IsShortcutPressed(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_F11) && !bIsGameFed &&
+				CanBuildScripts(Frame.Editor))
+			{
+				FUiCommands::BuildScripts(Frame.Editor);
+			}
+
 			// A scene that the Content Browser asked for in the frame before. One that cannot be opened is asked for
 			// in the window for it, which says why.
 			if (Frame.Requests.SceneToOpen.has_value() && !bIsPlaying)
@@ -438,6 +460,8 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 		DrawFileMenu(Frame);
 		DrawEditMenu(Frame);
 		DrawWindowMenu(Frame);
+		DrawToolsMenu(Frame);
+		DrawBuildMenu(Frame);
 		DrawHelpMenu(Frame);
 		ImGui::EndMainMenuBar();
 	}
@@ -470,6 +494,7 @@ void FMainMenuBar::Draw(FUiFrame& Frame)
 	NewFolderDialog.Draw(Frame);
 	ImportDialog.Draw(Frame);
 	PluginsDialog.Draw(Frame);
+	NewScriptDialog.Draw(Frame);
 }
 
 void FMainMenuBar::Save(FUiFrame& Frame)
@@ -703,6 +728,35 @@ void FMainMenuBar::DrawWindowMenu(FUiFrame& Frame)
 	if (MenuEntry(Frame, "Window", "Load Default Layout", nullptr))
 	{
 		Frame.Workspace = FUiWorkspace();
+	}
+	ImGui::EndMenu();
+}
+
+void FMainMenuBar::DrawToolsMenu(FUiFrame& Frame)
+{
+	if (!BeginNamedMenu(Frame, "Tools"))
+	{
+		return;
+	}
+
+	// Scripts belong to a project, and are files that no game has: one can be made while a game plays.
+	if (MenuEntry(Frame, "Tools", "New Script...", nullptr, Frame.Editor.GetProject() != nullptr))
+	{
+		NewScriptDialog.Open();
+	}
+	ImGui::EndMenu();
+}
+
+void FMainMenuBar::DrawBuildMenu(FUiFrame& Frame)
+{
+	if (!BeginNamedMenu(Frame, "Build"))
+	{
+		return;
+	}
+
+	if (MenuEntry(Frame, "Build", "Build Scripts", "Ctrl+Alt+F11", CanBuildScripts(Frame.Editor)))
+	{
+		FUiCommands::BuildScripts(Frame.Editor);
 	}
 	ImGui::EndMenu();
 }

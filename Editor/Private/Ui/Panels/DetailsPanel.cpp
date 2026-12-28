@@ -15,6 +15,7 @@
 #include "Scene/Entity.h"
 #include "Scene/MissingComponent.h"
 #include "Scene/Scene.h"
+#include "Scripts/ScriptsState.h"
 #include "Ui/ImGuiLibrary.h"
 #include "Ui/Panels/UiPanel.h"
 #include "Ui/UiCommands.h"
@@ -22,6 +23,7 @@
 #include "Ui/UiItems.h"
 #include "Ui/UiKeyboardFocus.h"
 #include "Ui/UiNames.h"
+#include "Ui/UiScriptsStatus.h"
 #include "Ui/UiText.h"
 #include "Ui/UiTheme.h"
 #include "Ui/UiWorkspace.h"
@@ -340,6 +342,17 @@ void FDetailsPanel::DrawComponent(FUiFrame& Frame, const WComponent& Component)
 			ImGui::TextDisabled("%s", Line.c_str());
 			ImGui::PopTextWrapPos();
 			Frame.Items.NameLastItem(std::format("Details/{}/Missing", ComponentId));
+
+			// The engine, whose sentence that is, knows no menus. A class of no plugin may be one of the scripts, and
+			// a build begins only in a project that has files of them.
+			const bool bMayBeScript = Missing->GetMissingPluginName().empty();
+			if (bMayBeScript && Frame.Editor.GetScriptsState().bHasSources)
+			{
+				ImGui::PushTextWrapPos(0.0f);
+				ImGui::TextDisabled("%s", FUiScriptsStatus::HowToBuild);
+				ImGui::PopTextWrapPos();
+				Frame.Items.NameLastItem(std::format("Details/{}/Missing/Build", ComponentId));
+			}
 		}
 
 		for (const std::string_view Category : Shown.Categories)

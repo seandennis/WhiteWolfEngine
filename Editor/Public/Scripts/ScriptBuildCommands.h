@@ -25,6 +25,8 @@ struct FScriptBuildDescription;
  *       BuildOutput.log     with Visual Studio, the same as MSBuild prints it, in the code page of the console
  *       Build/              the directory of CMake's build
  *       Binaries/<Config>/  the module, with its stamp and its program database
+ *
+ * Beside the module the editor adds the list of the files that it was built from, once the build has succeeded.
  */
 struct FScriptBuildCommands
 {

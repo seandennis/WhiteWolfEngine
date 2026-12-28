@@ -255,6 +255,15 @@ namespace
 		return FReply::Success(std::move(Result));
 	}
 
+	/** Returns a text as an element of the "content" of a tool's result. */
+	FJsonValue MakeTextContent(std::string Text)
+	{
+		FJsonValue Content = FJsonValue::MakeObject();
+		Content.SetMember("type", "text");
+		Content.SetMember("text", std::move(Text));
+		return Content;
+	}
+
 	FReply CallTool(FEditor& Editor, const FJsonValue& Parameters)
 	{
 		const FJsonValue* const Name = Parameters.IsObject() ? Parameters.FindMember("name") : nullptr;
@@ -278,13 +287,16 @@ namespace
 		const FCommandResult CommandResult =
 			Editor.ExecuteCommand(Name->GetString(), Arguments != nullptr ? *Arguments : FJsonValue());
 
-		FJsonValue Text = FJsonValue::MakeObject();
-		Text.SetMember("type", "text");
-		Text.SetMember("text",
-			CommandResult.HasSucceeded() ? FJsonWriter::Write(CommandResult.GetValue(), EJsonFormat::Pretty)
-										 : CommandResult.GetError());
 		FJsonValue Content = FJsonValue::MakeArray();
-		Content.AddElement(std::move(Text));
+		Content.AddElement(MakeTextContent(CommandResult.HasSucceeded()
+				? FJsonWriter::Write(CommandResult.GetValue(), EJsonFormat::Pretty)
+				: CommandResult.GetError()));
+		// The details of a failure follow the sentence as a text of their own, so that an agent's program can read
+		// them as JSON.
+		if (!CommandResult.GetDetails().IsNull())
+		{
+			Content.AddElement(MakeTextContent(FJsonWriter::Write(CommandResult.GetDetails(), EJsonFormat::Pretty)));
+		}
 		// A picture follows the text as an image, which the protocol carries as base64 text and an agent sees.
 		if (CommandResult.HasSucceeded() && !CommandResult.GetPicture().empty())
 		{

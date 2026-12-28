@@ -36,17 +36,10 @@ if(TARGET EditorTests)
         COMPILE_DEFINITIONS
             "WW_REFERENCE_IMAGE_DIRECTORY=\"${CMAKE_CURRENT_SOURCE_DIR}/Tests/Ui/ReferenceImages\";WW_TEST_OUTPUT_DIRECTORY=\"${CMAKE_BINARY_DIR}/TestOutput\"")
 
-    # Runs the compiler on the scripts of a project, with the commands that FScriptBuildCommands makes,
-    # and loads what it made: a test case by itself, which the run of all tests skips. Its logs stay in
-    # TestOutput/CompilesAGameModule.
+    # The test case that WhiteWolfEditor.BuildsScripts runs, and that the run of all tests skips, writes
+    # its project and its logs to TestOutput/GameModuleCompile.
     set_source_files_properties(Tests/Scripts/GameModuleCompileTests.cpp PROPERTIES
         COMPILE_DEFINITIONS "WW_TEST_OUTPUT_DIRECTORY=\"${CMAKE_BINARY_DIR}/TestOutput\"")
-    add_test(NAME EditorTests.CompilesAGameModule
-        COMMAND EditorTests
-            "--test-case=The scripts of a project are compiled into a module that the engine loads"
-            --no-skip)
-    set_tests_properties(EditorTests.CompilesAGameModule PROPERTIES
-        FAIL_REGULAR_EXPRESSION "Detected memory leaks!;test cases: *0 [|]")
 
     # An editor that ends while its scripts cannot be unloaded leaves their classes registered until
     # the process ends: a test case by itself, in a process of its own, which the run of all tests skips.
@@ -71,6 +64,21 @@ if(TARGET EditorTests)
             -P "${CMAKE_CURRENT_SOURCE_DIR}/Tests/Agent/RunAgentSession.cmake")
     set_tests_properties(WhiteWolfEditor.ServesAnAgent PROPERTIES
         FAIL_REGULAR_EXPRESSION "Detected memory leaks!")
+
+    # The entry that runs the compiler on the scripts of projects, and the only one: a session in which
+    # an agent makes a game, from a script with a mistake to one that is built again while the game
+    # plays, and then the test case of FScriptBuildCommands. Its own limit is above those that the
+    # script gives the two programs.
+    add_test(NAME WhiteWolfEditor.BuildsScripts
+        COMMAND "${CMAKE_COMMAND}"
+            "-DEDITOR=$<TARGET_FILE:WhiteWolfEditor>"
+            "-DTESTS=$<TARGET_FILE:EditorTests>"
+            "-DTEST_CASE=The scripts of a project are compiled into a module that the engine loads"
+            "-DOUTPUT=${CMAKE_BINARY_DIR}/TestOutput"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/Tests/Agent/RunScriptSession.cmake")
+    set_tests_properties(WhiteWolfEditor.BuildsScripts PROPERTIES
+        FAIL_REGULAR_EXPRESSION "Detected memory leaks!;test cases: *0 [|]"
+        TIMEOUT 1800)
 
     # Starts the executable with a path of letters of other languages on its command line, which it
     # has to take as it was given: Windows keeps a command line in UTF-16.

@@ -1,10 +1,12 @@
 #include "Scripts/TestScriptBuilds.h"
 
 #include "Core/FileHelper.h"
+#include "Core/FileStamp.h"
 #include "Editor.h"
 #include "Json/JsonReader.h"
 #include "Json/JsonWriter.h"
 #include "Platform/NativeLibrary.h"
+#include "Plugins/PluginManager.h"
 #include "Project/Project.h"
 #include "Scripting/GameModule.h"
 #include "Scripting/GameModuleStamp.h"
@@ -230,4 +232,33 @@ void FScriptBuildTest::StageGameModule(
 	REQUIRE(Source.has_value());
 	Stamp.SetMember("SourceDirectory", FJsonValue(*Source));
 	WriteText(FJsonWriter::Write(Stamp), StampFile);
+}
+
+void SpoilLibrary(const std::filesystem::path& BuiltDirectory)
+{
+	std::string Error;
+	const std::filesystem::path Library =
+		BuiltDirectory / FFileHelper::PathFromUtf8(FPluginManager::GetLibraryFileName(FGameModule::LibraryName));
+	REQUIRE_MESSAGE(FFileHelper::SaveStringToFile("This is no library.\n", Library, Error), Error);
+	const std::filesystem::path StampFile = BuiltDirectory / FGameModuleStamp::FileName;
+	std::optional<FGameModuleStamp> Stamp = FGameModuleStamp::LoadFromFile(StampFile, Error);
+	REQUIRE_MESSAGE(Stamp.has_value(), Error);
+	const FFileStamp LibraryStamp = FFileStamp::Read(Library);
+	Stamp->LibrarySize = LibraryStamp.Size;
+	Stamp->LibraryWriteTimeSeconds = LibraryStamp.GetWriteTimeSeconds();
+	REQUIRE_MESSAGE(FFileHelper::SaveStringToFile(Stamp->ToText(), StampFile, Error), Error);
+}
+
+std::filesystem::path GetLastBuildDirectory(const FScriptBuildTest& Build)
+{
+	std::string Error;
+	const std::optional<FScriptBuildDescription> Description =
+		FScriptBuildDescription::LoadFromFile(FScriptBuildDescription::GetEngineFile(), Error);
+	REQUIRE_MESSAGE(Description.has_value(), Error);
+	return Build.GetScriptsDirectory() / "Binaries" / FFileHelper::PathFromUtf8(Description->Configuration);
+}
+
+void LeaveLastBuild(const FScriptBuildTest& Build, std::string_view Name)
+{
+	FScriptBuildTest::StageGameModule(Name, GetLastBuildDirectory(Build), Build.GetProjectDirectory() / "Source");
 }

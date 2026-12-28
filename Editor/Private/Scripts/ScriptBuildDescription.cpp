@@ -113,6 +113,18 @@ bool FScriptBuildDescription::UsesVisualStudio() const
 	return Generator.starts_with("Visual Studio ");
 }
 
+bool FScriptBuildDescription::AreEngineSourcesThere(std::string& OutError) const
+{
+	std::error_code Error;
+	if (!std::filesystem::is_directory(EngineSourceDirectory, Error))
+	{
+		OutError = std::format("the sources that the engine was built from are not there any more: '{}'",
+			FFileHelper::PathToUtf8(EngineSourceDirectory));
+		return false;
+	}
+	return true;
+}
+
 std::filesystem::path FScriptBuildDescription::GetEngineFile()
 {
 	return FNativeLibrary::GetEngineLibraryPath().parent_path() / FFileHelper::PathFromUtf8(FileName);

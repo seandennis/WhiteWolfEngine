@@ -3,7 +3,6 @@
 #include "Assets/EditedAssets.h"
 #include "Commands/CommandResult.h"
 #include "Core/FileHelper.h"
-#include "Core/FileStamp.h"
 #include "Editor.h"
 #include "Input/Key.h"
 #include "Json/JsonValue.h"
@@ -29,7 +28,6 @@
 #include "Scripting/GameModule.h"
 #include "Scripting/GameModuleStamp.h"
 #include "Scripts/ScriptBuild.h"
-#include "Scripts/ScriptBuildDescription.h"
 #include "Scripts/TestScriptBuilds.h"
 #include "TestEditorGraphics.h"
 #include "TestEditorObjects.h"
@@ -138,22 +136,6 @@ namespace
 		return FFileHelper::PathToUtf8(Path);
 	}
 
-	/** Puts a text in the place of the library of a module, with a stamp that is true of it. */
-	void SpoilLibrary(const std::filesystem::path& BuiltDirectory)
-	{
-		std::string Error;
-		const std::filesystem::path Library =
-			BuiltDirectory / FFileHelper::PathFromUtf8(FPluginManager::GetLibraryFileName(FGameModule::LibraryName));
-		REQUIRE_MESSAGE(FFileHelper::SaveStringToFile("This is no library.\n", Library, Error), Error);
-		const std::filesystem::path StampFile = BuiltDirectory / FGameModuleStamp::FileName;
-		std::optional<FGameModuleStamp> Stamp = FGameModuleStamp::LoadFromFile(StampFile, Error);
-		REQUIRE_MESSAGE(Stamp.has_value(), Error);
-		const FFileStamp LibraryStamp = FFileStamp::Read(Library);
-		Stamp->LibrarySize = LibraryStamp.Size;
-		Stamp->LibraryWriteTimeSeconds = LibraryStamp.GetWriteTimeSeconds();
-		REQUIRE_MESSAGE(FFileHelper::SaveStringToFile(Stamp->ToText(), StampFile, Error), Error);
-	}
-
 	/** Loads the scripts of a module in an editor, which has to succeed. */
 	void LoadInto(FEditor& Editor, const std::filesystem::path& BuiltDirectory)
 	{
@@ -161,22 +143,6 @@ namespace
 		const bool bIsLoaded = Editor.LoadGameModule(BuiltDirectory, Error);
 		REQUIRE_MESSAGE(bIsLoaded, Error);
 		CHECK(Editor.GetScriptLoadError().empty());
-	}
-
-	/** Returns the directory in which a build of a project leaves its module. */
-	std::filesystem::path GetLastBuildDirectory(const FScriptBuildTest& Build)
-	{
-		std::string Error;
-		const std::optional<FScriptBuildDescription> Description =
-			FScriptBuildDescription::LoadFromFile(FScriptBuildDescription::GetEngineFile(), Error);
-		REQUIRE_MESSAGE(Description.has_value(), Error);
-		return Build.GetScriptsDirectory() / "Binaries" / FFileHelper::PathFromUtf8(Description->Configuration);
-	}
-
-	/** Leaves a module of the engine's tests as what was built last from the scripts of a project. */
-	void LeaveLastBuild(const FScriptBuildTest& Build, std::string_view Name)
-	{
-		FScriptBuildTest::StageGameModule(Name, GetLastBuildDirectory(Build), Build.GetProjectDirectory() / "Source");
 	}
 
 	/** Registers a class of the test, WTestOutsideMover, that derives from WTestGameMover of the scripts. */

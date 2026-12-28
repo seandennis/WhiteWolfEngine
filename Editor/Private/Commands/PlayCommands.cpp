@@ -337,8 +337,9 @@ void FPlayCommands::Register(FCommandRegistry& Registry)
 			"Returns how many frames were played (\"PlayedFrames\"), the game time they made (\"PlayedSeconds\"), and "
 			"whether scripts that were built during the game wait to be loaded (\"ScriptsWaiting\"): the editor tries "
 			"to load them, and the scene with them, before the next command of an agent's session is carried out or, "
-			"while a build of scripts runs, once that build has ended and no game exists. The log says why where they "
-			"cannot be loaded.",
+			"while a build of scripts runs, once that build has ended and no game exists. Where they cannot be loaded, "
+			"the log says why (LogScripts), and so does Script.GetStatus, as \"LoadFailed\", unless a build that was "
+			"begun after them runs or has failed, which it says first: build them again then with Script.Build.",
 			{},
 			ECommandEffect::LeavesScene},
 		StopPlay);

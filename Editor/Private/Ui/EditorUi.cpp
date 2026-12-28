@@ -186,9 +186,11 @@ struct FEditorUi::FImplementation
 	 * docked in between them, and the panels.
 	 *
 	 * @param Input The window's input of the frame, which the viewport gives a game that it feeds.
+	 * @param bHasRegainedFocus Whether the window has come back from another program, which may have changed the files
+	 *		  of the project.
 	 * @return False, with the reason in OutError, if a panel could not get what it draws with.
 	 */
-	bool LayOut(const FInputState& Input, bool bForceContentRefresh, std::string& OutError)
+	bool LayOut(const FInputState& Input, bool bHasRegainedFocus, std::string& OutError)
 	{
 		// What the frame before asked for of the pictures of tiles and tabs, and of the packages of opened files, is
 		// kept. What letting go of a dragged tile would do is said anew in each frame.
@@ -221,7 +223,13 @@ struct FEditorUi::FImplementation
 		}
 
 		// The content is read again when the editor says that it changed, and when it may have changed elsewhere.
-		Content.Refresh(Editor, bForceContentRefresh);
+		Content.Refresh(Editor, bHasRegainedFocus);
+
+		// The scripts are written in another program, as a rule. Looking at their files is too much for every frame.
+		if (bHasRegainedFocus)
+		{
+			Editor.RefreshScriptsState();
+		}
 
 		FUiFrame Frame{Editor,
 			Items,
@@ -354,8 +362,9 @@ struct FEditorUi::FImplementation
 	FUiKeyboardFocus KeyboardFocus;
 
 	/**
-	 * True while the window had the keyboard in the last frame. When it gets it back, the user was in another
-	 * program, which may have changed the files of the project, and the content is read again.
+	 * True while the window had the keyboard in the last frame, which one that was drawn nothing had not. When it gets
+	 * it back, the user was in another program, which may have changed the files of the project, and the content and
+	 * the files of the scripts are looked at again.
 	 */
 	bool bHadFocus = true;
 
@@ -538,6 +547,10 @@ void FEditorUi::WorkWhileHidden(const FInputState& Input)
 	// A window that is drawn nothing has no viewport with the keyboard: the game that it gave its keys and mouse to is
 	// let go of now, not in the frame in which the window is drawn again.
 	Implementation->Viewport.StopFeedingGame(Implementation->Editor);
+
+	// The user is in another program meanwhile, and the keyboard is back before the first frame that is drawn: that one
+	// is to find that it was gone, and to look at the files that the other program may have changed.
+	Implementation->bHadFocus = false;
 	if (Implementation->WaitingDrops.empty() && !Implementation->UiInput.HasWaitingInput())
 	{
 		Implementation->Imports.ImportNext(Implementation->Editor, Implementation->Requests);

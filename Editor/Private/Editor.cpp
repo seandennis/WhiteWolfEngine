@@ -17,6 +17,7 @@
 #include "Commands/ProjectCommands.h"
 #include "Commands/PropertyCommands.h"
 #include "Commands/SceneCommands.h"
+#include "Commands/ScriptCommands.h"
 #include "Commands/SelectionCommands.h"
 #include "Commands/ViewportCommands.h"
 #include "Core/FileHelper.h"
@@ -43,8 +44,11 @@
 #include "Scripting/GameModule.h"
 #include "Scripting/GameModuleRemains.h"
 #include "Scripting/GameModuleStamp.h"
+#include "Scripts/BuildDiagnostic.h"
+#include "Scripts/BuildDiagnosticSeverity.h"
 #include "Scripts/ScriptBuildCommands.h"
 #include "Scripts/ScriptBuildDescription.h"
+#include "Scripts/ScriptSourceList.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -204,6 +208,29 @@ namespace
 		}
 		return true;
 	}
+
+	/** Writes an error or a warning of a build of the scripts to the log, as "Source/Mover.cpp(14): C2065: ...". */
+	void LogDiagnostic(const FBuildDiagnostic& Diagnostic)
+	{
+		std::string Text = Diagnostic.File;
+		if (!Diagnostic.File.empty())
+		{
+			Text += Diagnostic.Line > 0 ? std::format("({}): ", Diagnostic.Line) : ": ";
+		}
+		if (!Diagnostic.Code.empty())
+		{
+			Text += Diagnostic.Code + ": ";
+		}
+		Text += Diagnostic.Message;
+		if (Diagnostic.Severity == EBuildDiagnosticSeverity::Error)
+		{
+			WW_LOG(LogScripts, Error, "{}", Text);
+		}
+		else
+		{
+			WW_LOG(LogScripts, Warning, "{}", Text);
+		}
+	}
 }
 
 FEditor::FEditor()
@@ -227,6 +254,7 @@ FEditor::FEditor()
 	FLogCommands::Register(Commands);
 	FPlayCommands::Register(Commands);
 	FPluginCommands::Register(Commands);
+	FScriptCommands::Register(Commands);
 
 	WScene* const EmptyScene = NewObject<WScene>();
 	EmptyScene->SetName(std::string(DefaultSceneName));
@@ -491,8 +519,11 @@ void FEditor::SetProject(FProject NewProject)
 	// The assets that the editor keeps are of the content directory that is given up, and are given up with it.
 	// So is what is built of the scripts of the project before.
 	ScriptBuild.reset();
+	BuildSources.reset();
 	WaitingModuleDirectory.reset();
 	ScriptLoadError.clear();
+	// The scripts that are loaded are of other files than the new project's until its own are.
+	LoadedSources.reset();
 	EditedAssets.ReleaseAll();
 	FAssetManager::SetContentDirectory(NewProject.GetContentDirectory());
 	Project = std::move(NewProject);
@@ -511,6 +542,7 @@ void FEditor::SetProject(FProject NewProject)
 	WScene* const EmptyScene = NewObject<WScene>();
 	EmptyScene->SetName(std::string(DefaultSceneName));
 	SetScene(*EmptyScene, std::filesystem::path());
+	RefreshScriptsState();
 }
 
 bool FEditor::StartScriptBuild(std::string& OutError)
@@ -525,6 +557,9 @@ bool FEditor::StartScriptBuild(std::string& OutError)
 		OutError = "the scripts are being built already";
 		return false;
 	}
+	// Before the build reads any of them: what is written while it runs is newer than what is on the list.
+	std::unique_ptr<FScriptSourceList> Sources =
+		std::make_unique<FScriptSourceList>(FScriptSourceList::FindCurrent(*Project));
 	std::unique_ptr<FScriptBuild> NewBuild =
 		FScriptBuild::Start(ScriptBuildDescriptionFile, *Project, LongestScriptBuildSeconds, OutError);
 	if (NewBuild == nullptr)
@@ -532,7 +567,67 @@ bool FEditor::StartScriptBuild(std::string& OutError)
 		return false;
 	}
 	ScriptBuild = std::move(NewBuild);
+	BuildSources = std::move(Sources);
 	return true;
+}
+
+void FEditor::AdvanceScriptBuild()
+{
+	if (ScriptBuild == nullptr || !ScriptBuild->IsRunning())
+	{
+		return;
+	}
+	ScriptBuild->Update();
+	if (ScriptBuild->IsRunning())
+	{
+		return;
+	}
+	for (const FBuildDiagnostic& Diagnostic : ScriptBuild->GetDiagnostics())
+	{
+		LogDiagnostic(Diagnostic);
+	}
+	if (ScriptBuild->GetState() == EScriptBuildState::Succeeded)
+	{
+		WaitingModuleDirectory = ScriptBuild->GetBuiltDirectory();
+		std::string Error;
+		if (!BuildSources->SaveTo(*WaitingModuleDirectory, Error))
+		{
+			WW_LOG(LogScripts,
+				Warning,
+				"The list of the files that the scripts were built from was not written, so that they may be taken to "
+				"be out of date: {}.",
+				Error);
+		}
+	}
+	RefreshScriptsState();
+}
+
+void FEditor::RefreshScriptsState()
+{
+	ScriptsState = FScriptsState();
+	if (!Project.has_value())
+	{
+		return;
+	}
+	const FScriptSourceList Current = FScriptSourceList::FindCurrent(*Project);
+	ScriptsState.bHasSources = !Current.Files.empty();
+	const bool bIsAnythingThere = ScriptsState.bHasSources || GameModule != nullptr;
+	ScriptsState.bIsStale = bIsAnythingThere && (LoadedSources == nullptr || *LoadedSources != Current);
+}
+
+void FEditor::ReadLoadedSources(const std::filesystem::path& BuiltDirectory)
+{
+	std::string Error;
+	std::optional<FScriptSourceList> Sources = FScriptSourceList::LoadFrom(BuiltDirectory, Error);
+	LoadedSources = Sources.has_value() ? std::make_unique<FScriptSourceList>(std::move(*Sources)) : nullptr;
+	if (!Error.empty())
+	{
+		WW_LOG(LogScripts,
+			Warning,
+			"The list of the files that the scripts were built from was not read, so that they are taken to be out of "
+			"date: {}.",
+			Error);
+	}
 }
 
 void FEditor::SetScriptBuildDescription(std::filesystem::path File, double LongestSeconds)
@@ -544,14 +639,7 @@ void FEditor::SetScriptBuildDescription(std::filesystem::path File, double Longe
 void FEditor::Update()
 {
 	WW_CHECKF(!IsInUiFrame(), "The editor was updated while its user interface was drawn");
-	if (ScriptBuild != nullptr && ScriptBuild->IsRunning())
-	{
-		ScriptBuild->Update();
-		if (ScriptBuild->GetState() == EScriptBuildState::Succeeded)
-		{
-			WaitingModuleDirectory = ScriptBuild->GetBuiltDirectory();
-		}
-	}
+	AdvanceScriptBuild();
 
 	// A game plays objects of the classes that would go, a step is a change that the user is in the middle of, and a
 	// build that runs may be writing the very files.
@@ -563,6 +651,7 @@ void FEditor::Update()
 	if (std::exchange(bHasNewProject, false))
 	{
 		TakeUpProjectScripts();
+		RefreshScriptsState();
 	}
 	if (WaitingModuleDirectory.has_value())
 	{
@@ -599,8 +688,15 @@ bool FEditor::LoadGameModule(const std::filesystem::path& BuiltDirectory, std::s
 	{
 		// The scripts are those of the project that is open now.
 		bHasNewProject = false;
+		ReadLoadedSources(BuiltDirectory);
+	}
+	// Where the scripts before stay, or are there again, so does the list of the files that they were built from.
+	if (GameModule == nullptr)
+	{
+		LoadedSources.reset();
 	}
 	ScriptLoadError = bIsLoaded ? std::string() : std::move(Error);
+	RefreshScriptsState();
 	return bIsLoaded;
 }
 
@@ -738,7 +834,8 @@ std::optional<std::filesystem::path> FEditor::FindLastScriptBuild() const
 		return std::nullopt;
 	}
 	std::filesystem::path BuiltDirectory = FScriptBuildCommands::GetBuiltDirectory(*Description, *Project);
-	// The stamp is what a build writes last.
+	// The stamp is what the programs of a build write last. The list of the sources, which the editor writes after
+	// them, may be missing.
 	std::error_code ErrorCode;
 	if (!std::filesystem::is_regular_file(
 			BuiltDirectory / FFileHelper::PathFromUtf8(FGameModuleStamp::FileName), ErrorCode))

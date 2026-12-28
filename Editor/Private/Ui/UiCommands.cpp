@@ -244,6 +244,21 @@ FCommandResult FUiCommands::DisablePlugin(FEditor& Editor, const std::string& Na
 	return Editor.ExecuteCommand("Plugin.Disable", Arguments);
 }
 
+FCommandResult FUiCommands::CreateScript(FEditor& Editor, const std::string& Name)
+{
+	FJsonValue Arguments = FJsonValue::MakeObject();
+	Arguments.SetMember("Name", Name);
+	return Editor.ExecuteCommand("Script.Create", Arguments);
+}
+
+void FUiCommands::BuildScripts(FEditor& Editor)
+{
+	// The user interface is being drawn: the command looks at the build once, and the frames after wait for it.
+	FJsonValue Arguments = FJsonValue::MakeObject();
+	Arguments.SetMember("WaitSeconds", 0.0);
+	Editor.ExecuteCommand("Script.Build", Arguments);
+}
+
 std::vector<std::string> FUiCommands::ListScenes(FEditor& Editor)
 {
 	std::vector<std::string> Scenes;

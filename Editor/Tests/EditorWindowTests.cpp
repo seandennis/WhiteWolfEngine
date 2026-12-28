@@ -23,6 +23,7 @@
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
 #include "Scripts/ScriptBuild.h"
+#include "Scripts/ScriptsState.h"
 #include "Scripts/TestScriptBuilds.h"
 #include "TestEditorObjects.h"
 #include "TestSupport/ScopedLogCapture.h"
@@ -447,6 +448,42 @@ TEST_SUITE("FEditorWindow")
 		CHECK_FALSE(ReadTestTarget(*Test.Window->GetPicture()).GetPixels() == Shown.GetPixels());
 		Test.Editor.StopPlay();
 		CHECK(CountLoggedErrors(Test.Capture) == 0);
+	}
+
+	TEST_CASE("A window that was minimised looks at the scripts and the content again when it is drawn again")
+	{
+		const FScriptBuildTest Build;
+		FEditorWindowTest Test;
+		Build.OpenIn(Test.Editor);
+		Build.SetSteps({"Build Copy " + FFileHelper::PathToUtf8(Build.StageModule("First"))});
+		std::string Error;
+		const bool bHasStarted = Test.Editor.StartScriptBuild(Error);
+		REQUIRE_MESSAGE(bHasStarted, Error);
+		FScriptBuildTest::UpdateUntilEnded(Test.Editor);
+		Test.RunFrames(3);
+		REQUIRE(Test.Editor.GetGameModule() != nullptr);
+		REQUIRE((Test.Editor.GetScriptsState() == FScriptsState{true, false}));
+		FInputState& Input = Test.Window->GetWindow().GetInput();
+		REQUIRE(Input.HasFocus());
+
+		const std::filesystem::path Project = Build.GetProjectDirectory();
+		REQUIRE_MESSAGE(FFileHelper::SaveStringToFile("#pragma once\n", Project / "Source" / "Gate.h", Error), Error);
+		REQUIRE_MESSAGE(FImageFile::SavePng(FImage(2, 2), Project / "Content" / "Red.png", Error), Error);
+		Test.RunFrames(3);
+		CHECK_FALSE(Test.Editor.GetScriptsState().bIsStale);
+		CHECK_FALSE(Test.Window->GetUi().FindItem("ContentBrowser/Tile/Red.png").has_value());
+
+		// Minimised from the front, and restored to it: the keyboard has come back before a frame is drawn.
+		Test.Window->GetWindow().Minimize();
+		REQUIRE_FALSE(Test.Window->HasArea());
+		Test.RunFrame();
+		Test.Window->GetWindow().Restore();
+		Input.HandleFocusGained();
+		Test.RunFrame();
+		REQUIRE(Input.HasFocus());
+
+		CHECK(Test.Editor.GetScriptsState().bIsStale);
+		CHECK(Test.Window->GetUi().FindItem("ContentBrowser/Tile/Red.png").has_value());
 	}
 
 	TEST_CASE("A minimised window lets go of the game that its viewport gave its keys and mouse to")
